@@ -17,7 +17,7 @@ section
 variable {S : Sorts}
 
 mutual
-/-- Whether each address in a value is below `n`, but for the unknowns. -/
+/-- Whether each address in a value is below `n`, and the number of each mark that hides something, too. Of the other unknowns it isn't asked. -/
 def Knowledge.within (K : Knowledge S) (n : Nat) : Val S → Bool
   | .sym r => (K.shape r).isSome || Nat.blt r n
   | .obj r | .list r | .record r | .node r _ => Nat.blt r n
@@ -25,7 +25,7 @@ def Knowledge.within (K : Knowledge S) (n : Nat) : Val S → Bool
   | .closure _ vs | .rest vs => K.withins n vs
   | .prop o k => Nat.blt o n && K.within n k
   | .real x => match marked x with
-    | some r => (K.marks r).isKnown || Nat.blt r n
+    | some r => (K.marks r).isIn n r
     | none => true
   | .undefined | .null | .bool _ | .str _ | .num _ | .big _ | .math _ | .enum _ | .alg _ | .text _ | .charSet _ | .interval _ _ _ | .absent => true
 def Knowledge.withins (K : Knowledge S) (n : Nat) : List (Val S) → Bool
@@ -56,7 +56,7 @@ def Knowledge.withinFrame : Frame S → Bool
 structure Agree (F G : Filling S) : Prop where
   addr : ∀ r : Nat, r < n → F.addr r = G.addr r
   sym : ∀ r : Nat, (K.shape r).isSome = true ∨ r < n → F.val (.sym r) = G.val (.sym r)
-  marks : ∀ r : Nat, (K.marks r).isKnown = true ∨ r < n → F.marks r = G.marks r := by intros; rfl
+  marks : ∀ r : Nat, (K.marks r).isIn n r = true → F.marks r = G.marks r := by intros; rfl
 
 variable {K n} {F G : Filling S}
 
@@ -84,7 +84,7 @@ theorem val : ∀ {v : Val S}, K.within n v = true → F.val v = G.val v
       unfold Knowledge.within at hv
       cases hm : marked x with
       | none => rfl
-      | some r => rw [hm] at hv; exact h.marks r (by simpa only [Bool.or_eq_true, Nat.blt_eq] using hv)
+      | some r => rw [hm] at hv; exact h.marks r hv
     simp only [Filling.val, same]
   | .undefined, _ | .null, _ | .bool _, _ | .str _, _ | .num _, _ | .big _, _ | .math _, _ | .enum _, _ | .alg _, _ | .text _, _ | .charSet _, _
   | .interval _ _ _, _ | .absent, _ => rfl

@@ -59,11 +59,13 @@ theorem addr_inj {t : Table} {size : Nat} (h : t.goesBack size = true) {a b : Na
     | some s' => have hs' := (goesBack_spec h hb).1; rw [addr_of hb] at e; omega
     | none => obtain ⟨hb', eb⟩ := addr_after (size := size) hb; rw [eb] at e; omega
 
-/-- The filling of a table, with what the unknowns are. -/
-def filling (t : Table) (size : Nat) (h : t.goesBack size = true) (unknown : Ref → Option (LanguageValue sorts)) : Filling sorts where
+/-- The filling of a table, with what the unknowns are, and what the marks hide. -/
+def filling (t : Table) (size : Nat) (h : t.goesBack size = true) (unknown : Ref → Option (LanguageValue sorts)) (marks : Nat → Option (Thing sorts) := fun _ => none) :
+    Filling sorts where
   addr := t.addr size
   addr_inj := addr_inj h
   unknown := unknown
+  marks := marks
 
 end Table
 
@@ -93,8 +95,8 @@ theorem atFits_spec {F : Filling sorts} : ∀ {c d : Option Cell}, atFits F c d 
 def storeFits (F : Filling sorts) (σ τ : Store) : Bool := (List.range σ.size).all fun r => atFits F (σ.cell? r) (τ.cell? (F.addr r))
 
 theorem storeFits_spec {t : Table} {σ τ : Store} (hs : t.to.size = σ.size) (h : t.goesBack τ.size = true) {u : Ref → Option (LanguageValue sorts)}
-    (hf : storeFits (t.filling τ.size h u) σ τ = true) : Filled (t.filling τ.size h u) σ τ := by
-  have next (k : Nat) : (t.filling τ.size h u).addr (σ.size + k) = τ.size + k := by
+    {m : Nat → Option (Thing sorts)} (hf : storeFits (t.filling τ.size h u m) σ τ = true) : Filled (t.filling τ.size h u m) σ τ := by
+  have next (k : Nat) : (t.filling τ.size h u m).addr (σ.size + k) = τ.size + k := by
     have e := (Table.addr_after (t := t) (size := τ.size) (r := σ.size + k) (Array.getElem?_eq_none_iff.2 (by omega))).2
     show t.addr τ.size (σ.size + k) = τ.size + k
     rw [e]; omega
