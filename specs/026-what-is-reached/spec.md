@@ -14,6 +14,7 @@ A function can change only what it can get to: its arguments, its variables, wha
 - **FR2 — No step gets further.** Take any set of objects with no way out of it: what is in one of them is one of them. When the activations, the contexts, the agent and the host have only these, then a step MUST leave every other object as it was, and after it those again MUST have only these and new ones. That holds for all primitives, actions, expressions, conditions and instructions, for the answers that are known without the steps, for CreateIntrinsics, and for the search for garbage, which finds only what somebody holds weakly.
 - **FR3 — What is asked of others.** What the steps can't say has to be shown by whoever brings it: an implementation (`Facts.Memory.AnswersInside`) and a host (`Facts.Memory.Reach.HostKeeps`) MUST neither keep nor give away an object that they didn't get. For lean-web's calendars and for the time zones of its engines there MUST be a theorem.
 - **FR5 — More garbage.** A store that has the cells of another one where they were, and maybe others behind them, MUST be related to it as a world with its cells elsewhere is (spec 020 FR2), when nothing leads out of the first one. So no step can tell whether somebody has left more behind.
+- **FR6 — What a run with unknowns doesn't name.** A run with unknowns (spec 020 FR8) stands for real ones, and those can have cells of which it says nothing. While both go along, no step of the real run MUST change one of these. So whoever follows a run with an unknown in the place of a function can keep the function's variables in such cells.
 - **FR4 — What is refused.** For an implementation and a host that do something else there MUST be an example that isn't one of these.
 
 ## Verification plan
@@ -24,6 +25,7 @@ A function can change only what it can get to: its arguments, its variables, wha
 | FR2 | `theorem Facts.Memory.came`, which is `theorem Facts.Memory.Reach.step_ends` for one set; its parts are `run_gives` (primitives), `act_acts` (actions), `eval_gives`, `test_keeps`, `answer_goes` (answers without the steps), `createIntrinsics_keeps`, `garbage_in` and `collect_goes` in `Facts.Memory.Reach` | proof |
 | FR3 | `theorem Facts.Memory.answers_inside`, `instance Facts.Memory.zones_own` | proof |
 | FR5 | `theorem Facts.Memory.more` for the exact store; `theorem Facts.step_goes` goes on from there | proof |
+| FR6 | `theorem Facts.Memory.kept_fills`, with `theorem Facts.Memory.answers_add` for lean-web's answers; `theorem Facts.step_goes` goes on from there | proof |
 | FR4 | `lean/Example/Memory.lean` | conformance |
 
 ## Decision log
