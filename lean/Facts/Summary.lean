@@ -25,6 +25,8 @@ variable {M : Model}
 structure Summary (M : Model) where
   alg : AlgId
   answer : Knowledge M.toSorts → List (Value M) → Told M.toSorts (Value M)
+  /-- The lowest bits of the name. Names are large numbers, so these are compared first. -/
+  low : UInt64 := alg.toUInt64
 
 /-- The steps of the program return what the summary says. -/
 def Summary.Right (s : Summary M) (P : Machine.Program) : Prop :=
@@ -367,6 +369,11 @@ def told (ss : List (Summary M)) (K : Knowledge M.toSorts) (a : AlgId) (vs : Lis
 
 /-- What they say, when that is known. -/
 def summarized (ss : List (Summary M)) (K : Knowledge M.toSorts) (a : AlgId) (vs : List (Value M)) : Option (Value M) := (told ss K a vs).toOption
+
+/-- Whether a call can have a summary. That of an algorithm with a name is known before its arguments are, and nearly all calls have none. -/
+def mayHave (ss : List (Summary M)) : Callee → Bool
+  | .alg a => let low := a.toUInt64; ss.any fun s => s.low == low && Nat.beq s.alg a
+  | _ => true
 
 theorem told_right {P : Machine.Program} : ∀ {ss : List (Summary M)}, (∀ s ∈ ss, s.Right P) → ∀ {F : Filling M.toSorts} {K : Knowledge M.toSorts}, F.Knows K →
     ∀ {a : AlgId} {vs : List (Value M)} {v : Value M}, told ss K a vs = .ok v → ∀ (H : HostOps M) (cx : List Ref) (ag : Ref) (σ : M.Store),

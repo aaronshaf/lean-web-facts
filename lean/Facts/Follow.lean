@@ -47,15 +47,34 @@ variable {M : Model} {H : HostOps M}
 def Knowledge.call (K : Knowledge M.toSorts) (ss : List (Summary M)) (P : Machine.Program) (c : Config M H) : Option (Config M H) :=
   match c with
   | ⟨.alg alg pc L dst :: fs, cx, ag, σ, h, k⟩ => match fetch P alg pc with
-    | some ⟨_, .call d f args⟩ => match K.evalArgs ⟨P, fs, cx, ag⟩ L args σ with
-      | .ok vs σ' => match K.tooMuch σ' cx f vs, resolve ⟨P, fs, cx, ag⟩ σ' f vs with
-        | some none, .ok t => match summarized ss K t.alg t.args with
-          | some v => some ⟨.alg alg (pc + 1) (setLocal L d v) dst :: fs, cx, ag, σ', h, k + 1⟩
-          | none => none
-        | _, _ => none
-      | _ => none
+    | some ⟨_, .call d f args⟩ => match mayHave ss f with
+      | true => match K.evalArgs ⟨P, fs, cx, ag⟩ L args σ with
+        | .ok vs σ' => match K.tooMuch σ' cx f vs, resolve ⟨P, fs, cx, ag⟩ σ' f vs with
+          | some none, .ok t => match summarized ss K t.alg t.args with
+            | some v => some ⟨.alg alg (pc + 1) (setLocal L d v) dst :: fs, cx, ag, σ', h, k + 1⟩
+            | none => none
+          | _, _ => none
+        | _ => none
+      | false => none
     | _ => none
   | _ => none
+
+/-- Where a run needs a choice, if it comes there within the budget. After a call that has a summary `look` says whether it can go on, from what it has seen before, and what it
+has seen now.
+
+The model is an argument here, so its operations are made once for a run, and not for every step. Where the run waits, it waits where it is (`needs_same`). The configuration that
+the step returns is the one to go on with: then nobody else has the one from before, and its store is changed in place. -/
+def Knowledge.until {M : Model} {H : HostOps M} {Seen : Type} (K : Knowledge M.toSorts) (ss : List (Summary M)) (P : Machine.Program) (look : Seen → Config M H → Option Seen) :
+    (budget : Nat) → Seen → Config M H → Option (Config M H)
+  | 0, _, _ => none
+  | n + 1, seen, c => match K.call ss P c with
+    | some c => match look seen c with
+      | some seen => K.until ss P look n seen c
+      | none => none
+    | none => match K.step P H c with
+      | .next c => K.until ss P look n seen c
+      | .needs x _ => some x
+      | _ => none
 
 /-- The same knowledge is right of another filling, when that says the same of the unknowns. -/
 theorem Filling.Knows.of_unknown {F G : Filling M.toSorts} {K : Knowledge M.toSorts} (hF : F.Knows K) (hK : K.Closed) (h : G.unknown = F.unknown) (hm : G.math = F.math) :
@@ -229,6 +248,8 @@ theorem call_goes [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk : 
     split at hc
     case h_2 => cases hc
     next p' d f args hl =>
+    split at hc
+    case h_2 => cases hc
     have he := evalArgs_alike (E := ⟨P, fs, cx, ag⟩) (L := L) hs hF args hR
     split at hc
     case h_2 => cases hc
@@ -263,17 +284,9 @@ theorem call_goes [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk : 
 
 /-- Where the run needs a choice, if it comes there within the budget. No cell of `seen`, an earlier store, leads out of it. So after a call that has a summary only what has changed since
 then is looked at. -/
-def follow (K : Knowledge sorts) (ss : List (Summary (withAnswers p answers))) (P : Machine.Program) (H : HostOps (withAnswers p answers)) (host : Nat → H.State → Bool) :
-    (budget : Nat) → (seen : Store) → Config (withAnswers p answers) H → Option (Config (withAnswers p answers) H)
-  | 0, _, _ => none
-  | n + 1, seen, c => match K.call ss P c with
-    | some c' => match withinFrom K host seen c' with
-      | true => follow K ss P H host n c'.store c'
-      | false => none
-    | none => match K.step P H c with
-      | .next c' => follow K ss P H host n seen c'
-      | .needs _ _ => some c
-      | _ => none
+def follow (K : Knowledge sorts) (ss : List (Summary (withAnswers p answers))) (P : Machine.Program) (H : HostOps (withAnswers p answers)) (host : Nat → H.State → Bool) (budget : Nat)
+    (seen : Store) (c : Config (withAnswers p answers) H) : Option (Config (withAnswers p answers) H) :=
+  K.until ss P (fun seen c => match withinFrom K host seen c with | true => some c.store | false => none) budget seen c
 
 /-- spec 025 FR5: where the run with unknowns needs a choice, the real one comes to the same place, whatever the unknowns are. What they are doesn't change on the way, and neither does
 what the marks of mathematical values are. -/
@@ -286,12 +299,17 @@ theorem follow_marks [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk
         Under (M := withAnswers p answers) G (Filled G) (HR G) w w' ∧ ∃ x f, K.step P H w = .needs x f
   | 0, _, _, _, _, _, h, _, _, _ => by cases h
   | n + 1, seen, F, c, w, d, h, hs, hF, hu => by
-    unfold follow at h
+    simp only [follow, Knowledge.until] at h
     split at h
     · next c' hc =>
       split at h
       · next hw =>
-        have hw := withinFrom_sound hs (.refl K) hw
+        split at hw
+        case h_2 => cases hw
+        next hw' =>
+        cases hw
+        have h : follow K ss P H host n c'.store c' = some w := h
+        have hw := withinFrom_sound hs (.refl K) hw'
         have hs' : withinStore K c'.store.size c'.store = true := by simp only [within, Bool.and_eq_true] at hw; exact hw.1.1.1.1
         obtain ⟨d', G, hd, hG, hGK, hu'⟩ := call_goes hss hk ht hK hF hc hw hu
         obtain ⟨w', G', hw', hG', hGK', hu'', hn⟩ := follow_marks hss hk ht hK hH h hs' hGK hu'
@@ -300,10 +318,11 @@ theorem follow_marks [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk
     · have hg := step_goes P (fills p answers F) hF (hH F hF) (hk _) hu
       split at h
       · next hc =>
+        have h : follow K ss P H host n seen _ = some w := h
         obtain ⟨d', hd, hu'⟩ := hg.next _ hc
         obtain ⟨w', G, hw', hG, hGK, hu'', hn⟩ := follow_marks hss hk ht hK hH h hs hF hu'
         exact ⟨w', G, .next hd hw', hG, hGK, hu'', hn⟩
-      · next hc => cases h; exact ⟨d, F, .here, ⟨rfl, rfl⟩, hF, hu, _, _, hc⟩
+      · next hc => cases h; obtain rfl := needs_same hc; exact ⟨d, F, .here, ⟨rfl, rfl⟩, hF, hu, _, _, hc⟩
       · cases h
 
 theorem follow_sound [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk : ∀ F, Lasts (HR F)) (ht : HostAgrees K host HR)
