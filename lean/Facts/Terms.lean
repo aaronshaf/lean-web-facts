@@ -27,7 +27,7 @@ def mostTogether : List Shape → Option Nat
 /-- What is known of the value that an operation gives, from what is known of its arguments. -/
 def Op.shape : Op → List Shape → Option Shape
   | .sum, [.number, .number] | .product, [.number, .number] | .quotient, [.number, .number] | .remainder, [.number, .number] | .bits _, [.number, .number] => some .number
-  | .minus, [.number] | .bitNot, [.number] => some .number
+  | .minus, [.number] | .bitNot, [.number] | .rounded _, [.number] | .magnitude, [.number] => some .number
   | .text, [.number] => some (.string 100)
   | .concat, ss => (mostTogether ss).map .string
   | .length, [.string _] => some .number
@@ -65,7 +65,7 @@ theorem Op.shape_sound {op : Op} {ss : List Shape} {vs : List (Value M)} {s : Sh
       | cons h₂ h => cases h with
         | nil => cases h₁ <;> cases h₂ <;> cases hs; exact ⟨_, rfl, .number _⟩
         | cons h₃ h => cases h₁ <;> cases h₂ <;> cases hs
-  | minus | bitNot =>
+  | minus | bitNot | rounded | magnitude =>
     cases h with
     | nil => cases hs
     | cons h₁ h => cases h with

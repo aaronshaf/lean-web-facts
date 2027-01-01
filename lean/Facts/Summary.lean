@@ -1,6 +1,7 @@
 import Facts.Calculating
 import Facts.Comparing
 import Facts.Questions
+import Facts.Rounding
 import Facts.Terms
 import Facts.Text
 
@@ -121,6 +122,33 @@ theorem Summary.ofOne_right {P : Machine.Program} {alg : AlgId} {op : Op} {f : M
       obtain ⟨x, hx⟩ := isNumber_sound hF hn
       rw [List.map_cons, List.map_nil, hx]
       exact ends_right (steps x) (hF.valueOf h (by rw [List.map_cons, List.map_nil, hx]; exact hv x))
+    · cases h
+  · cases h
+
+/-- A function of Math with one parameter (§21.3.2), for an unknown Number. What it is called with comes after the *this* value and NewTarget. -/
+def Summary.ofMath (alg : AlgId) (op : Op) : Summary M where
+  alg
+  answer K vs := match vs with
+    | [_, _, v] => match K.clear v, K.isNumber v with
+      | false, true => (K.valueOf op [v]).map Val.normal
+      | _, _ => .error none
+    | _ => .error none
+
+theorem Summary.ofMath_right {P : Machine.Program} {alg : AlgId} {op : Op} {f : M.Number → M.Number} (hv : ∀ x, op.value [.num x] = some (.num (f x)))
+    (steps : ∀ {H : HostOps M} {cx : List Ref} {ag : Ref} {σ : M.Store} (this new : Value M) (x : M.Number),
+      EndsIn P H cx ag σ alg [this, new, .num x] fun v σ' => v = .normal (.num (f x)) ∧ σ' = σ) : (Summary.ofMath (M := M) alg op).Right P := by
+  intro F K hF vs v h H cx ag σ
+  simp only [Summary.ofMath] at h
+  split at h
+  · next a b c =>
+    split at h
+    · next hn =>
+      obtain ⟨x, hx⟩ := isNumber_sound hF hn
+      obtain ⟨t, ht, rfl⟩ := map_ok h
+      rw [List.map_cons, List.map_cons, List.map_cons, List.map_nil, hx]
+      refine ends_right (steps _ _ x) ?_
+      show Val.normal (F.val t) = _
+      rw [hF.valueOf ht (by rw [List.map_cons, List.map_nil, hx]; exact hv x)]
     · cases h
   · cases h
 
@@ -309,13 +337,14 @@ def Summary.all : List (Summary M) :=
   [.ofTwo n%"Number::add" .sum, .text, .numberText, .less, .lessThan, .truth, .ofOne n%"Number::unaryMinus" .minus, .ofTwo n%"Number::multiply" .product, .ofTwo n%"Number::divide" .quotient,
     .ofTwo n%"Number::remainder" .remainder, .ofOne n%"Number::bitwiseNOT" .bitNot, .ofTwo n%"Number::bitwiseAND" (.bits .and), .ofTwo n%"Number::bitwiseXOR" (.bits .xor),
     .ofTwo n%"Number::bitwiseOR" (.bits .or), .ofTwo n%"Number::leftShift" (.bits .left), .ofTwo n%"Number::signedRightShift" (.bits .right),
-    .ofTwo n%"Number::unsignedRightShift" (.bits .rightZero)]
+    .ofTwo n%"Number::unsignedRightShift" (.bits .rightZero), .ofMath n%"%Math.ceil%" (.rounded .ceil), .ofMath n%"%Math.floor%" (.rounded .floor),
+    .ofMath n%"%Math.round%" (.rounded .round), .ofMath n%"%Math.trunc%" (.rounded .trunc), .ofMath n%"%Math.abs%" .magnitude]
 
 /-- spec 025 FR5: they are right about every program with these steps, where a String has room for the text of a Number, and a BigInt for 64 bits, which is what a power of 2 is asked for. -/
 theorem Summary.all_right {P : Machine.Program} (has : HasSteps P) (room : 100 ≤ M.limits.stringLength) (bits : 64 ≤ M.limits.bigIntBits) : ∀ s ∈ Summary.all (M := M), s.Right P := by
   intro s hs
   simp only [Summary.all, List.mem_cons, List.not_mem_nil, or_false] at hs
-  rcases hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact Summary.ofTwo_right (fun _ _ => rfl) (EcmaEngine.ShortcutCorrect.Numbers.sum has.numbers)
   · exact Summary.text_right has.numbers room
   · exact Summary.numberText_right has.numbers room
@@ -333,6 +362,11 @@ theorem Summary.all_right {P : Machine.Program} (has : HasSteps P) (room : 100 �
   · exact Summary.ofTwo_right (fun _ _ => rfl) (shift_left has bits)
   · exact Summary.ofTwo_right (fun _ _ => rfl) (shift_right has bits)
   · exact Summary.ofTwo_right (fun _ _ => rfl) (shift_right_zero has bits)
+  · exact Summary.ofMath_right (fun _ => rfl) (ceil_steps has)
+  · exact Summary.ofMath_right (fun _ => rfl) (floor_steps has)
+  · exact Summary.ofMath_right (fun _ => rfl) (round_steps has)
+  · exact Summary.ofMath_right (fun _ => rfl) (trunc_steps has)
+  · exact Summary.ofMath_right (fun _ => rfl) (abs_steps has)
 
 /-- What a list of summaries says, or what would have to be known. -/
 def told (ss : List (Summary M)) (K : Knowledge M.toSorts) (a : AlgId) (vs : List (Value M)) : Told M.toSorts (Value M) :=

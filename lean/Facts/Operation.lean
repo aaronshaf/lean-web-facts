@@ -17,6 +17,12 @@ inductive Bits where
   | and | xor | or | left | right | rightZero
 deriving DecidableEq, Repr
 
+/-- The functions of Math that give an integer (§21.3.2.10, §21.3.2.16, §21.3.2.28, §21.3.2.35): the least one that is not less, the greatest one that is not greater, the closest one, and
+what is left without the fraction. -/
+inductive Rounding where
+  | ceil | floor | round | trunc
+deriving DecidableEq, Repr
+
 /-- An operation on values of the language. -/
 inductive Op where
   /-- Number::add (§6.1.6.1.7) -/
@@ -33,6 +39,10 @@ inductive Op where
   | bits (op : Bits)
   /-- the 32 bits of a Number, each turned into the other one (§6.1.6.1.2) -/
   | bitNot
+  /-- an integer that is close to a Number -/
+  | rounded (how : Rounding)
+  /-- a Number without its sign (§21.3.2.1) -/
+  | magnitude
   /-- the text of a Number (§6.1.6.1.20) with the radix 10 -/
   | text
   /-- the concatenation of some Strings (§6.1.4) -/
@@ -53,7 +63,8 @@ deriving DecidableEq, Repr
 
 /-- All of them, for whoever looks for one. -/
 def Op.all : List Op :=
-  [.sum, .minus, .product, .quotient, .remainder, .bits .and, .bits .xor, .bits .or, .bits .left, .bits .right, .bits .rightZero, .bitNot, .text, .concat, .length, .part, .isNaN, .less,
+  [.sum, .minus, .product, .quotient, .remainder, .bits .and, .bits .xor, .bits .or, .bits .left, .bits .right, .bits .rightZero, .bitNot, .rounded .ceil, .rounded .floor, .rounded .round,
+    .rounded .trunc, .magnitude, .text, .concat, .length, .part, .isNaN, .less,
     .same .type, .same .value, .same .valueZero, .same .strict, .truth]
 
 theorem Op.mem_all (op : Op) : op ∈ Op.all := by cases op <;> first | (rename_i k; cases k <;> decide) | decide
@@ -140,6 +151,25 @@ def Bits.value (op : Bits) (x y : M.Number) : Int :=
   | .right => Int.fdiv (int32 x) (2 ^ (bits32 y % 32) : Nat)
   | .rightZero => (bits32 x / 2 ^ (bits32 y % 32) : Nat)
 
+/-- The integer that is close to a rational number. -/
+def Rounding.of : Rounding → Rat → Int
+  | .ceil, q => q.ceil
+  | .floor, q => q.floor
+  | .round, q => (q + mkRat 1 2).floor
+  | .trunc, q => truncated q
+
+/-- What the functions of Math give for a Number. A result of 0 keeps the sign of the Number. -/
+def roundedOf (how : Rounding) (x : M.Number) : M.Number :=
+  match M.numView x with
+  | .real q => if how.of q = 0 ∧ q < 0 then M.numNegZero else M.numOf (.int (how.of q))
+  | _ => x
+
+/-- Math.abs (§21.3.2.1) -/
+def magnitudeOf (x : M.Number) : M.Number :=
+  match (M.numView x).isNeg with
+  | true => M.numNeg x
+  | false => x
+
 /-- The natural number that a Number is, and 0 for one that is none. -/
 def naturalOf (x : M.Number) : Nat :=
   match Prim.intOfNum x with
@@ -155,6 +185,8 @@ def Op.value : Op → List (Value M) → Option (Value M)
   | .remainder, [.num x, .num y] => some (.num (remainderOf x y))
   | .bits op, [.num x, .num y] => some (.num (M.numOf (.int (op.value x y))))
   | .bitNot, [.num x] => some (.num (M.numOf (.int (-int32 x - 1))))
+  | .rounded how, [.num x] => some (.num (roundedOf how x))
+  | .magnitude, [.num x] => some (.num (magnitudeOf x))
   | .text, [.num x] => some (.str (M.strOfUnits (numberUnits x)))
   | .concat, vs => (strings vs).map fun ss => .str (Prim.concatAll 64 ss)
   | .length, [.str s] => some (.num (M.numOf (.int (M.strLength s))))
