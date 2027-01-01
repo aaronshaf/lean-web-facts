@@ -1,0 +1,85 @@
+import Facts.Check.Engines
+import Facts.Check.Names
+import Facts.Pages.Waits
+
+/-!
+# `facts-check`
+
+`lake exe facts-check same [--page print|button|dom] <before.js> <after.js>…` asks for each other script whether it does the same as the first one: in the engine of each browser, and
+on a page that waits whatever the visitor clicks and however often. It says so for each, and ends with 1 when the answer is no for one of them. It can say no although they do the same.
+
+`lake exe facts-check named [--page print|button|dom] <script.js> <other.js>…` is for the tests. The answer has to be yes for a file whose name begins with `same`, and no for the others.
+
+`lake exe facts-check stops <file.js>…` asks whether the run of each script stops, as it has to where a browser may have something that the page doesn't know (spec 010 FR9), and says why.
+
+`lake exe facts-check engines [--long] <known.md> <folder> <prelude.js>` holds the page that prints against what real engines print for lean-web's collection of programs: the folder
+is `tests/profiles` of lean-web, and the prelude `crates/differential/src/prelude.js`. The page has to say what the engine says, or stop, but for the ones in the table of a file
+(`tests/engines.md`).
+
+`lake exe facts-check names <data.json>` prints `lean/Facts/Pages/Names.lean`, which says what browsers have that the pages don't: `data.json` is that of the npm package
+`@mdn/browser-compat-data`.
+-/
+
+open Facts
+
+/-- What the check says of a script in one engine, beside the first one. -/
+def answerOf (l : Pages.Loaded) (out : Source) : Bool × String := match l.compare out with
+  | .ok n => (true, s!"the same in {n} states")
+  | .error (.different what) => (false, s!"another {what}")
+  | .error (.stopped why) => (false, s!"no certificate: {why}")
+
+/-- Why the check says no to a script on the page that prints: one of the two stops, or there is a first line that is another one. -/
+def whyNot (first out : Source) : String :=
+  let each := Engines.engines.map fun (_, p) => match Engines.say budget p first, Engines.say budget p out with
+    | .error why, _ => s!"the first script stops: {why}"
+    | _, .error why => s!"it stops: {why}"
+    | .ok wanted, .ok lines => match (List.range (max wanted.length lines.length)).find? fun i => wanted[i]? != lines[i]? with
+      | some i => s!"line {i + 1} is {(lines[i]?.map reprStr).getD "missing"}, and has to be {(wanted[i]?.map reprStr).getD "missing"}"
+      | none => "it throws something else"
+  "; ".intercalate each.eraseDups
+
+/-- A page on which scripts can be compared: it reads the first one, and says of another one whether it is the same, and more about it. -/
+def pageNamed : String → Option (Source → Source → IO (Bool × String))
+  | "print" => some fun first =>
+    let wanted := Page.results budget first
+    fun out => do
+      let isSame ← IO.lazyPure fun _ => Page.agree wanted (Page.results budget out)
+      return (isSame, if isSame then "the same" else whyNot first out)
+  | "button" => some (waiting Click.pages)
+  | "dom" => some (waiting Dom.pages)
+  | _ => none
+where
+  waiting (page : Pages) (first : Source) : Source → IO (Bool × String) :=
+    let loaded := page.loadAll first
+    fun out => do
+      let answers ← (loaded.map fun l => Task.spawn fun _ => answerOf l out).mapM fun t => IO.wait t
+      return (answers.all (·.1), ", ".intercalate (answers.map (·.2)))
+
+/-- Compares scripts with the first one. In a test the name of a file says what the answer has to be. -/
+def compare (page first : String) (others : List String) (isTest : Bool) : IO UInt32 := do
+  let some answer := pageNamed page | IO.eprintln s!"no page {page}: there are print, button and dom"; return 2
+  let answer := answer (Source.ofString (← IO.FS.readFile first))
+  let mut bad := 0
+  for path in others do
+    let (isSame, says) ← answer (Source.ofString (← IO.FS.readFile path))
+    let isRight := if isTest then isSame == ((path.splitOn "/").getLastD path).startsWith "same" else isSame
+    unless isRight do bad := bad + 1
+    IO.println s!"{if isTest && !isRight then "WRONG: " else ""}{path}: {says}"
+    (← IO.getStdout).flush
+  return if bad == 0 then 0 else 1
+
+def usage : String :=
+  "usage: facts-check same [--page print|button|dom] <before.js> <after.js>…\n       facts-check named [--page print|button|dom] <script.js> <other.js>…\n" ++
+  "       facts-check stops <file.js>…\n       facts-check engines [--long] <known.md> <folder> <prelude.js>\n       facts-check names <data.json>"
+
+def main (args : List String) : IO UInt32 := do
+  match args with
+  | "same" :: "--page" :: page :: first :: others => compare page first others false
+  | "same" :: first :: others => compare "print" first others false
+  | "named" :: "--page" :: page :: first :: others => compare page first others true
+  | "named" :: first :: others => compare "print" first others true
+  | "stops" :: files => Engines.checkBrowser budget files
+  | ["engines", table, folder, prelude] => Engines.check table folder prelude budget false
+  | ["engines", "--long", table, folder, prelude] => Engines.check table folder prelude budget true
+  | ["names", data] => Names.write data
+  | _ => IO.eprintln usage; return 2

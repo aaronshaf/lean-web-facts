@@ -1,7 +1,7 @@
 # What holds in every run of a JavaScript program, proved on lean-web's machine (specs/).
 # lean-web is the only dependency; lake-manifest.json pins its commit.
 name = "lean-web-facts"
-defaultTargets = ["Facts", "Example"]
+defaultTargets = ["Facts", "Example", "facts-check"]
 
 [leanOptions]
 autoImplicit = false
@@ -23,3 +23,9 @@ globs = ["Facts.+"]
 name = "Example"
 srcDir = "lean"
 globs = ["Example.+"]
+
+# Checks: `lake exe facts-check same before.js after.js` (spec 030 FR13).
+[[lean_exe]]
+name = "facts-check"
+srcDir = "lean"
+root = "FactsCheck"
