@@ -133,11 +133,12 @@ def Knowledge.enter (P : Machine.Program) (H : HostOps M) (h : H.State) (d : Nat
 
 /-- `call` -/
 def Knowledge.callWith (E : Env M) (H : HostOps M) (h : H.State) (d : Nat) (f : Callee) (σ₀ : M.Store) : Res M (List (Value M)) → StepResult M H
-  | .ok vs σ => match tooMuch σ cx f vs with
-    | some which => refused alg pc L dst fs cx ag h k p which d (callError E which alg σ)
-    | none => match resolve E σ f vs with
+  | .ok vs σ => match K.tooMuch σ cx f vs with
+    | some (some which) => refused alg pc L dst fs cx ag h k p which d (callError E which alg σ)
+    | some none => match resolve E σ f vs with
       | .ok t => Knowledge.enter alg pc L dst fs cx ag k p E.prog H h d σ₀ σ t
       | .error _ => refuse alg pc L dst fs cx ag h k σ
+    | none => refuse alg pc L dst fs cx ag h k σ
   | .fail _ σ => refuse alg pc L dst fs cx ag h k σ
 
 /-- Run one instruction. -/
@@ -146,7 +147,7 @@ def Knowledge.exec (H : HostOps M) (h : H.State) (E : Env M) (σ : M.Store) : In
   | .setField r f e => putInField alg pc L dst fs cx ag h k p f (K.evalAll E L [r, e] σ)
   | .setElem l i e => putInList alg pc L dst fs cx ag h k p (K.evalAll E L [l, i, e] σ)
   | .act a args => K.actOn alg pc L dst fs cx ag h k p a E (K.evalArgs E L args σ)
-  | .call d f args => Knowledge.callWith alg pc L dst fs cx ag k p E H h d f σ (K.evalArgs E L args σ)
+  | .call d f args => K.callWith alg pc L dst fs cx ag k p E H h d f σ (K.evalArgs E L args σ)
   | .ret e => returned alg pc L dst fs cx ag h k p (K.eval E L e σ)
   | .returnIfAbrupt d e => unwrapped alg pc L dst fs cx ag h k p d (K.eval E L e σ)
   | .mustBeNormal d e => normalOnly alg pc L dst fs cx ag h k p d (K.eval E L e σ)
@@ -588,22 +589,26 @@ theorem enter_goes (hs : Fills M F R) {P : Machine.Program} (hH : HostGoes H H' 
 
 theorem callWith_goes (hs : Fills M F R) (hF : F.Knows K) (hH : HostGoes H H' to F R HR) (hk : Lasts HR) (hh : HR k k' h h') (d : Nat) (f : Callee) (σ₀ τ₀ : M.Store)
     {x y : Res M (List (Value M))} (hx : Alike F R (List.map F.val) x y) :
-    Goes to F R HR (Knowledge.callWith alg pc L dst fs cx ag (k + 1) p E H h d f σ₀ x)
+    Goes to F R HR (K.callWith alg pc L dst fs cx ag (k + 1) p E H h d f σ₀ x)
       (Machine.callWith alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) (k' + 1) p (F.env E) H' h' d f τ₀ y) := by
   cases hx with
   | fail => exact stop_goes
   | ok hR =>
     rename_i vs σ τ
-    simp only [Knowledge.callWith, Machine.callWith, tooMuch_eq hs hF hR]
-    cases tooMuch σ cx f vs with
-    | some which => exact refused_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p (hk 0 hh) which d (callError_alike alg hs hF hR which)
-    | none =>
+    simp only [Knowledge.callWith, Machine.callWith]
+    split
+    · next which hw =>
+      rw [tooMuch_sound hs hF hR hw]
+      exact refused_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p (hk 0 hh) which d (callError_alike alg hs hF hR which)
+    · next hw =>
+      rw [tooMuch_sound hs hF hR hw]
       simp only
       split
       · next t ht =>
         rw [resolve_sound hs hF hR ht]
         exact enter_goes alg pc L dst fs cx ag k k' p hs hH hk hR hh d σ₀ τ₀ t
       · exact stop_goes
+    · exact stop_goes
 
 /-! ### Contexts that go on -/
 

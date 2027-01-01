@@ -278,6 +278,9 @@ theorem give_val (v f : Value M) : F.val (Web.give v f) = Web.give (F.val v) (F.
     cases w <;> first
       | (cases hw; done)
       | rfl
+  | real x =>
+    show F.val (.real x) = _
+    by_real
   | _ => rfl
 
 theorem userEvent_val (ev : Host.UserEvent) : F.val (Web.userEvent ev) = (Web.userEvent ev : Value M) := by cases ev <;> rfl

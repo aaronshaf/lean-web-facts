@@ -25,6 +25,9 @@ theorem there_or_fail (hR : R σ τ) (why : Fault) (v : Value M) :
     cases w <;> first
       | (cases hw; done)
       | exact this
+  | real x =>
+    have := Alike.ok (F := F) (to := F.val) (a := (.real x : Value M)) hR
+    rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [e] at this ⊢ <;> exact this
   | absent => exact .fail
   | _ => exact .ok hR
 
@@ -156,6 +159,7 @@ theorem keyOf_eq (h : Fills M F R) (hR : R σ τ) (k : PropKey) : Prim.keyOf (F.
 theorem some_there (v : Value M) : (match F.val v with | .absent => none | v => some v) = (match v with | .absent => none | v => some v).map F.val := by
   cases v with
   | sym r => show _ = some (F.val (.sym r)); by_unknown
+  | real x => show _ = some (F.val (.real x)); by_real
   | _ => rfl
 
 theorem fieldOfField_eq (h : Fills M F R) (hR : R σ τ) (r : Ref) (f g : Name) :
@@ -166,6 +170,7 @@ theorem fieldOfField_eq (h : Fills M F R) (hR : R σ τ) (r : Ref) (f g : Name) 
   cases v with
   | record s => simp only [Filling.val, h.field s g hR]; exact some_there _
   | sym r => by_unknown
+  | real x => by_real
   | _ => rfl
 
 theorem globalValue_eq (h : Fills M F R) (hR : R σ τ) (realm : Ref) (v : PropValue) :
@@ -352,6 +357,7 @@ theorem nativeFunctionSource : CarriesIf (M := M) hasClearName Prim.nativeFuncti
           · exact newString_alike hR _
           · exact .fail
       | sym r => rw [hF.sym (hF.clear_sym hs)]; exact newString_alike hR _
+      | real x => rw [hF.real (hF.clear_real hs)]; exact newString_alike hR _
       | _ => exact newString_alike hR _
   · exact .fail
 

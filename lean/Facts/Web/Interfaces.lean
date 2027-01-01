@@ -103,6 +103,7 @@ theorem typeNamed_makes (h : Fills M F R) (name : Web.Idl.Text) (r : Ref) : Make
       cases w <;> first
         | (cases hw; done)
         | exact other
+    | real x => rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [e] <;> exact other
     | _ => exact other
 
 theorem recordOf_makes (h : Fills M F R) (D : Declared) (all : Ref) (name : Web.Idl.Text) :
@@ -158,6 +159,7 @@ theorem plain_makes (h : Fills M F R) (D : Declared) (all : Ref) : ∀ (fuel : N
           cases w <;> first
             | (cases hw; done)
             | exact other
+        | real x => rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [Option.map_some, e] <;> exact other
         | _ => exact other
 theorem typeRecords_makes (h : Fills M F R) (D : Declared) (all : Ref) : ∀ (fuel : Nat) (types : List Web.Idl.Ty),
     MakesAlike R (List.map F.val) (Web.Bindings.typeRecords D all fuel types) (Web.Bindings.typeRecords D (F.addr all) fuel types)
@@ -290,6 +292,7 @@ theorem argumentName_eq (hF : F.Knows K) {v : Value M} (hv : (K.of v).isNone = t
   cases v <;> first
     | rfl
     | (rw [hF.sym (Option.isNone_iff_eq_none.1 hv)]; rfl)
+    | (rw [hF.real_none (Option.isNone_iff_eq_none.1 hv)])
 
 theorem argumentValue_eq (v : Value M) : argumentValue (F.val v) = F.val (argumentValue v) := by
   cases v with
@@ -297,6 +300,9 @@ theorem argumentValue_eq (v : Value M) : argumentValue (F.val v) = F.val (argume
   | sym r =>
     show _ = F.val (.sym r)
     by_unknown
+  | real x =>
+    show _ = F.val (.real x)
+    by_real
   | _ => rfl
 
 /-- What one argument of the IDL gets, and those after it (in `Web.Bindings.valuesOf`). -/
@@ -330,6 +336,7 @@ theorem oneArgument_makes (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (nam
       exact ⟨congrArg (fun v => [(name, v)]) h₁, h₂⟩
     | false => cases values <;> exact each
   | sym r => rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> cases values <;> exact each
+  | real x => rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [e] <;> cases values <;> exact each
   | _ => cases values <;> exact each
 
 theorem valuesOf_go (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : ∀ (as values : List (Value M)), K.knowsNames σ as = true →
@@ -351,6 +358,7 @@ theorem valuesOf_go (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : ∀ (as 
       cases w <;> first
         | (cases hw; done)
         | exact ⟨rfl, hR⟩
+    | real x => rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [List.map_cons, e] <;> exact ⟨rfl, hR⟩
     | _ => exact ⟨rfl, hR⟩
 
 theorem valuesOf_makes (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (operation : Ref) (values : List (Value M)) (hk : K.knowsArguments operation σ = true) :
@@ -370,6 +378,7 @@ theorem valuesOf_makes (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (operat
     cases w <;> first
       | (cases hw; done)
       | exact ⟨rfl, hR⟩
+  | real x => rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [e] <;> exact ⟨rfl, hR⟩
   | _ => exact ⟨rfl, hR⟩
 
 /-! What the parameters get -/

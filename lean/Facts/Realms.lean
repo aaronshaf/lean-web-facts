@@ -362,7 +362,7 @@ theorem slotValue_alike (h : Fills M F R) (hF : F.Knows K) (hS : MakingFilled F 
   | .record fs vs, _, _, hR => by simp only [Knowledge.slotValue, Realm.slotValue]; exact makeRecord_alike h hF _ fs (slotValues_alike h hF hS vs hR)
   | .newSymbol d, _, _, hR => by simp only [Knowledge.slotValue, Realm.slotValue, hS.env]; exact newSymbol_alike h hF hR d
   | .implementation name, σ, τ, hR => by
-    have ha : AnswerFilled F R (M.implementation name [] σ) (M.implementation name [] τ) := h.implementation name [] hR fun _ hv => by cases hv
+    have ha : AnswerFilled F R (M.implementation name [] σ) (M.implementation name [] τ) := h.implementation name [] hR (fun _ hv => by cases hv) fun _ hv => by cases hv
     simp only [Knowledge.slotValue, Realm.slotValue]
     revert ha
     generalize M.implementation name [] σ = x, M.implementation name [] τ = y

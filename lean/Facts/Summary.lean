@@ -156,9 +156,9 @@ theorem Summary.ofMath_right {P : Machine.Program} {alg : AlgId} {op : Op} {f : 
 def Summary.text : Summary M where
   alg := n%"ToString"
   answer K vs := match vs with
-    | [.sym r] => match K.shape r with
-      | some .number => (K.valueOf .text [.sym r]).map Val.normal
-      | _ => .error none
+    | [.sym r] => match K.isNumber (.sym r) with
+      | true => (K.valueOf .text [.sym r]).map Val.normal
+      | false => .error none
     | _ => .error none
 
 theorem Summary.text_right {P : Machine.Program} (has : HasNumbers P) (room : 100 ≤ M.limits.stringLength) : (Summary.text (M := M)).Right P := by
@@ -169,19 +169,13 @@ theorem Summary.text_right {P : Machine.Program} (has : HasNumbers P) (room : 10
     split at h
     · next hr =>
       obtain ⟨t, ht, rfl⟩ := map_ok h
-      have hx := hF.val_has (v := .sym r) hr
-      have made := fun w => hF.valueOf (w := w) ht
-      simp only [List.map_cons, List.map_nil] at made ⊢
-      revert hx made
-      generalize F.val (.sym r) = x
-      intro hx made
-      cases hx with
-      | number x =>
-        have made := made _ rfl
-        refine (string_of_number has.keys room x).imp fun w τ ⟨e, adds⟩ => ⟨?_, adds⟩
-        rw [e]
-        show _ = Val.normal (F.val t)
-        rw [made]
+      obtain ⟨x, hx⟩ := isNumber_sound hF hr
+      have made := hF.valueOf ht (w := .str (M.strOfUnits (numberUnits x))) (by rw [List.map_cons, List.map_nil, hx]; rfl)
+      rw [List.map_cons, List.map_nil, hx]
+      refine (string_of_number has.keys room x).imp fun w τ ⟨e, adds⟩ => ⟨?_, adds⟩
+      rw [e]
+      show _ = Val.normal (F.val t)
+      rw [made]
     · cases h
   · cases h
 
@@ -189,9 +183,9 @@ theorem Summary.text_right {P : Machine.Program} (has : HasNumbers P) (room : 10
 def Summary.numberText : Summary M where
   alg := n%"Number::toString"
   answer K vs := match vs with
-    | [.sym r, .math (.int (.ofNat 10))] => match K.shape r with
-      | some .number => K.valueOf .text [.sym r]
-      | _ => .error none
+    | [.sym r, .math (.int (.ofNat 10))] => match K.isNumber (.sym r) with
+      | true => K.valueOf .text [.sym r]
+      | false => .error none
     | _ => .error none
 
 theorem Summary.numberText_right {P : Machine.Program} (has : HasNumbers P) (room : 100 ≤ M.limits.stringLength) : (Summary.numberText (M := M)).Right P := by
@@ -201,7 +195,7 @@ theorem Summary.numberText_right {P : Machine.Program} (has : HasNumbers P) (roo
   · next r =>
     split at h
     · next hr =>
-      obtain ⟨x, hx⟩ := isNumber_sound (v := .sym r) hF (by simp only [Knowledge.isNumber, hr])
+      obtain ⟨x, hx⟩ := isNumber_sound hF hr
       have made := hF.valueOf h (w := .str (M.strOfUnits (numberUnits x))) (by rw [List.map_cons, List.map_nil, hx]; rfl)
       rw [List.map_cons, List.map_cons, List.map_nil, hx, made]
       exact number_text has.keys room x
@@ -212,12 +206,12 @@ theorem Summary.numberText_right {P : Machine.Program} (has : HasNumbers P) (roo
 
 /-- Whether a Number is less than another one, or a String comes before another one, when not both are known. Of *NaN* it is *undefined*. -/
 def Knowledge.less (K : Knowledge M.toSorts) (v w : Value M) : Told M.toSorts (Value M) :=
-  match K.clear v && K.clear w, K.shapeOf v, K.shapeOf w with
-  | false, some .number, some .number => match K.isNaN v, K.isNaN w with
+  match K.clear v && K.clear w, K.isNumber v && K.isNumber w, K.isText v && K.isText w with
+  | false, true, _ => match K.isNaN v, K.isNaN w with
     | .ok true, _ | _, .ok true => .ok .undefined
     | .error e, _ | _, .error e => .error e
     | .ok false, .ok false => (K.answer .less [v, w]).map .bool
-  | false, some (.string _), some (.string _) => (K.answer .less [v, w]).map .bool
+  | false, false, true => (K.answer .less [v, w]).map .bool
   | _, _, _ => .error none
 
 /-- What the steps return, for the values that two Numbers or two Strings have. -/
@@ -231,13 +225,10 @@ theorem less_sound (hF : F.Knows K) {v w u : Value M} (h : K.less v w = .ok u) :
     rw [hF.answer hc hb]; rfl
   unfold Knowledge.less at h
   split at h
-  · next hv hw =>
-    have hv := shapeOf_has hF hv
-    have hw := shapeOf_has hF hw
-    cases ex : F.val v <;> rw [ex] at hv <;> cases hv
-    next x =>
-    cases ey : F.val w <;> rw [ey] at hw <;> cases hw
-    next y =>
+  · next hn =>
+    rw [Bool.and_eq_true] at hn
+    obtain ⟨x, ex⟩ := isNumber_sound hF hn.1
+    obtain ⟨y, ey⟩ := isNumber_sound hF hn.2
     refine .numbers ex ey ?_
     rw [ex, ey] at answers
     have nan {v : Value M} {x : M.Number} {b : Bool} (e : F.val v = .num x) (h : K.isNaN v = .ok b) : M.numIs x M.numNaN = b := by
@@ -249,11 +240,10 @@ theorem less_sound (hF : F.Knows K) {v w u : Value M} (h : K.less v w = .ok u) :
     · cases h
     · cases h
     · next hv hw => rw [nan ex hv, nan ey hw]; exact answers h rfl
-  · next hv hw =>
-    have hv := shapeOf_has hF hv
-    have hw := shapeOf_has hF hw
-    cases ex : F.val v <;> rw [ex] at hv <;> cases hv
-    cases ey : F.val w <;> rw [ey] at hw <;> cases hw
+  · next _ hn =>
+    rw [Bool.and_eq_true] at hn
+    obtain ⟨s, ex⟩ := isText_sound hF hn.1
+    obtain ⟨t, ey⟩ := isText_sound hF hn.2
     rw [ex, ey] at answers
     exact .strings ex ey (answers h rfl)
   · cases h
@@ -281,9 +271,9 @@ theorem Summary.less_right {P : Machine.Program} (has : HasNumbers P) : (Summary
 def Summary.lessThan : Summary M where
   alg := n%"Number::lessThan"
   answer K vs := match vs with
-    | [v, w] => match K.shapeOf v with
-      | some .number => K.less v w
-      | _ => .error none
+    | [v, w] => match K.isNumber v with
+      | true => K.less v w
+      | false => .error none
     | _ => .error none
 
 theorem Summary.lessThan_right {P : Machine.Program} (has : HasNumbers P) : (Summary.lessThan (M := M)).Right P := by
@@ -296,8 +286,8 @@ theorem Summary.lessThan_right {P : Machine.Program} (has : HasNumbers P) : (Sum
       rcases less_sound hF h with ⟨ha, hb, hu⟩ | ⟨ha, _, _⟩
       · simp only [List.map_cons, List.map_nil, ha, hb]
         exact ends_right (EcmaEngine.ShortcutCorrect.Numbers.less_than has _ _) hu
-      · have := shapeOf_has hF hn
-        rw [ha] at this; cases this
+      · obtain ⟨x, hx⟩ := isNumber_sound hF hn
+        rw [ha] at hx; cases hx
     · cases h
   · cases h
 
@@ -318,15 +308,13 @@ theorem Summary.truth_right {P : Machine.Program} (has : HasSteps P) : (Summary.
     split at h
     · next s hr =>
       obtain ⟨b, hb, rfl⟩ := map_ok h
-      have hx := hF.val_has (v := .sym r) hr
+      obtain ⟨⟨x, hl⟩, hw, hx⟩ := hF.has r s hr
       have said := fun c => hF.answer (c := c) hb
-      simp only [List.map_cons, List.map_nil] at said ⊢
-      revert hx said
-      generalize F.val (.sym r) = x
-      intro hx said
+      simp only [List.map_cons, List.map_nil, F.val_sym_unknown hw] at said ⊢
       cases hx with
-      | number x => exact ends_right (truth_of_number has x) (by rw [said _ rfl]; rfl)
+      | number x | whole x => exact ends_right (truth_of_number has x) (by rw [said _ rfl]; rfl)
       | string s _ => exact ends_right (truth_of_string has s) (by rw [said _ rfl]; rfl)
+      | _ => cases hl
     · cases h
   · cases h
 

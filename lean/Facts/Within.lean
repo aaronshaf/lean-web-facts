@@ -24,7 +24,10 @@ def Knowledge.within (K : Knowledge S) (n : Nat) : Val S → Bool
   | .completion _ v w => K.within n v && K.within n w
   | .closure _ vs | .rest vs => K.withins n vs
   | .prop o k => Nat.blt o n && K.within n k
-  | .undefined | .null | .bool _ | .str _ | .num _ | .big _ | .math _ | .enum _ | .alg _ | .text _ | .real _ | .charSet _ | .interval _ _ _ | .absent => true
+  | .real x => match marked x with
+    | some r => (K.math r).isKnown || Nat.blt r n
+    | none => true
+  | .undefined | .null | .bool _ | .str _ | .num _ | .big _ | .math _ | .enum _ | .alg _ | .text _ | .charSet _ | .interval _ _ _ | .absent => true
 def Knowledge.withins (K : Knowledge S) (n : Nat) : List (Val S) → Bool
   | [] => true
   | v :: vs => K.within n v && K.withins n vs
@@ -53,6 +56,7 @@ def Knowledge.withinFrame : Frame S → Bool
 structure Agree (F G : Filling S) : Prop where
   addr : ∀ r : Nat, r < n → F.addr r = G.addr r
   sym : ∀ r : Nat, (K.shape r).isSome = true ∨ r < n → F.val (.sym r) = G.val (.sym r)
+  math : ∀ r : Nat, (K.math r).isKnown = true ∨ r < n → F.math r = G.math r := by intros; rfl
 
 variable {K n} {F G : Filling S}
 
@@ -74,7 +78,15 @@ theorem val : ∀ {v : Val S}, K.within n v = true → F.val v = G.val v
   | .prop o k, hv => by
     simp only [Knowledge.within, Bool.and_eq_true, Nat.blt_eq] at hv
     simp only [Filling.val, val hv.2, h.addr o hv.1]
-  | .undefined, _ | .null, _ | .bool _, _ | .str _, _ | .num _, _ | .big _, _ | .math _, _ | .enum _, _ | .alg _, _ | .text _, _ | .real _, _ | .charSet _, _
+  | .real x, hv => by
+    have same : F.mathOf x = G.mathOf x := by
+      unfold Filling.mathOf
+      unfold Knowledge.within at hv
+      cases hm : marked x with
+      | none => rfl
+      | some r => rw [hm] at hv; exact h.math r (by simpa only [Bool.or_eq_true, Nat.blt_eq] using hv)
+    simp only [Filling.val, same]
+  | .undefined, _ | .null, _ | .bool _, _ | .str _, _ | .num _, _ | .big _, _ | .math _, _ | .enum _, _ | .alg _, _ | .text _, _ | .charSet _, _
   | .interval _ _ _, _ | .absent, _ => rfl
 theorem vals : ∀ {vs : List (Val S)}, K.withins n vs = true → F.vals vs = G.vals vs
   | [], _ => rfl
@@ -142,6 +154,7 @@ def Filling.later (F : Filling S) (n m : Nat) (h : ∀ r : Nat, r < n → (F.add
   addr := laterAddr F.addr n m
   addr_inj := laterAddr_inj (fun _ _ e => F.addr_inj e) h
   unknown := F.unknown
+  math := F.math
 
 end
 
@@ -195,19 +208,19 @@ theorem Filled.addr_lt (h : Filled F σ τ) {r : Nat} (hr : r < σ.size) : (F.ad
 /-- spec 025 FR5: when the real store got more that nothing of ours leads to, the cells that come next are elsewhere, and nothing else changes. -/
 theorem Filled.later (h : Filled F σ τ) (hg : Grows τ τ') (hw : withinStore K σ.size σ = true)
     (hs : ∀ r : Nat, (K.shape r).isSome = true → F.unknown r ≠ none) :
-    ∃ G : Filling sorts, G.unknown = F.unknown ∧ Agree K σ.size F G ∧ Filled G σ τ' := by
+    ∃ G : Filling sorts, (G.unknown = F.unknown ∧ G.math = F.math) ∧ Agree K σ.size F G ∧ Filled G σ τ' := by
   have lt : ∀ r : Nat, r < σ.size → (F.addr r : Nat) < τ'.size := fun r hr => Nat.lt_of_lt_of_le (h.addr_lt hr) hg.size
   have below (r : Nat) (hr : r < σ.size) : (F.later σ.size τ'.size lt).addr r = F.addr r := laterAddr_below F.addr hr
   have above (k : Nat) : (F.later σ.size τ'.size lt).addr (σ.size + k) = τ'.size + k := laterAddr_above F.addr σ.size τ'.size k
   have hA : Agree K σ.size F (F.later σ.size τ'.size lt) := by
-    refine ⟨fun r hr => (below r hr).symm, fun r hr => ?_⟩
+    refine ⟨fun r hr => (below r hr).symm, fun r hr => ?_, fun _ _ => rfl⟩
     cases hu : F.unknown r with
     | some w => rw [F.val_sym_unknown hu, (F.later σ.size τ'.size lt).val_sym_unknown (r := r) hu]
     | none =>
       rcases hr with hr | hr
       · exact absurd hu (hs r hr)
       · rw [F.val_sym hu, (F.later σ.size τ'.size lt).val_sym (r := r) hu, below r hr]
-  refine ⟨F.later σ.size τ'.size lt, rfl, hA, above, fun (r : Nat) => ?_⟩
+  refine ⟨F.later σ.size τ'.size lt, ⟨rfl, rfl⟩, hA, above, fun (r : Nat) => ?_⟩
   by_cases hr : r < σ.size
   · rw [below r hr, hg.same _ (h.addr_lt hr)]
     have hc := h.cells r

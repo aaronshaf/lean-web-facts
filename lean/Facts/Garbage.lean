@@ -55,7 +55,8 @@ theorem addRefs_val (hF : F.Knows K) : ∀ (v : Value M) (acc : List Ref), (F.va
   | .rest vs, acc => by rw [Filling.val, Val.addRefs, F.vals_eq, addRefsOfList_val hF vs acc, Knowledge.addRefs]
   | .prop o k, acc => by rw [Filling.val, Val.addRefs, addRefs_val hF k acc, Knowledge.addRefs]; rfl
   | .obj _, _ | .list _, _ | .record _, _ | .node _ _, _ | .undefined, _ | .null, _ | .bool _, _ | .str _, _ | .num _, _ | .big _, _ | .math _, _ | .enum _, _ | .alg _, _
-  | .text _, _ | .real _, _ | .charSet _, _ | .interval _ _ _, _ | .absent, _ => by simp only [Filling.val, Val.addRefs, Knowledge.addRefs, List.map_cons]
+  | .text _, _ | .charSet _, _ | .interval _ _ _, _ | .absent, _ => by simp only [Filling.val, Val.addRefs, Knowledge.addRefs, List.map_cons]
+  | .real x, _ => by rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [e] <;> rfl
 theorem addRefsOfList_val (hF : F.Knows K) : ∀ (vs : List (Value M)) (acc : List Ref), Val.addRefsOfList (vs.map F.val) (acc.map F.addr) = (K.addRefsOfList vs acc).map F.addr
   | [], _ => rfl
   | v :: vs, acc => by rw [List.map_cons, Val.addRefsOfList, addRefs_val hF v acc, addRefsOfList_val hF vs, Knowledge.addRefsOfList]
@@ -268,6 +269,7 @@ theorem entriesOf_val (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (map : R
   cases M.field σ map n%"WeakMapData" with
   | list es => simp only [Filling.val, h.elems es hR, refsOfList_val hF]
   | sym r => rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
+  | real x => by_real
   | _ => rfl
 
 /-- The key and the value of an entry, each as it is with the unknowns filled in. -/
@@ -371,12 +373,14 @@ theorem isTarget_eq (hF : F.Knows K) (v : Value M) : Garbage.isTarget (F.val v) 
       generalize F.val (.sym r) = v
       intro hv
       cases hv <;> rfl
+  | real x => by_real
   | _ => rfl
 
 theorem elemsOf_val (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (v : Value M) : Garbage.elemsOf τ (F.val v) = (Garbage.elemsOf σ v).map F.val := by
   cases v with
   | list l => exact h.elems l hR
   | sym r => rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
+  | real x => by_real
   | _ => rfl
 
 theorem held_val (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (r : Ref) : Garbage.held τ (F.addr r) = (K.held σ r).map F.val := by

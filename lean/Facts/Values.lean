@@ -9,14 +9,15 @@ namespace Facts
 
 open Ecma Ecma.Machine
 
-/-- Goes through the values that something can be, where only those of the specification matter: an unknown is a value of the language. -/
+/-- Goes through the values that something can be, where only those of the specification matter: an unknown is a value of the language, or a mathematical one. -/
 macro "by_kind" v:ident : tactic => `(tactic| (cases $v:ident <;> first
   | rfl
   | (obtain ⟨⟨w, hw⟩, e⟩ := Filling.val_sym_lang _ _
      rw [e]
      cases w <;> first
        | (cases hw; done)
-       | rfl)))
+       | rfl)
+  | (rcases Filling.real_cases _ _ with e | ⟨_, e⟩ <;> rw [e] <;> rfl)))
 
 /-- The same for a Symbol that the goal has already. -/
 macro "by_unknown" : tactic => `(tactic| (
@@ -25,6 +26,9 @@ macro "by_unknown" : tactic => `(tactic| (
   cases w <;> first
     | (cases hw; done)
     | rfl))
+
+/-- The same for a real number, which can be the mark of a mathematical value. -/
+macro "by_real" : tactic => `(tactic| (rcases Filling.real_cases _ _ with e | ⟨_, e⟩ <;> rw [e] <;> rfl))
 
 variable {M : Model} {F : Filling M.toSorts} {R : M.Store → M.Store → Prop} {σ τ : M.Store}
 
@@ -115,10 +119,23 @@ theorem textOf_eq (h : Fills M F R) (hR : R σ τ) (t : Ref) (n : ParseNode) : P
   rw [h.field t _ hR]
   exact text_val _ _ _
 
-theorem unitsOfVals_eq : ∀ vs : List (Value M), Prim.unitsOfVals (vs.map F.val) = Prim.unitsOfVals vs
-  | [] => rfl
+/-- The code units that a List holds, when they are known: an unknown one is none that the run finds. -/
+theorem unitsOfVals_or : ∀ vs : List (Value M), Prim.unitsOfVals (vs.map F.val) = Prim.unitsOfVals vs ∨ Prim.unitsOfVals vs = none
+  | [] => .inl rfl
   | v :: vs => by
-    have ih := unitsOfVals_eq vs
+    cases v with
+    | math a => cases a with
+      | int n => cases n with
+        | ofNat n => rcases unitsOfVals_or vs with ih | ih <;> simp only [List.map_cons, Filling.val, Prim.unitsOfVals, ih, true_or, or_true]
+        | negSucc n => exact .inr rfl
+      | _ => exact .inr rfl
+    | _ => exact .inr rfl
+
+/-- The same, when none of them is an unknown. -/
+theorem unitsOfVals_eq : ∀ {vs : List (Value M)}, Known F vs → Prim.unitsOfVals (vs.map F.val) = Prim.unitsOfVals vs
+  | [], _ => rfl
+  | v :: vs, hk => by
+    have ih := unitsOfVals_eq hk.tail
     cases v with
     | math a => cases a with
       | int n => cases n with
@@ -131,24 +148,36 @@ theorem unitsOfVals_eq : ∀ vs : List (Value M), Prim.unitsOfVals (vs.map F.val
       cases w <;> first
         | (cases hw; done)
         | rfl
+    | real x => rw [List.map_cons, F.val_known_real hk.head]; rfl
     | _ => rfl
 
-theorem codePointsVal_eq (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : F.isUnknown v = false) :
+theorem codePointsVal_eq (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : F.isUnknown v = false) (he : ∀ r, v = .list r → Known F (M.elems σ r)) :
     Prim.codePointsVal τ (F.val v) = Prim.codePointsVal σ v := by
   cases v with
-  | list r => simp only [Filling.val, Prim.codePointsVal, h.elems r hR, unitsOfVals_eq]
+  | list r => simp only [Filling.val, Prim.codePointsVal, h.elems r hR, unitsOfVals_eq (he r rfl)]
   | node t n => simp only [Filling.val, Prim.codePointsVal, textOf_eq h hR]
   | sym r => rw [F.val_known hv]; rfl
+  | real x => rw [F.val_known_real hv]; rfl
   | _ => rfl
 
-theorem characterNumbers_eq (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : F.isUnknown v = false) :
-    Prim.characterNumbers τ (F.val v) = Prim.characterNumbers σ v := by
+theorem codePointsVal_or (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : F.isUnknown v = false) :
+    Prim.codePointsVal τ (F.val v) = Prim.codePointsVal σ v ∨ Prim.codePointsVal σ v = none := by
   cases v with
-  | str s => rfl
-  | list r => exact codePointsVal_eq h hR hv
-  | node t n => exact codePointsVal_eq h hR hv
-  | sym r => rw [F.val_known hv]; rfl
-  | _ => rfl
+  | list r =>
+    simp only [Filling.val, Prim.codePointsVal, h.elems r hR]
+    exact unitsOfVals_or _
+  | node t n => simp only [Filling.val, Prim.codePointsVal, textOf_eq h hR, true_or]
+  | text s => exact .inl rfl
+  | _ => exact .inr rfl
+
+theorem characterNumbers_or (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : F.isUnknown v = false) :
+    Prim.characterNumbers τ (F.val v) = Prim.characterNumbers σ v ∨ Prim.characterNumbers σ v = none := by
+  cases v with
+  | str s => exact .inl rfl
+  | list r => exact codePointsVal_or h hR hv
+  | node t n => exact codePointsVal_or h hR hv
+  | text s => exact .inl rfl
+  | _ => exact .inr rfl
 
 theorem around_eq (h : Fills M F R) (hR : R σ τ) (t : Ref) (n : ParseNode) : Prim.around τ (F.addr t) n = Prim.around σ t n := by
   unfold Prim.around
@@ -194,24 +223,37 @@ theorem nodeOfFrames_eq (P : Machine.Program) : ∀ fs : List (Frame M.toSorts),
 
 /-! ## Strings -/
 
-theorem strOfPart_eq (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : F.isUnknown v = false) : Prim.strOfPart τ (F.val v) = Prim.strOfPart σ v := by
+theorem strOfPart_or (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : F.isUnknown v = false) :
+    Prim.strOfPart τ (F.val v) = Prim.strOfPart σ v ∨ Prim.strOfPart σ v = none := by
   cases v with
-  | list r => simp only [Filling.val, Prim.strOfPart, h.elems r hR, unitsOfVals_eq]
-  | sym r => rw [F.val_known hv]; rfl
+  | str s => exact .inl rfl
+  | list r =>
+    simp only [Filling.val, Prim.strOfPart, h.elems r hR]
+    rcases unitsOfVals_or (F := F) (M.elems σ r) with e | e <;> rw [e]
+    · exact .inl rfl
+    · exact .inr rfl
   | math a => cases a with
-    | int n => cases n <;> rfl
-    | _ => rfl
-  | _ => rfl
+    | int n => cases n <;> exact .inl rfl
+    | _ => exact .inr rfl
+  | _ => exact .inr rfl
 
 theorem partLength_eq (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : F.isUnknown v = false) : Prim.partLength τ (F.val v) = Prim.partLength σ v := by
   cases v with
   | list r => exact h.length r hR
   | sym r => rw [F.val_known hv]; rfl
+  | real x => rw [F.val_known_real hv]; rfl
   | _ => rfl
 
-theorem strsOfParts_eq (h : Fills M F R) (hR : R σ τ) : ∀ {vs : List (Value M)}, Known F vs → Prim.strsOfParts τ (vs.map F.val) = Prim.strsOfParts σ vs
-  | [], _ => rfl
-  | v :: vs, hk => by simp only [List.map_cons, Prim.strsOfParts, strOfPart_eq h hR hk.head, strsOfParts_eq h hR hk.tail]
+theorem strsOfParts_or (h : Fills M F R) (hR : R σ τ) : ∀ {vs : List (Value M)}, Known F vs →
+    Prim.strsOfParts τ (vs.map F.val) = Prim.strsOfParts σ vs ∨ Prim.strsOfParts σ vs = none
+  | [], _ => .inl rfl
+  | v :: vs, hk => by
+    simp only [List.map_cons, Prim.strsOfParts]
+    rcases strOfPart_or h hR hk.head with e | e <;> rw [e]
+    · rcases strsOfParts_or h hR hk.tail with e | e <;> rw [e]
+      · exact .inl rfl
+      · exact .inr (by split <;> first | rfl | (next h => cases h))
+    · exact .inr rfl
 
 theorem partsLength_eq (h : Fills M F R) (hR : R σ τ) : ∀ {vs : List (Value M)}, Known F vs → Prim.partsLength τ (vs.map F.val) = Prim.partsLength σ vs
   | [], _ => rfl
@@ -222,10 +264,12 @@ namespace Prims
 theorem stringConcat : Follows (M := M) Prim.stringConcat := by
   intro F R h E σ τ hR args hk
   unfold Prim.stringConcat
-  rw [partsLength_eq h hR hk, strsOfParts_eq h hR hk]
+  rw [partsLength_eq h hR hk]
   split
-  · split
-    · exact .ok hR
+  · rcases strsOfParts_or h hR hk with e | e <;> rw [e]
+    · split
+      · exact .ok hR
+      · exact .fail
     · exact .fail
   · exact .fail
 
@@ -250,19 +294,23 @@ theorem toString : Follows (M := M) Prim.toString := by
           | exact absurd rfl (hv _)
           | (cases e; done)
           | (rw [F.val_known hk.head] at e; cases e)
-      rw [List.map_cons, List.map_nil, one σ v hv, one τ _ hv', partLength_eq h hR hk.head, strOfPart_eq h hR hk.head]
-      split
-      · exact .ok hR
-      · exact .fail
-      · exact .fail
+          | (rw [F.val_known_real hk.head] at e; cases e)
+      rw [List.map_cons, List.map_nil, one σ v hv, one τ _ hv', partLength_eq h hR hk.head]
+      rcases strOfPart_or h hR hk.head with e | e <;> rw [e]
+      · split
+        · exact .ok hR
+        · exact .fail
+        · exact .fail
+      · split <;> first
+          | exact .fail
+          | (next h => cases h)
   · cases v <;> first
       | exact .fail
       | (rw [List.map_cons, F.val_known hk.head]; exact .fail)
 
 theorem codePoint : Follows (M := M) Prim.codePoint := by
   intro F R h E σ τ hR args hk
-  have he (t : Ref) (n : ParseNode) := codePointsVal_eq h hR (v := .node t n) rfl
-  simp only [Filling.val] at he
+  have he (t : Ref) (n : ParseNode) : Prim.codePointsVal τ (.node (F.addr t) n) = Prim.codePointsVal σ (.node t n) := by simp only [Prim.codePointsVal, textOf_eq h hR]
   prim_with h hR hk [Prim.codePoint, he]
 
 theorem codePoints : Follows (M := M) Prim.codePoints := by
@@ -271,16 +319,16 @@ theorem codePoints : Follows (M := M) Prim.codePoints := by
   · exact .fail
   · show Alike F R F.val (match Prim.codePointsVal σ v with | some cps => Prim.newList (cps.map Prim.nat) σ | none => Prim.badArgs σ)
       (match Prim.codePointsVal τ (F.val v) with | some cps => Prim.newList (cps.map Prim.nat) τ | none => Prim.badArgs τ)
-    rw [codePointsVal_eq h hR hk.head]
-    split
-    · exact newList_alike' h hR (by rw [List.map_map]; rfl)
+    rcases codePointsVal_or h hR hk.head with e | e <;> rw [e]
+    · split
+      · exact newList_alike' h hR (by rw [List.map_map]; rfl)
+      · exact .fail
     · exact .fail
   · exact .fail
 
 theorem codePointCountExcluding : Follows (M := M) Prim.codePointCountExcluding := by
   intro F R h E σ τ hR args hk
-  have he (t : Ref) (n : ParseNode) := codePointsVal_eq h hR (v := .node t n) rfl
-  simp only [Filling.val] at he
+  have he (t : Ref) (n : ParseNode) : Prim.codePointsVal τ (.node (F.addr t) n) = Prim.codePointsVal σ (.node t n) := by simp only [Prim.codePointsVal, textOf_eq h hR]
   prim_with h hR hk [Prim.codePointCountExcluding, he]
 
 theorem codeUnits : Follows (M := M) Prim.codeUnits := by
@@ -289,7 +337,7 @@ theorem codeUnits : Follows (M := M) Prim.codeUnits := by
   all_goals first
     | (reduce_sides; results; exact .fail)
     | exact newList_alike' h hR (by rw [List.map_map]; rfl)
-    | (rw [List.map_cons, F.val_known hk.head]; exact .fail)
+    | (rw [List.map_cons]; known hk.head; exact .fail)
 
 theorem codeUnitsAsCodePoints : Follows (M := M) Prim.codeUnitsAsCodePoints := by
   intro F R h E σ τ hR args hk
@@ -297,7 +345,7 @@ theorem codeUnitsAsCodePoints : Follows (M := M) Prim.codeUnitsAsCodePoints := b
   all_goals first
     | (reduce_sides; results; exact .fail)
     | exact newList_alike' h hR (by rw [List.map_map]; rfl)
-    | (rw [List.map_cons, F.val_known hk.head]; exact .fail)
+    | (rw [List.map_cons]; known hk.head; exact .fail)
 
 theorem sourceText : Follows (M := M) Prim.sourceText := by
   intro F R h E σ τ hR args hk
@@ -367,8 +415,9 @@ theorem toNumber : Follows (M := M) Prim.toNumber := by
   all_goals first
     | (reduce_sides; results; exact .fail)
     | exact .ok hR
-    | exact nearestToReal_alike hR _
-    | (rw [List.map_cons, F.val_known hk.head]; exact .fail)
+    | (rw [List.map_cons]; known hk.head; first
+      | exact nearestToReal_alike hR _
+      | exact .fail)
 
 end Prims
 

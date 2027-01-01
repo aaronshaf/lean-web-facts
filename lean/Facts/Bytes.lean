@@ -12,11 +12,11 @@ open Ecma Ecma.Machine
 
 variable {M : Model} {F : Filling M.toSorts} {R : M.Store → M.Store → Prop} {σ τ : M.Store}
 
-theorem bytesOf_eq (h : Fills M F R) (hR : R σ τ) (v : Value M) : Prim.bytesOf τ (F.val v) = Prim.bytesOf σ v := by
-  cases v with
-  | list r => simp only [Filling.val, Prim.bytesOf, h.elems r hR, natsOf_eq]
-  | sym r => by_unknown
-  | _ => rfl
+theorem bytesOf_sound (h : Fills M F R) (hR : R σ τ) {v : Value M} {bs : List Nat} (hb : Prim.bytesOf σ v = some bs) : Prim.bytesOf τ (F.val v) = some bs := by
+  unfold Prim.bytesOf at hb
+  split at hb
+  · next r => simp only [Filling.val, Prim.bytesOf, h.elems r hR, natsOf_sound hb]
+  · cases hb
 
 theorem elementsAt_eq (h : Fills M F R) (hR : R σ τ) (r : Ref) : ∀ n i : Nat, Prim.elementsAt τ (F.addr r) n i = (Prim.elementsAt σ r n i).map (List.map F.val)
   | 0, _ => rfl
@@ -81,9 +81,9 @@ theorem floatFromBytes : Follows (M := M) Prim.floatFromBytes := by
   intro F R h E σ τ hR args hk
   unfold Prim.floatFromBytes
   split
-  · simp only [List.map_cons, List.map_nil, bytesOf_eq h hR, show ∀ f, F.val (.enum f : Value M) = .enum f from fun _ => rfl]
+  · simp only [List.map_cons, List.map_nil, show ∀ f, F.val (.enum f : Value M) = .enum f from fun _ => rfl]
     split
-    · exact .ok hR
+    · next hb hf => rw [bytesOf_sound h hR hb, hf]; exact .ok hR
     · exact .fail
   · exact .fail
 
@@ -101,9 +101,9 @@ theorem unsignedFromBytes : Follows (M := M) Prim.unsignedFromBytes := by
   intro F R h E σ τ hR args hk
   unfold Prim.unsignedFromBytes
   split
-  · simp only [List.map_cons, List.map_nil, bytesOf_eq h hR]
+  · simp only [List.map_cons, List.map_nil]
     split
-    · exact .ok hR
+    · next hb => rw [bytesOf_sound h hR hb]; exact .ok hR
     · exact .fail
   · exact .fail
 
@@ -111,9 +111,9 @@ theorem signedFromBytes : Follows (M := M) Prim.signedFromBytes := by
   intro F R h E σ τ hR args hk
   unfold Prim.signedFromBytes
   split
-  · simp only [List.map_cons, List.map_nil, bytesOf_eq h hR]
+  · simp only [List.map_cons, List.map_nil]
     split
-    · exact .ok hR
+    · next hb => rw [bytesOf_sound h hR hb]; exact .ok hR
     · exact .fail
   · exact .fail
 
@@ -128,10 +128,13 @@ theorem base64 : Follows (M := M) Prim.base64 := by
   intro F R h E σ τ hR args hk
   unfold Prim.base64
   split
-  · simp only [List.map_cons, List.map_nil, bytesOf_eq h hR, show ∀ s, F.val (.str s : Value M) = .str s from fun _ => rfl,
+  · simp only [List.map_cons, List.map_nil, show ∀ s, F.val (.str s : Value M) = .str s from fun _ => rfl,
       show ∀ b, F.val (.bool b : Value M) = .bool b from fun _ => rfl]
     split
-    · split
+    · next hb =>
+      rw [bytesOf_sound h hR hb]
+      simp only
+      split
       · exact .ok hR
       · exact .fail
     · exact .fail

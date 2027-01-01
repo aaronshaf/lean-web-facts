@@ -24,6 +24,7 @@ theorem allElems_eq (h : Fills M F R) (hR : R σ τ) : ∀ {vs : List (Value M)}
       | none => rfl
       | some ws => simp only [Option.map_some, List.map_append]
     | sym r => rw [List.map_cons, F.val_known hk.head]; rfl
+    | real x => rw [List.map_cons, F.val_known_real hk.head]; rfl
     | _ => rfl
 
 theorem extended_alike (h : Fills M F R) (hR : R σ τ) (r : Ref) (vs : List (Value M)) :
@@ -50,6 +51,7 @@ theorem slots_eq : ∀ vs : List (Value M), Prim.slots (vs.map F.val) = (Prim.sl
       cases w <;> first
         | (cases hw; done)
         | rfl
+    | real x => rw [List.map_cons]; by_real
     | _ => rfl
 
 namespace Prims
@@ -123,7 +125,7 @@ theorem currentRealm : Follows (M := M) Prim.currentRealm := by
 
 theorem add : Follows (M := M) Prim.add := by
   intro F R h E σ τ hR args hk
-  have ha := realArith_alike (F := F) hR RealTerm.add hk
+  have ha := realArith_alike (F := F) hR RealTerm.add (fun _ _ => rfl) hk
   peel 12
   all_goals (try simp only [known_cons, Filling.isUnknown, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hk)
   all_goals (try simp only [List.map_cons, List.map_nil, Filling.val, hk] at ha ⊢)
@@ -134,7 +136,7 @@ theorem add : Follows (M := M) Prim.add := by
 
 theorem sub : Follows (M := M) Prim.sub := by
   intro F R h E σ τ hR args hk
-  have ha := realArith_alike (F := F) hR RealTerm.sub hk
+  have ha := realArith_alike (F := F) hR RealTerm.sub (fun _ _ => rfl) hk
   peel 12
   all_goals (try simp only [known_cons, Filling.isUnknown, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hk)
   all_goals (try simp only [List.map_cons, List.map_nil, Filling.val, hk] at ha ⊢)

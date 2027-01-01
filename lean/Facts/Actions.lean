@@ -7,7 +7,7 @@ import Facts.Realms
 # Actions
 
 The step primitives that change the store (spec 020 FR2). `Knowledge.act` does one where some values are not known. It does what the machine does when no unknown is in what the action
-compares, which is the key of a property, or the elements of a List in which a value is looked for. Otherwise it refuses (spec 025 FR2).
+looks at, which is the key of a property, the elements of a List in which a value is looked for, or a number that the machine itself keeps. Otherwise it refuses (spec 025 FR2).
 -/
 
 namespace Facts
@@ -16,17 +16,25 @@ open Ecma Ecma.Machine Ecma.Notation
 
 variable {M : Model} {F : Filling M.toSorts} {K : Knowledge M.toSorts} {R : M.Store → M.Store → Prop} {σ τ : M.Store} {E : Env M}
 
-/-- Whether what an action compares is known: the key of a property, and each element of a List in which it looks for a value, up to the one that is the same. -/
-def Knowledge.clearFor (K : Knowledge M.toSorts) (σ : M.Store) : Action → List (Value M) → Bool
+/-- Whether what an action looks at is known: the key of a property, and each element of a List in which it looks for a value, up to the one that is the same; how many execution contexts
+there are; and where an event of the memory has its place, and which bytes it touches. -/
+def Knowledge.clearFor (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) (cx : List Ref) : Action → List (Value M) → Bool
   | .createDataProperty, k :: _ | .createAccessorProperty, k :: _ | .replaceWithAccessor, k :: _ | .replaceWithData, k :: _ | .setAttributes, k :: _
   | .removeOwnProperty, k :: _ => K.clear k
   | .remove, v :: .list r :: more | .replace, v :: .list r :: _ :: more => (K.amongIn (!more.isEmpty) v (M.elems σ r)).isSome
+  | .pushContext, _ | .restoreContext, _ | .removeContext, _ | .discardResources, _ => K.clearDepth σ cx
+  | .addEvent, [.record e, .list events] => match M.field σ E.agent n%"EventsRecord" with
+    | .record record => K.clearAdd σ record events e
+    | _ => true
+  | .addSynchronization, .list pair :: _ => match M.field σ E.agent n%"EventsRecord", M.elem σ pair 0 with
+    | .record record, some (.record s) => K.clear (M.field σ record n%"Seen") && K.clearEvent σ s
+    | _, _ => true
   | _, _ => true
 
 /-- An action does with the unknowns filled in what it did, when what it compares is known. -/
 def ActsAlike (a : Action) : Prop :=
   ∀ {F : Filling M.toSorts} {K : Knowledge M.toSorts} {R : M.Store → M.Store → Prop} (_ : Fills M F R) (_ : F.Knows K) {E : Env M} {σ τ : M.Store} (_ : R σ τ)
-    (vs : List (Value M)) (cx : List Ref), K.clearFor σ a vs = true → AlikeA F R (Act.run a E vs σ cx) (Act.run a (F.env E) (vs.map F.val) τ (cx.map F.addr))
+    (vs : List (Value M)) (cx : List Ref), K.clearFor E σ cx a vs = true → AlikeA F R (Act.run a E vs σ cx) (Act.run a (F.env E) (vs.map F.val) τ (cx.map F.addr))
 
 /-! ## Property Descriptors -/
 
@@ -47,7 +55,8 @@ theorem fieldOr_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (d : Ref) (
   cases v <;> first
     | rfl
     | exact hl
-    | (rcases hF.cases _ with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] at hl ⊢ <;> exact hl)
+    | (rcases hF.cases _ with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] at hl ⊢ <;> exact hl; done)
+    | (rcases F.real_cases _ with e | ⟨_, e⟩ <;> rw [e] at hl ⊢ <;> exact hl)
 
 theorem fieldOr_undefined (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (d : Ref) (f : Name) :
     Act.fieldOr τ (F.addr d) f .undefined = (Act.fieldOr σ d f .undefined).map F.lang := fieldOr_eq h hF hR d f .undefined
@@ -170,15 +179,12 @@ theorem setMethods_keeps (h : Fills M F R) (o : Ref) : ∀ (ms : List (Name × A
 theorem fieldName_sound {n : Value M} {f : Name} (hn : Prim.fieldName n = some f) : Prim.fieldName (F.val n) = some f := by
   cases n <;> first | exact hn | (cases hn; done)
 
-theorem contextDepth_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (cx : List Ref) : Act.contextDepth τ (cx.map F.addr) = Act.contextDepth σ cx := by
-  unfold Act.contextDepth
-  rw [depth?_eq h hF hR, List.length_map]
-
-theorem forgetDepth_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (cx : List Ref) : R (Act.forgetDepth σ cx) (Act.forgetDepth τ (cx.map F.addr)) := by
+theorem forgetDepth_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {cx : List Ref} (hd : K.clearDepth σ cx = true) :
+    R (Act.forgetDepth σ cx) (Act.forgetDepth τ (cx.map F.addr)) := by
   cases cx with
   | nil => exact hR
   | cons c cs =>
-    have hd := depth?_eq h hF hR (c :: cs)
+    have hd := depth?_eq h hF hR hd
     simp only [List.map_cons] at hd ⊢
     simp only [Act.forgetDepth, hd]
     cases Act.depth? σ (c :: cs) with
@@ -463,30 +469,30 @@ theorem createIndirect : ActsAlike (M := M) .createIndirect := by
 /-! ### Execution contexts -/
 
 theorem pushContext : ActsAlike (M := M) .pushContext := by
-  rintro F K R h hF E σ τ hR vs cx -
+  intro F K R h hF E σ τ hR vs cx hd
   act_cases 3
   next c =>
-  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.pushContext, depth?_eq h hF hR]
+  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.pushContext, depth?_eq h hF hR hd]
   cases Act.depth? σ cx with
   | none => exact AlikeA.ok (cx := c :: cx) hR
   | some n => exact AlikeA.ok (cx := c :: cx) (h.setField c _ (.math (.int (.ofNat (n + 1)))) hR)
 
 theorem restoreContext : ActsAlike (M := M) .restoreContext := by
-  rintro F K R h hF E σ τ hR vs cx -
+  intro F K R h hF E σ τ hR vs cx hd
   act_cases
   next a b c d cx =>
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.restoreContext, F.beq_addr]
   cases Nat.beq a c && Nat.beq b d with
-  | true => exact AlikeA.ok (cx := d :: cx) (forgetDepth_alike h hF hR (c :: d :: cx))
+  | true => exact AlikeA.ok (cx := d :: cx) (forgetDepth_alike h hF hR (cx := c :: d :: cx) hd)
   | false => exact .fail
 
 theorem removeContext : ActsAlike (M := M) .removeContext := by
-  rintro F K R h hF E σ τ hR vs cx -
+  intro F K R h hF E σ τ hR vs cx hd
   act_cases
   next a c cx =>
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.removeContext, F.beq_addr]
   cases Nat.beq a c with
-  | true => exact .ok (forgetDepth_alike h hF hR (c :: cx))
+  | true => exact .ok (forgetDepth_alike h hF hR (cx := c :: cx) hd)
   | false => exact .fail
 
 theorem suspend : ActsAlike (M := M) .suspend := by
@@ -540,7 +546,7 @@ theorem resumeTopContext : ActsAlike (M := M) .resumeTopContext := by
   next c cx => exact AlikeA.ok (cx := c :: cx) hR
 
 theorem discardResources : ActsAlike (M := M) .discardResources := by
-  rintro F K R h hF E σ τ hR vs cx -
+  intro F K R h hF E σ τ hR vs cx hd
   act_cases
   next => exact .ok hR
   next c cx =>
@@ -548,7 +554,7 @@ theorem discardResources : ActsAlike (M := M) .discardResources := by
   cases M.limits.tailCalls with
   | false => exact AlikeA.ok (cx := c :: cx) hR
   | true =>
-    have hd := contextDepth_eq h hF hR (c :: cx)
+    have hd := contextDepth_eq h hF hR (cx := c :: cx) hd
     rw [List.map_cons] at hd
     simp only [hd]
     exact AlikeA.ok (cx := c :: cx) (h.setField c _ (.bool true) (h.setField c _ (.math (.int (.ofNat _))) hR))
@@ -568,45 +574,54 @@ theorem storeBytes : ActsAlike (M := M) .storeBytes := by
   rintro F K R h hF E σ τ hR vs cx -
   act_cases
   next bytes r i =>
-  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.storeBytes, h.elems bytes hR, h.length _ hR, natsOf_eq]
-  cases natsOf (M.elems σ bytes) with
+  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.storeBytes, h.elems bytes hR, h.length _ hR]
+  cases hn : natsOf (M.elems σ bytes) with
   | none => exact .fail
-  | some _ => cases Nat.ble (i + M.length σ bytes) (M.length σ r) with
+  | some _ =>
+    rw [natsOf_sound hn]
+    cases Nat.ble (i + M.length σ bytes) (M.length σ r) with
     | false => exact .fail
     | true => exact .ok (storeElems_keeps h r i _ hR)
 
 theorem addEvent : ActsAlike (M := M) .addEvent := by
-  rintro F K R h hF E σ τ hR vs cx -
+  intro F K R h hF E σ τ hR vs cx hc
   act_cases
   next e events =>
   have hr : M.field τ (F.env E).agent n%"EventsRecord" = F.val (M.field σ E.agent n%"EventsRecord") := h.field _ _ hR
+  simp only [Knowledge.clearFor] at hc
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.addEvent, hr]
+  revert hc
   cases M.field σ E.agent n%"EventsRecord" with
   | record record =>
-    have ha := add_alike h hF hR record events e
+    intro hc
+    have ha := add_alike h hF hR hc
     simp only [Filling.val]
     cases hs : Memory.add record events e σ with
     | error => exact .fail
     | ok σ' => obtain ⟨τ', ht, hR'⟩ := ha σ' hs; rw [ht]; exact .ok hR'
-  | _ => exact .fail
+  | _ => exact fun _ => .fail
 
 theorem addSynchronization : ActsAlike (M := M) .addSynchronization := by
-  rintro F K R h hF E σ τ hR vs cx -
+  intro F K R h hF E σ τ hR vs cx hc
   act_cases
   next pair pairs =>
   have hr : M.field τ (F.env E).agent n%"EventsRecord" = F.val (M.field σ E.agent n%"EventsRecord") := h.field _ _ hR
+  simp only [Knowledge.clearFor] at hc
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.addSynchronization, hr]
+  revert hc
   cases M.field σ E.agent n%"EventsRecord" with
   | record record =>
     simp only [Filling.val, h.elem pair 0 hR]
     cases M.elem σ pair 0 with
-    | none => exact .fail
+    | none => exact fun _ => .fail
     | some v => cases v with
       | record s =>
-        simp only [Option.map_some, Filling.val, accessOf_eq h hF hR]
-        exact .ok (h.push pairs (.list pair) (follow_keeps h hF hR record _))
-      | _ => exact .fail
-  | _ => exact .fail
+        intro hc
+        obtain ⟨hs, he⟩ := Bool.and_eq_true_iff.1 hc
+        simp only [Option.map_some, Filling.val, accessOf_eq h hF hR he]
+        exact .ok (h.push pairs (.list pair) (follow_keeps h hF hR hs _))
+      | _ => exact fun _ => .fail
+  | _ => exact fun _ => .fail
 
 /-! ### Calls -/
 
@@ -620,9 +635,9 @@ end Acts
 
 /-! ## All of them -/
 
-/-- Does an action as the machine does it, when what it compares is known. -/
+/-- Does an action as the machine does it, when what it looks at is known. -/
 def Knowledge.actClear (K : Knowledge M.toSorts) (a : Action) (E : Env M) (vs : List (Value M)) (σ : M.Store) (cx : List Ref) : Acted M :=
-  match K.clearFor σ a vs with
+  match K.clearFor E σ cx a vs with
   | true => Act.run a E vs σ cx
   | false => .fail unknownFault σ
 

@@ -38,7 +38,7 @@ def Knowledge.actually (K : Knowledge M.toSorts) : Res M (Value M) → Res M (Va
 def Knowledge.part (K : Knowledge M.toSorts) (σ : M.Store) (v : Value M) : Option (Value M × Nat) :=
   match K.of v with
   | some (.string most) => some (v, most)
-  | some .number => none
+  | some _ => none
   | none => (Prim.strOfPart σ v).map fun s => (.str s, Prim.partLength σ v)
 
 /-- The same of some parts, and how many code units they have together. -/
@@ -108,8 +108,10 @@ def languageType : Value M → Option Nat
 
 def Knowledge.typeOf (K : Knowledge M.toSorts) (v : Value M) : Option Nat :=
   match K.of v with
-  | some .number => some 5
-  | some (.string _) => some 3
+  | some s => match s.isNumber, s with
+    | true, _ => some 5
+    | false, .string _ => some 3
+    | false, _ => none
   | none => languageType v
 
 /-- What a comparison of §7.2 says, when that is known: by the types, or by what is known of two Numbers or two Strings. -/
@@ -305,6 +307,9 @@ theorem there_alike (hF : F.Knows K) (hR : R σ τ) (f : Name) (v : Value M) :
   | sym r =>
     have := Alike.ok (F := F) (to := F.val) (a := (.sym r : Value M)) hR
     rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] at this ⊢ <;> exact this
+  | real x =>
+    have := Alike.ok (F := F) (to := F.val) (a := (.real x : Value M)) hR
+    rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [e] at this ⊢ <;> exact this
   | absent => exact .fail
   | _ => exact .ok hR
 
@@ -336,7 +341,8 @@ theorem isCompletion_val (hF : F.Knows K) {v : Value M} (hv : ∀ t a b, v ≠ .
   cases v <;> first
     | exact hv _ _ _ rfl
     | (cases e; done)
-    | (rcases hF.cases _ with e' | ⟨_, e'⟩ | ⟨_, e'⟩ <;> rw [e'] at e <;> cases e)
+    | (rcases hF.cases _ with e' | ⟨_, e'⟩ | ⟨_, e'⟩ <;> rw [e'] at e <;> cases e; done)
+    | (rcases F.real_cases _ with e' | ⟨_, e'⟩ <;> rw [e'] at e <;> cases e)
 
 theorem makeCompletion_ok {fs : List (Name × Value M)} {t : Name} {v w : Value M} (ha : Ecma.find? n%"Type" fs = some (.enum t)) (hb : Ecma.find? n%"Value" fs = some v)
     (hc : Ecma.find? n%"Target" fs = some w) (hv : ∀ t a b, v ≠ .completion t a b) (σ : M.Store) : makeCompletion fs σ = .ok (.completion t v w) σ := by
@@ -422,6 +428,11 @@ theorem toCompletion_alike (hF : F.Knows K) {x y : Res M (Value M)} (hx : Alike 
         show _ = (Res.ok (.normal (F.val (.sym r))) τ : Res M (Value M))
         rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl]
       exact Alike.ok (a := (.normal (.sym r) : Value M)) hR
+    | real x =>
+      rw [show toCompletion (.ok (F.val (.real x)) τ) = .ok (F.val (.normal (.real x) : Value M)) τ from by
+        show _ = (Res.ok (.normal (F.val (.real x))) τ : Res M (Value M))
+        by_real]
+      exact Alike.ok (a := (.normal (.real x) : Value M)) hR
     | _ => exact .ok hR
 
 /-! ## Strings with unknown parts -/
@@ -430,6 +441,7 @@ theorem of_known (hF : F.Knows K) {v : Value M} (hv : K.of v = none) : F.isUnkno
   cases v <;> first
     | rfl
     | exact F.isUnknown_sym.2 (hF.known _ hv)
+    | exact hF.isUnknown (beq_iff_eq.2 (hF.ofReal_none hv))
 
 theorem part_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {v p : Value M} {n : Nat} (hp : K.part σ v = some (p, n)) :
     ∃ s, F.val p = .str s ∧ Prim.strOfPart τ (F.val v) = some s ∧ Prim.partLength τ (F.val v) ≤ n := by
@@ -448,7 +460,10 @@ theorem part_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {v p : Valu
     | none => rw [hs] at hp; cases hp
     | some s =>
       rw [hs] at hp; cases hp
-      exact ⟨s, rfl, (strOfPart_eq h hR hk).trans hs, Nat.le_of_eq (partLength_eq h hR hk)⟩
+      refine ⟨s, rfl, ?_, Nat.le_of_eq (partLength_eq h hR hk)⟩
+      rcases strOfPart_or h hR hk with e | e
+      · exact e.trans hs
+      · rw [e] at hs; cases hs
 
 theorem parts_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : ∀ {vs ps : List (Value M)} {n : Nat}, K.parts σ vs = some (ps, n) →
     ∃ ss, strings (ps.map F.val) = some ss ∧ Prim.strsOfParts τ (vs.map F.val) = some ss ∧ Prim.partsLength τ (vs.map F.val) ≤ n
@@ -604,9 +619,15 @@ theorem runPrimByValue_alike (h : Fills M F R) (hF : F.Knows K) {p : Notation.Pr
 theorem typeOf_sound (hF : F.Knows K) {v : Value M} {a : Nat} (h : K.typeOf v = some a) : languageType (F.val v) = some a := by
   unfold Knowledge.typeOf at h
   split at h
-  · next hs => cases h; have := hF.val_has hs; revert this; generalize F.val v = w; intro hw; cases hw; rfl
-  · next hs => cases h; have := hF.val_has hs; revert this; generalize F.val v = w; intro hw; cases hw; rfl
-  · next hn => cases v <;> first | exact h | (rw [hF.sym hn]; exact h)
+  · next hs =>
+    have has := hF.val_has hs
+    split at h
+    · next hn => cases h; obtain ⟨x, hx⟩ := isNumber_has hn has; rw [hx]; rfl
+    · cases h
+      cases e : F.val v <;> rw [e] at has <;> cases has
+      rfl
+    · cases h
+  · next hn => cases v <;> first | exact h | (rw [hF.sym hn]; exact h) | (rw [hF.real_none hn]; exact h)
 
 theorem areOfOneType_iff (v w : Value M) {a b : Nat} (hv : languageType v = some a) (hw : languageType w = some b) : areOfOneType v w = Nat.beq a b := by
   cases v <;> cases hv <;> cases w <;> cases hw <;> rfl
@@ -615,11 +636,17 @@ theorem compared_eq (hF : F.Knows K) (how : Sameness) {v w : Value M} (hv : K.cl
     Machine.compared how (F.val v) (F.val w) = Machine.compared how v w := by
   have hs := isSame_eq hF v w hv hw
   have hq := fun r (h : K.clear (.sym r : Value M) = true) => hF.sym (hF.clear_sym h)
+  have hx := fun x (h : K.clear (.real x : Value M) = true) => hF.real (hF.clear_real h)
   cases v <;> cases w <;> first
     | rfl
     | (rw [hq _ hv, hq _ hw] at hs ⊢; cases how <;> first | rfl | exact congrArg (true && ·) hs)
+    | (rw [hq _ hv, hx _ hw]; rfl)
+    | (rw [hx _ hv, hq _ hw]; rfl)
+    | (rw [hx _ hv, hx _ hw])
     | (rw [hq _ hv]; rfl)
     | (rw [hq _ hw]; rfl)
+    | (rw [hx _ hv]; rfl)
+    | (rw [hx _ hw]; rfl)
     | (cases how <;> first | rfl | exact congrArg (true && ·) hs)
 
 theorem compared_sound (hF : F.Knows K) {how : Sameness} {v w : Value M} {b : Bool} (h : K.compared how v w = .ok b) : Machine.compared how (F.val v) (F.val w) = b := by
@@ -790,7 +817,7 @@ theorem compareOrder_says (hF : F.Knows K) (op : Compare) : Says F R (List.map F
     rw [hc] at hb; cases hb
     rcases vs with _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩ <;> first
       | (cases hc; done)
-      | exact compareValues_sound hF hc
+      | exact compareValues_sound hc
   | error e =>
     rw [hc] at hb
     rcases vs with _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩ <;> first
@@ -848,7 +875,7 @@ theorem listHas_says (h : Fills M F R) (hF : F.Knows K) : Says F R (List.map F.v
       split at hb
       · next s hs =>
         show (match Prim.charSetElement τ (F.val v) with | some s => .ok (A.contains s) | none => badTest : Except Fault Bool) = _
-        rw [charSetElement_eq h hR, hs]; exact hb
+        rw [charSetElement_sound h hR hs]; exact hb
       · cases hb
     · exact hb
     · exact hb
@@ -882,7 +909,8 @@ theorem list_of_val (hF : F.Knows K) {v : Value M} {r : Ref} (h : F.val v = .lis
   cases v <;> first
     | exact ⟨_, rfl⟩
     | (cases h; done)
-    | (rcases hF.cases _ with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] at h <;> cases h)
+    | (rcases hF.cases _ with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] at h <;> cases h; done)
+    | (rcases F.real_cases _ with e | ⟨_, e⟩ <;> rw [e] at h <;> cases h)
 
 theorem listHasByValue_says (h : Fills M F R) (hF : F.Knows K) : Says F R (List.map F.val) K.listHasByValue Machine.listHasByValue := by
   intro vs σ τ b hR hb

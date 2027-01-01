@@ -72,9 +72,9 @@ theorem mapCodePoints_alike (h : Fills M F R) (hR : R σ τ) (f : List Nat → L
     Alike F R F.val (Prim.mapCodePoints f args σ) (Prim.mapCodePoints f (args.map F.val) τ) := by
   unfold Prim.mapCodePoints
   split
-  · simp only [List.map_cons, List.map_nil, codePointsVal_eq h hR hk.head]
+  · simp only [List.map_cons, List.map_nil]
     split
-    · exact newNats_alike h hR _
+    · next hc => rw [codePointsVal_sound h hR hc]; exact newNats_alike h hR _
     · exact .fail
   · exact .fail
 
@@ -120,9 +120,9 @@ theorem codePointCount : Follows (M := M) Prim.codePointCount := by
   intro F R h E σ τ hR args hk
   unfold Prim.codePointCount
   split
-  · simp only [List.map_cons, List.map_nil, codePointsVal_eq h hR hk.head]
+  · simp only [List.map_cons, List.map_nil]
     split
-    · exact .ok hR
+    · next hc => rw [codePointsVal_sound h hR hc]; exact .ok hR
     · exact .fail
   · exact .fail
 
@@ -138,11 +138,16 @@ theorem utf8Decode : Follows (M := M) Prim.utf8Decode := by
   unfold Prim.utf8Decode
   split
   · next r =>
-    simp only [List.map_cons, List.map_nil, Filling.val, h.elems r hR, unitsOfVals_eq]
+    simp only [List.map_cons, List.map_nil, Filling.val, h.elems r hR]
     split
-    · split
-      · exact .ok hR
-      · exact .fail
+    · next hu =>
+      rcases unitsOfVals_or (F := F) (M.elems σ r) with e | e
+      · rw [e, hu]
+        simp only
+        split
+        · exact .ok hR
+        · exact .fail
+      · rw [e] at hu; cases hu
     · exact .fail
   · exact .fail
 
@@ -169,9 +174,12 @@ theorem longestPrefix : Follows (M := M) Prim.longestPrefix := by
   unfold Prim.longestPrefix
   split
   · next v nt =>
-    simp only [List.map_cons, List.map_nil, show F.val (.enum nt : Value M) = .enum nt from rfl, codePointsVal_eq h hR hk.head, Filling.env_prog]
+    simp only [List.map_cons, List.map_nil, show F.val (.enum nt : Value M) = .enum nt from rfl, Filling.env_prog]
     split
-    · split
+    · next hc =>
+      rw [codePointsVal_sound h hR hc]
+      simp only
+      split
       · exact .ok hR
       · exact .ok hR
       · exact .fail

@@ -26,7 +26,7 @@ Put 41 in the place of A. Then B is 42, C is "42" and D is "Clicked 42 times", a
 
 All of it is in [lean/Facts](lean/Facts).
 
-- **Unknown values** (`Filling`, `Shape`, `Knows`): an unknown is some Number, or some String with at most so many code units. A shape answers what the standard asks of a value (is it an object? a String?) when the answer is the same for all.
+- **Unknown values** (`Filling`, `Shape`, `Knows`): an unknown is some Number, some integer between two others, or some String with at most so many code units. A shape answers what the standard asks of a value (is it an object? a String?) when the answer is the same for all.
 - **The machine with unknowns** (`Carried`, `Actions`, `Questions`, `Step`): each of lean-web's 200 primitives, 46 actions and 74 predicates has a theorem. A new primitive in lean-web stops the build here until it has one.
 - **Terms** (`Terms`, `Concat`): what is computed of unknowns. Two runs that compute the same term have the same value, whatever the unknowns are.
 - **Summaries** (`Summary`, `Text`): what an algorithm of the standard returns for every Number, so that a run doesn't have to go through its steps: the operators on Numbers but `**`, comparisons, ToBoolean, ToString, and `Math.floor`, `ceil`, `round`, `trunc`, `abs` and `sqrt`.

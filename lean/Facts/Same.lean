@@ -26,6 +26,7 @@ theorem Filling.Knows.key? (hF : F.Knows K) {v : Value M} (h : K.clear v = true)
   cases v <;> first
     | rfl
     | (rw [hF.sym (hF.clear_sym h)]; rfl)
+    | (rw [hF.real (hF.clear_real h)]; rfl)
 
 theorem Filling.Knows.visit (hF : F.Knows K) {v : Value M} {o : Option (Value M × Value M)} (h : v.visit = some o) :
     (F.val v).visit = some (o.map fun p => (F.val p.1, F.val p.2)) := by
@@ -75,32 +76,45 @@ theorem isSameFlat_other (o : Ref) (k w : Value M) (h : ∀ o' k', w ≠ .prop o
 
 theorem sameKeys_eq (hF : F.Knows K) (k k' : Value M) (hk : K.clear k = true) (hk' : K.clear k' = true) : sameKeys (F.val k) (F.val k') = sameKeys k k' := by
   have hs := fun r (h : K.clear (.sym r : Value M) = true) => hF.sym (hF.clear_sym h)
+  have hx := fun x (h : K.clear (.real x : Value M) = true) => hF.real (hF.clear_real h)
   cases k with
   | sym r =>
     rw [hs r hk]
     cases k' with
     | sym r' => rw [hs r' hk']; exact F.beq_addr r r'
+    | real x => rw [hx x hk']; rfl
+    | _ => rfl
+  | real x =>
+    rw [hx x hk]
+    cases k' with
+    | sym r' => rw [hs r' hk']; rfl
+    | real y => rw [hx y hk']
     | _ => rfl
   | _ => cases k' with
     | sym r' => rw [hs r' hk']; rfl
+    | real x => rw [hx x hk']; rfl
     | _ => rfl
 
 theorem isSameFlat_eq (hF : F.Knows K) (v w : Value M) (hv : K.clear v = true) (hw : K.clear w = true) : isSameFlat (F.val v) (F.val w) = isSameFlat v w := by
   have hb := F.beq_addr
   have hs := fun r (h : K.clear (.sym r : Value M) = true) => hF.sym (hF.clear_sym h)
+  have hx := fun x (h : K.clear (.real x : Value M) = true) => hF.real (hF.clear_real h)
   cases v with
   | prop o k => cases w with
     | prop o' k' =>
       show isSameFlat (.prop (F.addr o) (F.val k)) (.prop (F.addr o') (F.val k')) = _
       rw [isSameFlat_prop, isSameFlat_prop, hb, sameKeys_eq hF k k' hv hw]
     | sym r => rw [hs r hw]; exact (isSameFlat_other _ _ _ (fun _ _ h => by cases h)).trans (isSameFlat_other _ _ _ (fun _ _ h => by cases h)).symm
+    | real x => rw [hx x hw]; exact (isSameFlat_other _ _ _ (fun _ _ h => by cases h)).trans (isSameFlat_other _ _ _ (fun _ _ h => by cases h)).symm
     | _ => exact (isSameFlat_other _ _ _ (fun _ _ h => by cases h)).trans (isSameFlat_other _ _ _ (fun _ _ h => by cases h)).symm
-  | sym r => rw [hs r hv]; cases w <;> first | rfl | (rw [hs _ hw]; exact hb r _)
+  | sym r => rw [hs r hv]; cases w <;> first | rfl | (rw [hs _ hw]; exact hb r _) | (rw [hx _ hw]; rfl)
+  | real x => rw [hx x hv]; cases w <;> first | rfl | (rw [hs _ hw]; rfl) | (rw [hx _ hw])
   | _ =>
     cases w <;> first
       | rfl
       | (simp only [Filling.val, isSameFlat, hb]; done)
       | (rw [hs _ hw]; rfl)
+      | (rw [hx _ hw]; rfl)
 
 mutual
 theorem isSameDeep_eq (hF : F.Knows K) : ∀ v w : Value M, K.clear v = true → K.clear w = true → isSameDeep (F.val v) (F.val w) = isSameDeep v w
@@ -111,19 +125,25 @@ theorem isSameDeep_eq (hF : F.Knows K) : ∀ v w : Value M, K.clear v = true →
       have hx := K.clear_completion hx
       simp only [Filling.val, isSameDeep, isSameDeep_eq hF v v' hv.1 hx.1, isSameDeep_eq hF w w' hv.2 hx.2]
     | sym r => rw [hF.sym (hF.clear_sym hx)]; rfl
+    | real x => rw [hF.real (hF.clear_real hx)]; rfl
     | _ => rfl
   | .closure a vs, x, hv, hx => by
     cases x with
     | closure b ws => simp only [Filling.val, isSameDeep, areSameDeep_eq hF vs ws hv hx]
     | sym r => rw [hF.sym (hF.clear_sym hx)]; rfl
+    | real x => rw [hF.real (hF.clear_real hx)]; rfl
     | _ => rfl
   | .undefined, x, hv, hx | .null, x, hv, hx | .bool _, x, hv, hx | .str _, x, hv, hx | .num _, x, hv, hx | .big _, x, hv, hx | .obj _, x, hv, hx
   | .math _, x, hv, hx | .enum _, x, hv, hx | .list _, x, hv, hx | .record _, x, hv, hx | .alg _, x, hv, hx | .node _ _, x, hv, hx | .text _, x, hv, hx
-  | .real _, x, hv, hx | .charSet _, x, hv, hx | .interval _ _ _, x, hv, hx | .prop _ _, x, hv, hx | .rest _, x, hv, hx | .absent, x, hv, hx => by
+  | .charSet _, x, hv, hx | .interval _ _ _, x, hv, hx | .prop _ _, x, hv, hx | .rest _, x, hv, hx | .absent, x, hv, hx => by
     exact isSameFlat_eq hF _ x hv hx
   | .sym r, x, hv, hx => by
     have := isSameFlat_eq hF (.sym r) x hv hx
     rw [hF.sym (hF.clear_sym hv)] at this ⊢
+    exact this
+  | .real y, x, hv, hx => by
+    have := isSameFlat_eq hF (.real y) x hv hx
+    rw [hF.real (hF.clear_real hv)] at this ⊢
     exact this
 theorem areSameDeep_eq (hF : F.Knows K) : ∀ vs ws : List (Value M), K.clears vs = true → K.clears ws = true →
     areSameDeep (F.vals vs) (F.vals ws) = areSameDeep vs ws
@@ -141,6 +161,7 @@ theorem isSame_eq (hF : F.Knows K) (v w : Value M) (hv : K.clear v = true) (hw :
   | completion t a b => exact isSameDeep_eq hF (.completion t a b) w hv hw
   | closure a vs => exact isSameDeep_eq hF (.closure a vs) w hv hw
   | sym r => have := isSameFlat_eq hF (.sym r) w hv hw; rw [hF.sym (hF.clear_sym hv)] at this ⊢; exact this
+  | real x => have := isSameFlat_eq hF (.real x) w hv hw; rw [hF.real (hF.clear_real hv)] at this ⊢; exact this
   | _ => exact isSameFlat_eq hF _ w hv hw
 
 /-- Whether an unknown of a shape is another value than one that has no unknowns in it. -/
@@ -160,6 +181,7 @@ theorem Shape.differs_val (hF : F.Knows K) {s : Shape} {w : Value M} (h : K.diff
   obtain ⟨hc, hd⟩ := h
   cases w <;> first
     | (rw [hF.sym (hF.clear_sym hc)]; cases s <;> rfl)
+    | (rw [hF.real (hF.clear_real hc)]; exact hd)
     | (cases s <;> first | rfl | (cases hd; done))
 
 theorem Knowledge.same_sound (hF : F.Knows K) {v w : Value M} {b : Bool} (h : K.same v w = some b) : isSame (F.val v) (F.val w) = b := by
@@ -181,19 +203,29 @@ theorem Knowledge.same_sound (hF : F.Knows K) {v w : Value M} {b : Bool} (h : K.
 
 /-- The Symbol that stands for an unknown is no value that is known. -/
 theorem isSame_unknown {v w : Value M} {s : Shape} (hv : K.of v = some s) (hw : K.clear w = true) : isSame v w = false ∧ isSame w v = false := by
-  cases v <;> first
-    | (cases hv; done)
-    | skip
-  rename_i r
-  cases w with
-  | sym r' =>
-    have hn : r ≠ r' := by
-      rintro rfl
-      rw [Knowledge.clear, show K.shape r = some s from hv] at hw
-      cases hw
-    exact ⟨Bool.eq_false_iff.2 fun h => hn (Nat.eq_of_beq_eq_true h), Bool.eq_false_iff.2 fun h => hn (Nat.eq_of_beq_eq_true h).symm⟩
-  | prop o k => cases k <;> exact ⟨rfl, rfl⟩
-  | _ => exact ⟨rfl, rfl⟩
+  cases v with
+  | sym r =>
+    cases w with
+    | sym r' =>
+      have hn : r ≠ r' := by
+        rintro rfl
+        rw [Knowledge.clear, show K.shape r = some s from hv] at hw
+        cases hw
+      exact ⟨Bool.eq_false_iff.2 fun h => hn (Nat.eq_of_beq_eq_true h), Bool.eq_false_iff.2 fun h => hn (Nat.eq_of_beq_eq_true h).symm⟩
+    | prop o k => cases k <;> exact ⟨rfl, rfl⟩
+    | _ => exact ⟨rfl, rfl⟩
+  | real x =>
+    cases w with
+    | real y =>
+      have hn : x ≠ y := by
+        rintro rfl
+        have hw : K.ofReal x = .unused := eq_of_beq hw
+        have hv : (K.ofReal x).shape = some s := hv
+        rw [hw] at hv; cases hv
+      exact ⟨decide_eq_false hn, decide_eq_false (Ne.symm hn)⟩
+    | prop o k => cases k <;> exact ⟨rfl, rfl⟩
+    | _ => exact ⟨rfl, rfl⟩
+  | _ => cases hv
 
 /-- What is so whatever the unknowns are is also what the machine says of the Symbols that stand for them. -/
 theorem Knowledge.same_here {v w : Value M} {b : Bool} (h : K.same v w = some b) : isSame v w = b := by

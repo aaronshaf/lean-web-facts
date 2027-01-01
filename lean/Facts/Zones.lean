@@ -19,19 +19,20 @@ variable {F : Filling sorts} {σ τ : Store}
 theorem nameIn_eq {v : Val sorts} (hv : F.isUnknown v = false) : nameIn (F.val v) = nameIn v := by
   cases v with
   | sym r => rw [F.val_known hv]; rfl
+  | real x => rw [F.val_known_real hv]
   | _ => rfl
 
-theorem integersOf_eq (h : Filled F σ τ) (r : Ref) (names : List Name) : integersOf τ (F.addr r) names = integersOf σ r names := by
+theorem integersOf_eq (h : Filled F σ τ) {r : Ref} (hr : ∀ f, F.isUnknown (σ.field r f) = false) (names : List Name) : integersOf τ (F.addr r) names = integersOf σ r names := by
   unfold integersOf
   refine congrArg (fun f => List.mapM f names) (funext fun f => ?_)
   rw [h.field]
-  exact int?_eq _
+  exact int?_eq (hr f)
 
-theorem integers_eq : ∀ {vs : List (Val sorts)}, (vs.map F.val).mapM int? = vs.mapM int?
-  | [] => rfl
-  | v :: vs => by rw [List.map_cons, List.mapM_cons, List.mapM_cons, int?_eq, integers_eq]
+theorem integers_eq : ∀ {vs : List (Val sorts)}, Known F vs → (vs.map F.val).mapM int? = vs.mapM int?
+  | [], _ => rfl
+  | v :: vs, hk => by rw [List.map_cons, List.mapM_cons, List.mapM_cons, int?_eq hk.head, integers_eq hk.tail]
 
-theorem clockIn_eq (h : Filled F σ τ) {args : List (Val sorts)} (hk : Known F args) : clockIn τ (args.map F.val) = clockIn σ args := by
+theorem clockIn_eq (h : Filled F σ τ) {args : List (Val sorts)} (hk : Known F args) (hr : ∀ v ∈ args, KnownRecord F σ.field v) : clockIn τ (args.map F.val) = clockIn σ args := by
   have numbers (ρ : Store) (args : List (Val sorts)) (hn : ∀ r, args ≠ [.record r]) : clockIn ρ args = (args.mapM int?).bind clockOf := by
     unfold clockIn
     split
@@ -41,25 +42,31 @@ theorem clockIn_eq (h : Filled F σ τ) {args : List (Val sorts)} (hk : Known F 
       cases v <;> first
         | rfl
         | (rename_i a; cases a <;> rfl)
-  by_cases hr : ∃ r, args = [.record r]
-  · obtain ⟨r, rfl⟩ := hr
+  by_cases one : ∃ r, args = [.record r]
+  · obtain ⟨r, rfl⟩ := one
+    obtain ⟨ka, ha⟩ := hr _ List.mem_cons_self r rfl n%"ISODate"
+    obtain ⟨kb, hb⟩ := hr _ List.mem_cons_self r rfl n%"Time"
     simp only [List.map_cons, List.map_nil, Filling.val, clockIn, h.field]
+    revert ka ha kb hb
     generalize σ.field r n%"ISODate" = a, σ.field r n%"Time" = b
+    intro ka ha kb hb
     cases a with
     | record date => cases b with
-      | record time => simp only [Filling.val, integersOf_eq h]
+      | record time => simp only [Filling.val, integersOf_eq h (ha _ rfl), integersOf_eq h (hb _ rfl)]
       | sym r => by_unknown
+      | real x => rw [F.val_known_real kb]; rfl
       | _ => rfl
     | sym r => by_unknown
+    | real x => rw [F.val_known_real ka]
     | _ => rfl
-  · rw [numbers σ args fun r e => hr ⟨r, e⟩, numbers τ _ fun r e => ?_, integers_eq]
+  · rw [numbers σ args fun r e => one ⟨r, e⟩, numbers τ _ fun r e => ?_, integers_eq hk]
     rcases args with _ | ⟨v, _ | ⟨w, ws⟩⟩
     · cases e
     · have e := (List.cons.inj e).1
       cases v <;> first
         | (cases e; done)
-        | exact hr ⟨_, rfl⟩
-        | (rw [F.val_known hk.head] at e; cases e)
+        | exact one ⟨_, rfl⟩
+        | (known_at hk.head e; cases e)
     · cases (List.cons.inj e).2
 
 /-! ## What is answered -/
@@ -90,11 +97,11 @@ macro "by_two" args:ident hk:ident : tactic => `(tactic| (
   rcases $args:ident with _ | ⟨a, _ | ⟨b, bs⟩⟩ <;> try exact .none
   cases b <;> cases bs <;> first
     | exact .none
-    | (rw [List.map_cons, List.map_cons, Filling.val_known _ (Known.head (Known.tail $hk))]; exact .none)
+    | (rw [List.map_cons, List.map_cons]; known (Known.head (Known.tail $hk)); exact .none)
     | simp only [List.map_cons, List.map_nil, Filling.val, nameIn_eq (Known.head $hk)]))
 
 instance zoned_filled (Z : Zoned) : AnswersFilled Z.answers where
-  filled {F σ τ} what args h hk := by
+  filled {F σ τ} what args h hk hr := by
     replace hk : Known F args := hk
     unfold Zoned.answers
     -- by the operations, in their order there
@@ -107,7 +114,7 @@ instance zoned_filled (Z : Zoned) : AnswersFilled Z.answers where
       cases args with
       | nil => exact .none
       | cons a time =>
-        simp only [List.map_cons, nameIn_eq hk.head, clockIn_eq h hk.tail]
+        simp only [List.map_cons, nameIn_eq hk.head, clockIn_eq h hk.tail fun v hv => hr v (List.mem_cons_of_mem _ hv)]
         exact bind_filled _ fun _ => bind_filled _ fun _ => listOf_filled h (by rw [List.map_map]; rfl)
     case transition =>
       by_two args hk
@@ -127,7 +134,7 @@ instance zoned_filled (Z : Zoned) : AnswersFilled Z.answers where
 
 /-- spec 020 FR8: what a profile answers about time zones goes along with every filling. -/
 instance zones_filled (p : Profile) : AnswersFilled (Intl.Zones.answers p) where
-  filled what args h hk := by
+  filled what args h hk hr := by
     unfold Intl.Zones.answers
     cases ofProfile p with
     | none => exact .none
@@ -135,6 +142,6 @@ instance zones_filled (p : Profile) : AnswersFilled (Intl.Zones.answers p) where
       refine ite_filled ?_ .none
       cases zones.get with
       | none => exact .error
-      | some zones => exact (zoned_filled _).filled what args h hk
+      | some zones => exact (zoned_filled _).filled what args h hk hr
 
 end Facts.Exact

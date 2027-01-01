@@ -24,6 +24,7 @@ theorem shift_alike (hR : R σ τ) (f : Int → Nat → Int) (args : List (Value
 theorem finite?_eq {v : Value M} (hv : F.isUnknown v = false) : Prim.finite? (F.val v) = Prim.finite? v := by
   cases v with
   | sym r => rw [F.val_known hv]; rfl
+  | real x => rw [F.val_known_real hv]
   | _ => rfl
 
 /-! ## The Numbers that Lists hold -/
@@ -45,6 +46,7 @@ theorem numbersOf_eq (hF : F.Knows K) : ∀ {vs : List (Value M)}, K.clears vs =
     cases v with
     | num x => simp only [List.map_cons, Filling.val, Prim.numbersOf, numbersOf_eq hF h.2]
     | sym r => rw [List.map_cons, hF.sym (hF.clear_sym h.1)]; rfl
+    | real x => rw [List.map_cons, hF.real (hF.clear_real h.1)]; rfl
     | _ => rfl
 
 /-- Whether no unknown is in the Lists among the arguments. An implementation computes with all Numbers that a function was given, and where a List holds something else,
@@ -63,6 +65,7 @@ theorem givenNumbers_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : ∀ 
     | list r => simp only [List.map_cons, Filling.val, Prim.givenNumbers, h.elems r hR, numbersOf_eq hF (hs r (.head _)), ih]
     | num x => simp only [List.map_cons, Filling.val, Prim.givenNumbers, ih]
     | sym r => rw [List.map_cons, hF.sym (hF.clear_sym hc.1)]; exact ih
+    | real x => rw [List.map_cons, hF.real (hF.clear_real hc.1)]; exact ih
     | _ => exact ih
 
 /-! ## Months -/
@@ -75,6 +78,7 @@ def number? : Value M → Option M.Number
 theorem number?_eq {v : Value M} (hv : F.isUnknown v = false) : number? (F.val v) = number? v := by
   cases v with
   | sym r => rw [F.val_known hv]; rfl
+  | real x => rw [F.val_known_real hv]
   | _ => rfl
 
 /-- Whether the year and the month that MakeDay was given are not too far from 0 for the implementation. -/
@@ -129,11 +133,18 @@ theorem monthStartOf_alike (hR : R σ τ) (inRange : Bool) (ym mn : M.Number) :
       · exact .ok hR
   · exact .fail
 
+/-- Whether a function of a real number is no mark of an unknown. -/
+def makesReal : Check M := fun K _ args _ => match args with
+  | [.enum f, x] => match Prim.real? x with
+    | some x => K.clear (.real (.apply f x) : Value M)
+    | none => true
+  | _ => true
+
 namespace Prims
 
 theorem mul : Follows (M := M) Prim.mul := by
   intro F R h E σ τ hR args hk
-  have ha := realArith_alike (F := F) hR RealTerm.mul hk
+  have ha := realArith_alike (F := F) hR RealTerm.mul (fun _ _ => rfl) hk
   peel 12
   all_goals (try simp only [known_cons, Filling.isUnknown, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hk)
   all_goals (try simp only [List.map_cons, List.map_nil, Filling.val, hk] at ha ⊢)
@@ -163,7 +174,8 @@ theorem modulo : Follows (M := M) Prim.modulo := by
   unfold Prim.modulo
   split
   · exact defined_alike hR _
-  · simp only [List.map_cons, List.map_nil, Filling.val]
+  · simp only [List.map_cons, List.map_nil, Filling.val_nearPower]
+    simp only [Filling.val]
     split
     · exact .ok hR
     · exact .ok hR
@@ -240,6 +252,20 @@ theorem sumOfSquares : Follows (M := M) Prim.sumOfSquares := by
       obtain ⟨xs, hx, _⟩ := Option.bind_eq_some_iff.1 hq
       rw [numbersOf_sound hx, hq]
       exact .ok hR
+    · exact .fail
+  · exact .fail
+
+theorem realFunction : CarriesIf (M := M) makesReal Prim.realFunction := by
+  intro F K R h hF E σ τ hR args hc hs
+  have hk := hF.of_clears hc
+  unfold Prim.realFunction
+  split
+  · next f x =>
+    simp only [List.map_cons, List.map_nil, show F.val (.enum f : Value M) = .enum f from rfl, real?_eq hk.tail.head]
+    split
+    · next y hy =>
+      simp only [makesReal, hy] at hs
+      exact ok_same hR (hF.real (hF.clear_real hs))
     · exact .fail
   · exact .fail
 

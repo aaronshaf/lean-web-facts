@@ -14,18 +14,21 @@ variable {M : Model} {F : Filling M.toSorts} {R : M.Store → M.Store → Prop} 
 
 /-! ## CharSets -/
 
-theorem charSetElement_eq (h : Fills M F R) (hR : R σ τ) (v : Value M) : Prim.charSetElement τ (F.val v) = Prim.charSetElement σ v := by
-  cases v with
-  | list r => simp only [Filling.val, Prim.charSetElement, h.elems r hR, natsOf_eq]
-  | math a => cases a with
-    | int n => cases n <;> rfl
-    | _ => rfl
-  | sym r => by_unknown
-  | _ => rfl
+theorem charSetElement_sound (h : Fills M F R) (hR : R σ τ) {v : Value M} {s : List Nat} (hs : Prim.charSetElement σ v = some s) :
+    Prim.charSetElement τ (F.val v) = some s := by
+  unfold Prim.charSetElement at hs
+  split at hs
+  · exact hs
+  · next r => simp only [Filling.val, Prim.charSetElement, h.elems r hR, natsOf_sound hs]
+  · cases hs
 
-theorem charSetOf_eq (h : Fills M F R) (hR : R σ τ) : ∀ vs : List (Value M), Prim.charSetOf τ (vs.map F.val) = Prim.charSetOf σ vs
-  | [] => rfl
-  | v :: vs => by simp only [List.map_cons, Prim.charSetOf, charSetElement_eq h hR, charSetOf_eq h hR vs]
+theorem charSetOf_sound (h : Fills M F R) (hR : R σ τ) : ∀ {vs : List (Value M)} {A : CharSet}, Prim.charSetOf σ vs = some A → Prim.charSetOf τ (vs.map F.val) = some A
+  | [], _, hA => hA
+  | v :: vs, A, hA => by
+    unfold Prim.charSetOf at hA
+    split at hA
+    · next hv hs => simp only [List.map_cons, Prim.charSetOf, charSetElement_sound h hR hv, charSetOf_sound h hR hs]; exact hA
+    · cases hA
 
 /-- Lists of natural numbers, each a new one. -/
 theorem newLists_alike (h : Fills M F R) : ∀ (ss : List (List Nat)) {σ τ : M.Store}, R σ τ →
@@ -56,8 +59,18 @@ theorem flagsOf_sound (h : Fills M F R) (hR : R σ τ) {rer : Ref} {fs : Bool ×
 
 /-! ## Names of the Unicode Character Database -/
 
-theorem nameOf_eq (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : F.isUnknown v = false) : Prim.nameOf τ (F.val v) = Prim.nameOf σ v := by
-  simp only [Prim.nameOf, codePointsVal_eq h hR hv]
+theorem nameOf_sound (h : Fills M F R) (hR : R σ τ) {v : Value M} {n : Name} (hn : Prim.nameOf σ v = some n) : Prim.nameOf τ (F.val v) = some n := by
+  unfold Prim.nameOf at hn ⊢
+  split at hn
+  · next hc => rw [codePointsVal_sound h hR hc]; exact hn
+  · cases hn
+
+theorem canonicalValue_sound (h : Fills M F R) (hR : R σ τ) {p v : Value M} {c : Name} (hc : Prim.canonicalValue σ p v = some c) :
+    Prim.canonicalValue τ (F.val p) (F.val v) = some c := by
+  unfold Prim.canonicalValue at hc ⊢
+  split at hc
+  · next hp hv => rw [nameOf_sound h hR hp, nameOf_sound h hR hv]; exact hc
+  · cases hc
 
 namespace Prims
 
@@ -66,9 +79,9 @@ theorem charSet : Follows (M := M) Prim.charSet := by
   unfold Prim.charSet
   split
   · next r =>
-    simp only [List.map_cons, List.map_nil, Filling.val, h.elems r hR, charSetOf_eq h hR]
+    simp only [List.map_cons, List.map_nil, Filling.val, h.elems r hR]
     split
-    · exact .ok hR
+    · next hA => rw [charSetOf_sound h hR hA]; exact .ok hR
     · exact .fail
   · exact .fail
 
@@ -111,9 +124,9 @@ theorem canonicalPropertyValue : Follows (M := M) Prim.canonicalPropertyValue :=
   intro F R h E σ τ hR args hk
   unfold Prim.canonicalPropertyValue
   split
-  · simp only [List.map_cons, List.map_nil, canonicalValue_eq h hR hk.head hk.tail.head]
+  · simp only [List.map_cons, List.map_nil]
     split
-    · exact .ok hR
+    · next hc => rw [canonicalValue_sound h hR hc]; exact .ok hR
     · exact .fail
   · exact .fail
 
@@ -121,9 +134,12 @@ theorem charactersWithProperty : Follows (M := M) Prim.charactersWithProperty :=
   intro F R h E σ τ hR args hk
   unfold Prim.charactersWithProperty
   split
-  · simp only [List.map_cons, List.map_nil, nameOf_eq h hR hk.head, canonicalValue_eq h hR hk.head hk.tail.head]
+  · simp only [List.map_cons, List.map_nil]
     split
-    · split
+    · next hn hc =>
+      rw [nameOf_sound h hR hn, canonicalValue_sound h hR hc]
+      simp only
+      split
       · exact .ok hR
       · exact .fail
     · exact .fail
@@ -133,9 +149,12 @@ theorem elementsWithProperty : Follows (M := M) Prim.elementsWithProperty := by
   intro F R h E σ τ hR args hk
   unfold Prim.elementsWithProperty
   split
-  · simp only [List.map_cons, List.map_nil, nameOf_eq h hR hk.head]
+  · simp only [List.map_cons, List.map_nil]
     split
-    · split
+    · next hn =>
+      rw [nameOf_sound h hR hn]
+      simp only
+      split
       · exact .ok hR
       · exact .fail
     · exact .fail
@@ -146,10 +165,10 @@ theorem characterIndex : Follows (M := M) Prim.characterIndex := by
   unfold Prim.characterIndex
   split
   · next r unit =>
-    simp only [List.map_cons, List.map_nil, Filling.val, Prim.indexIn, charactersOf, h.elems r hR, natsOf_eq]
-    cases natsOf (M.elems σ r) with
+    simp only [List.map_cons, List.map_nil, Filling.val, Prim.indexIn, charactersOf, h.elems r hR]
+    cases hn : natsOf (M.elems σ r) with
     | none => exact .fail
-    | some cs => exact .ok hR
+    | some cs => rw [natsOf_sound hn]; exact .ok hR
   · exact .fail
 
 theorem closest : Follows (M := M) Prim.closest := by

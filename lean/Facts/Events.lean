@@ -3,8 +3,8 @@ import Facts.Evaluate
 /-!
 # Memory events
 
-What the events of an agent say of each other (§29), where the store has unknowns. An event is made of numbers, enums and Records of the specification, so none of
-what is asked of it is an unknown; only the bytes that are written can come from outside, and they are only passed on (spec 020 FR8).
+What the events of an agent say of each other (§29), where the store has unknowns. The bytes that are written can come from outside, and they are only passed on. But where an event has its
+place, and which bytes it touches, has to be known: a race depends on that (spec 020 FR8, spec 025 FR2).
 -/
 
 namespace Facts
@@ -15,20 +15,31 @@ variable {M : Model} {F : Filling M.toSorts} {K : Knowledge M.toSorts} {R : M.St
 
 /-! ## What an event says -/
 
-theorem seenOf_eq (hF : F.Knows K) (v : Value M) : Memory.seenOf (F.val v) = Memory.seenOf v := by
+theorem seenOf_eq (hF : F.Knows K) {v : Value M} (hv : K.clear v = true) : Memory.seenOf (F.val v) = Memory.seenOf v := by
   cases v with
-  | rest vs => simp only [Filling.val, Memory.seenOf, F.vals_eq, natsOf_eq]
-  | sym r => rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
+  | rest vs => simp only [Filling.val, Memory.seenOf, F.vals_eq, natsOf_eq (hF.of_clears hv)]
+  | sym r => rw [hF.sym (hF.clear_sym hv)]; rfl
+  | real x => rw [hF.real (hF.clear_real hv)]
   | _ => rfl
 
-theorem natOf_eq (hF : F.Knows K) (v : Value M) : Memory.natOf (F.val v) = Memory.natOf v := by by_value v hF
+theorem natOf_eq (hF : F.Knows K) {v : Value M} (hv : K.clear v = true) : Memory.natOf (F.val v) = Memory.natOf v := by
+  cases v with
+  | sym r => rw [hF.sym (hF.clear_sym hv)]; rfl
+  | real x => rw [hF.real (hF.clear_real hv)]
+  | _ => rfl
+
+/-- Whether it is known where an event has its place, what its agent has seen, and which bytes it touches (`Memory.accessOf`). -/
+def Knowledge.clearEvent (K : Knowledge M.toSorts) (σ : M.Store) (e : Ref) : Bool :=
+  [n%"Index", n%"Position", n%"Seen", n%"ByteIndex", n%"ElementSize"].all fun f => K.clear (M.field σ e f)
 
 theorem val_seenVal (ns : List Nat) : F.val (Memory.seenVal ns) = Memory.seenVal ns := by
   simp only [Memory.seenVal, Filling.val, F.vals_eq, List.map_map]
   rfl
 
-theorem accessOf_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (e : Ref) : Memory.accessOf τ (F.addr e) = Memory.accessOf σ e := by
-  simp only [Memory.accessOf, h.field e _ hR, natOf_eq hF, seenOf_eq hF]
+theorem accessOf_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {e : Ref} (he : K.clearEvent σ e = true) : Memory.accessOf τ (F.addr e) = Memory.accessOf σ e := by
+  simp only [Knowledge.clearEvent, List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at he
+  obtain ⟨h₁, h₂, h₃, h₄, h₅⟩ := he
+  simp only [Memory.accessOf, h.field e _ hR, natOf_eq hF h₁, natOf_eq hF h₂, seenOf_eq hF h₃, natOf_eq hF h₄, natOf_eq hF h₅]
   congr 1
   generalize M.field σ e n%"Order" = v
   by_value v hF
@@ -48,30 +59,53 @@ theorem writesOf_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (writes : 
   | some v => cases v with
     | rest es => exact F.vals_eq es
     | sym r => simp only [Option.map_some]; rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
+    | real x => simp only [Option.map_some]; by_real
     | _ => rfl
 
-theorem readBytes_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (writes : Ref) (e : Memory.Access) : ∀ (n i : Nat) (seen : List Nat),
+/-- Whether each event among some values says what it is known for. -/
+def Knowledge.clearEvents (K : Knowledge M.toSorts) (σ : M.Store) (vs : List (Value M)) : Bool :=
+  vs.all fun v => match v with
+    | .record w => K.clearEvent σ w
+    | _ => true
+
+/-- The same of the events that an agent finds when it reads `n` bytes from index `i` on. -/
+def Knowledge.clearReads (K : Knowledge M.toSorts) (σ : M.Store) (writes : Ref) : (n i : Nat) → Bool
+  | 0, _ => true
+  | n + 1, i => K.clearEvents σ (Memory.writesOf σ writes i) && K.clearReads σ writes n (i + 1)
+
+theorem readBytes_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (writes : Ref) (e : Memory.Access) : ∀ {n i : Nat} (seen : List Nat), K.clearReads σ writes n i = true →
     Memory.readBytes τ (F.addr writes) e n i seen = Memory.readBytes σ writes e n i seen
-  | 0, _, _ => rfl
-  | n + 1, i, seen => by
-    simp only [Memory.readBytes, writesOf_eq h hF hR, readBytes_eq h hF hR writes e n]
+  | 0, _, _, _ => rfl
+  | n + 1, i, seen, hc => by
+    simp only [Knowledge.clearReads, Bool.and_eq_true] at hc
+    obtain ⟨hv, hc⟩ := hc
+    have ih (seen : List Nat) := readBytes_eq h hF hR writes e seen hc
+    simp only [Memory.readBytes, writesOf_eq h hF hR, ih]
+    revert hv
     cases Memory.writesOf σ writes i with
-    | nil => rfl
-    | cons v vs => cases v with
-      | record w => simp only [List.map_cons, Filling.val, accessOf_eq h hF hR]
+    | nil => exact fun _ => rfl
+    | cons v vs =>
+      intro hv
+      cases v with
+      | record w =>
+        simp only [Knowledge.clearEvents, List.all_cons, Bool.and_eq_true] at hv
+        simp only [List.map_cons, Filling.val, accessOf_eq h hF hR hv.1]
       | sym r => simp only [List.map_cons]; rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e]
+      | real x => simp only [List.map_cons]; rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [e]
       | _ => rfl
 
-theorem stillLast_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (e : Memory.Access) (seen : List Nat) : ∀ vs : List (Value M),
+theorem stillLast_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (e : Memory.Access) (seen : List Nat) : ∀ {vs : List (Value M)}, K.clearEvents σ vs = true →
     Memory.stillLast τ e seen (vs.map F.val) = (Memory.stillLast σ e seen vs).map (List.map F.val)
-  | [] => rfl
-  | v :: vs => by
+  | [], _ => rfl
+  | v :: vs, hc => by
+    have rest : K.clearEvents σ vs = true := (Bool.and_eq_true_iff.1 hc).2
     cases v with
     | record w =>
-      simp only [List.map_cons, Filling.val, Memory.stillLast, accessOf_eq h hF hR, stillLast_eq h hF hR e seen vs]
+      simp only [List.map_cons, Filling.val, Memory.stillLast, accessOf_eq h hF hR (Bool.and_eq_true_iff.1 hc).1, stillLast_eq h hF hR e seen rest]
       cases (Memory.accessOf σ w).isBefore e.agent seen <;> cases e.races (Memory.accessOf σ w) <;> cases e.standsFor (Memory.accessOf σ w) <;>
         cases Memory.stillLast σ e seen vs <;> rfl
     | sym r => rw [List.map_cons]; rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
+    | real x => rw [List.map_cons]; by_real
     | _ => rfl
 
 /-! ## What an event leaves in the store -/
@@ -81,31 +115,42 @@ theorem storeElems_keeps (h : Fills M F R) (r : Ref) : ∀ (i : Nat) (vs : List 
   | _, [], _, _, hR => hR
   | i, v :: vs, _, _, hR => storeElems_keeps h r (i + 1) vs (h.setElem r i v hR)
 
-theorem follow_keeps (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (record : Ref) (before : List Nat) :
+theorem follow_keeps (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {record : Ref} (hs : K.clear (M.field σ record n%"Seen") = true) (before : List Nat) :
     R (Memory.follow record before σ) (Memory.follow (F.addr record) before τ) := by
   have := h.setField record n%"Seen" (Memory.seenVal (Memory.join (Memory.seenOf (M.field σ record n%"Seen")) before)) hR
   rw [val_seenVal] at this
   unfold Memory.follow
-  rw [h.field record _ hR, seenOf_eq hF]
+  rw [h.field record _ hR, seenOf_eq hF hs]
   exact this
 
 /-- When the first operation gives a store, the second gives that store with its unknowns filled in. -/
 def StoresAlike {ε : Type} (R : M.Store → M.Store → Prop) (x y : Except ε M.Store) : Prop := ∀ σ, x = .ok σ → ∃ τ, y = .ok τ ∧ R σ τ
 
-theorem writeBytes_keeps (h : Fills M F R) (hF : F.Knows K) (r writes : Ref) (e : Memory.Access) (seen : List Nat) : ∀ (n i : Nat) {σ τ σ' : M.Store}, R σ τ →
-    Memory.writeBytes r writes e seen n i σ = some σ' → ∃ τ', Memory.writeBytes (F.addr r) (F.addr writes) e seen n i τ = some τ' ∧ R σ' τ'
-  | 0, _, _, τ, _, hR, hw => by cases hw; exact ⟨τ, rfl, hR⟩
-  | n + 1, i, σ, τ, σ', hR, hw => by
+/-- Whether each event that one meets when it writes says what it is known for (`Memory.writeBytes`). -/
+def Knowledge.clearWrites (K : Knowledge M.toSorts) (r writes : Ref) (e : Memory.Access) (seen : List Nat) : (n i : Nat) → M.Store → Bool
+  | 0, _, _ => true
+  | n + 1, i, σ => K.clearEvents σ (Memory.writesOf σ writes i) && match Memory.stillLast σ e seen (Memory.writesOf σ writes i) with
+    | some ws => K.clearWrites r writes e seen n (i + 1) (M.setElem σ writes i (.rest (.record r :: ws)))
+    | none => true
+
+theorem writeBytes_keeps (h : Fills M F R) (hF : F.Knows K) (r writes : Ref) (e : Memory.Access) (seen : List Nat) : ∀ {n i : Nat} {σ τ σ' : M.Store}, R σ τ →
+    K.clearWrites r writes e seen n i σ = true → Memory.writeBytes r writes e seen n i σ = some σ' →
+      ∃ τ', Memory.writeBytes (F.addr r) (F.addr writes) e seen n i τ = some τ' ∧ R σ' τ'
+  | 0, _, _, τ, _, hR, _, hw => by cases hw; exact ⟨τ, rfl, hR⟩
+  | n + 1, i, σ, τ, σ', hR, hc, hw => by
+    unfold Knowledge.clearWrites at hc
+    rw [Bool.and_eq_true] at hc
+    obtain ⟨hv, hc⟩ := hc
     unfold Memory.writeBytes at hw ⊢
-    rw [writesOf_eq h hF hR, stillLast_eq h hF hR]
-    revert hw
+    rw [writesOf_eq h hF hR, stillLast_eq h hF hR e seen hv]
+    revert hw hc
     cases Memory.stillLast σ e seen (Memory.writesOf σ writes i) with
-    | none => intro hw; cases hw
+    | none => intro _ hw; cases hw
     | some vs =>
-      intro hw
+      intro hc hw
       have := h.setElem writes i (.rest (.record r :: vs)) hR
       simp only [Filling.val, Filling.vals, F.vals_eq] at this
-      exact writeBytes_keeps h hF r writes e seen n (i + 1) this hw
+      exact writeBytes_keeps h hF r writes e seen this hc hw
 
 /-- The store when an event has its place among those of its agent, before it takes effect. -/
 def placed (record events e : Ref) (σ : M.Store) : M.Store :=
@@ -151,12 +196,32 @@ def effect (record e : Ref) (seen : List Nat) (σ : M.Store) : Except Fault M.St
 theorem add_eq (record events e : Ref) (σ : M.Store) :
     Memory.add record events e σ = effect record e (Memory.seenOf (M.field σ record n%"Seen")) (placed record events e σ) := rfl
 
-theorem effect_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (record e : Ref) (seen : List Nat) :
+/-- What the agent has seen after the event, if it reads. -/
+def heardBy (σ : M.Store) (e ws : Ref) (seen : List Nat) : Option (List Nat) :=
+  match (Memory.kindOf σ e).1 with
+  | true => Memory.readBytes σ ws (Memory.accessOf σ e) (Memory.accessOf σ e).size (Memory.accessOf σ e).start seen
+  | false => some seen
+
+/-- Whether each event that one meets when it takes effect says what it is known for, and the event itself does. -/
+def Knowledge.clearEffect (K : Knowledge M.toSorts) (e : Ref) (seen : List Nat) (σ : M.Store) : Bool :=
+  K.clearEvent σ e && match M.field σ e n%"Block" with
+    | .record block => match M.field σ block n%"Writes" with
+      | .list ws => K.clearReads σ ws (Memory.accessOf σ e).size (Memory.accessOf σ e).start && match heardBy σ e ws seen with
+        | some seen => K.clearWrites e ws (Memory.accessOf σ e) seen (Memory.accessOf σ e).size (Memory.accessOf σ e).start σ
+        | none => true
+      | _ => true
+    | _ => true
+
+theorem effect_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (record e : Ref) (seen : List Nat) (hc : K.clearEffect e seen σ = true) :
     StoresAlike R (effect record e seen σ) (effect (F.addr record) (F.addr e) seen τ) := by
   intro σ' hw
+  unfold Knowledge.clearEffect heardBy at hc
+  rw [Bool.and_eq_true] at hc
+  obtain ⟨he, hc⟩ := hc
   unfold effect at hw ⊢
-  rw [kindOf_eq h hR, accessOf_eq h hF hR, h.field e _ hR, h.field e _ hR]
+  rw [kindOf_eq h hR, accessOf_eq h hF hR he, h.field e _ hR, h.field e _ hR]
   revert hw
+  revert hc
   generalize Memory.accessOf σ e = a, M.field σ e n%"Payload" = p
   obtain ⟨reads, writes⟩ := Memory.kindOf σ e
   cases M.field σ e n%"Block" with
@@ -164,21 +229,25 @@ theorem effect_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (record e
     simp only [Filling.val, h.field block _ hR]
     cases M.field σ block n%"Writes" with
     | list ws =>
-      simp only [Filling.val, h.length block hR, readBytes_eq h hF hR]
+      intro hc
+      obtain ⟨hr, hc⟩ := Bool.and_eq_true_iff.1 hc
+      simp only [Filling.val, h.length block hR, readBytes_eq h hF hR ws a seen hr]
+      revert hc
       cases Nat.ble (a.start + a.size) (M.length σ block) with
-      | false => intro hw; cases hw
+      | false => intro _ hw; cases hw
       | true =>
         generalize (match reads with | true => Memory.readBytes σ ws a a.size a.start seen | false => some seen) = heard
         cases heard with
-        | none => intro hw; cases hw
+        | none => intro _ hw; cases hw
         | some seen => cases writes with
-          | false => intro hw; cases hw; exact ⟨_, rfl, informed_keeps h hR record e seen⟩
+          | false => intro _ hw; cases hw; exact ⟨_, rfl, informed_keeps h hR record e seen⟩
           | true =>
-            simp only
+            intro hc
+            simp only at hc ⊢
             cases hb : Memory.writeBytes e ws a seen a.size a.start σ with
             | none => intro hw; cases hw
             | some σ₁ =>
-              obtain ⟨τ₁, ht, hR₁⟩ := writeBytes_keeps h hF e ws a seen a.size a.start hR hb
+              obtain ⟨τ₁, ht, hR₁⟩ := writeBytes_keeps h hF e ws a seen hR hc hb
               rw [ht]
               cases reads with
               | true =>
@@ -194,17 +263,26 @@ theorem effect_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (record e
                   rw [h.elems payload hR₁]
                   exact informed_keeps h (storeElems_keeps h block a.start _ hR₁) record e seen
                 | _ => intro hw; cases hw
-    | _ => intro hw; cases hw
+    | _ => intro _ hw; cases hw
   | sym r =>
-    intro hw; cases hw
+    intro _ hw; cases hw
     refine ⟨informed (F.addr record) (F.addr e) seen τ, ?_, informed_keeps h hR record e seen⟩
     rcases hF.cases r with e' | ⟨_, e'⟩ | ⟨_, e'⟩ <;> rw [e']
-  | _ => intro hw; cases hw; exact ⟨_, rfl, informed_keeps h hR record e seen⟩
+  | real x =>
+    intro _ hw; cases hw
+    refine ⟨informed (F.addr record) (F.addr e) seen τ, ?_, informed_keeps h hR record e seen⟩
+    rcases F.real_cases x with e' | ⟨_, e'⟩ <;> rw [e']
+  | _ => intro _ hw; cases hw; exact ⟨_, rfl, informed_keeps h hR record e seen⟩
+
+/-- Whether it is known of an event, and of each one that it meets, where it has its place and which bytes it touches. -/
+def Knowledge.clearAdd (K : Knowledge M.toSorts) (σ : M.Store) (record events e : Ref) : Bool :=
+  K.clear (M.field σ record n%"Seen") && K.clearEffect e (Memory.seenOf (M.field σ record n%"Seen")) (placed record events e σ)
 
 /-- spec 020 FR8: an event takes effect with unknowns as it does with the values in their place. -/
-theorem add_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (record events e : Ref) :
+theorem add_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {record events e : Ref} (hc : K.clearAdd σ record events e = true) :
     StoresAlike R (Memory.add record events e σ) (Memory.add (F.addr record) (F.addr events) (F.addr e) τ) := by
-  rw [add_eq, add_eq, h.field record _ hR, seenOf_eq hF]
-  exact effect_alike h hF (placed_keeps h hR record events e) record e _
+  rw [Knowledge.clearAdd, Bool.and_eq_true] at hc
+  rw [add_eq, add_eq, h.field record _ hR, seenOf_eq hF hc.1]
+  exact effect_alike h hF (placed_keeps h hR record events e) record e _ hc.2
 
 end Facts
