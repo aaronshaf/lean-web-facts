@@ -33,6 +33,7 @@ All of it is in [lean/Facts](lean/Facts).
 - **Cases** (`Cases`): one run for each answer to a question about an unknown, and the theorem that puts them together.
 - **Following a run** (`Follow`, `Within`, `Table`, `Compose`): until the program waits for something from outside. Where the cells are in memory, and what garbage lies between them, makes no difference.
 - **lean-web's page** (`Web/`): the operations that the web's standards ask of a host, with microtasks, tasks and timers.
+- **Syntax** (`Syntax/`): a typed syntax tree for all of ES2026 with Annex B, read from lean-web's parse, and printed as the shortest text that means the same. It has no theorems: what was printed can be parsed again and compared.
 
 Every theorem rests on `propext`, `Quot.sound` and `Classical.choice` alone, and on lean-web's model of JavaScript being right.
 
@@ -69,6 +70,30 @@ example {M : Model} {v : Value M} (h : Shape.number.Has v) (E : Env M) (σ : M.S
 
 The build checks this example ([lean/Example/Readme.lean](lean/Example/Readme.lean)).
 
+To read a program, change it and print it:
+
+```lean
+import Facts.Syntax.Print
+import Facts.Syntax.Read
+import Facts.Syntax.Walk
+
+open Facts Facts.Syntax
+
+/-- The tree of a script. -/
+def read (text : String) : Except String Script := do
+  let src := Source.ofString text
+  match parseScript src with
+  | .error e => .error (reprStr e)
+  | .ok tree => viewOf src tree
+
+/-- Each product of two numbers as one number. -/
+def multiplied : Script → Script := mapped fun
+  | .binary .mul (.num x) (.num y) => .num (x * y)
+  | e => e
+```
+
+`print (multiplied p)` makes `var answer=42;print(answer)` of `var answer = ( 6 * 7 ) ; print( answer ) ;`. The build runs that, too ([lean/Example/Syntax.lean](lean/Example/Syntax.lean)).
+
 ## Build it
 
 You need [elan](https://github.com/leanprover/elan), which brings Lean.
@@ -78,6 +103,6 @@ git clone https://github.com/vjeux/lean-web-facts && cd lean-web-facts
 lake build
 ```
 
-The specs say what has to hold: [relations between runs](specs/020-machine-relations/spec.md) and [what the library is](specs/025-facts-library/spec.md).
+The specs say what has to hold: [relations between runs](specs/020-machine-relations/spec.md), [what the library is](specs/025-facts-library/spec.md), and [syntax and printing](specs/050-syntax-and-printing/spec.md).
 
 MIT licensed.
