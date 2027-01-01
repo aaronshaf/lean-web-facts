@@ -110,9 +110,9 @@ theorem known_errors_are_logged :
       (match thrown (.sym aString) with | (o, σ) => isRefused (ask n%"LogAnError" [.enum n%"exception", .obj o, .str (M.strLit u%"")] σ))) = true := by decide +kernel
 
 /-- spec 025 FR2: the theorem is about lean-web's page on the exact model, with WebAssembly and every filling. -/
-theorem goes_on_the_exact_model (F : Filling EcmaEngine.sorts) (hF : Filling.Knows (M := M) F K) (agent : Ref) :
+theorem goes_on_the_exact_model (F : Filling EcmaEngine.sorts) (hF : Filling.Knows (M := M) F K) (nb : F.both = false) (agent : Ref) :
     HostGoes (K.page M (K.bindings source agent)) (Web.environment M (Web.Bindings.bindings source (F.addr agent)) Web.Assembly.own).toOps (fun _ _ => Eq) F (Exact.Filled F)
       fun _ _ => PageFilled (M := M) F SameOutside :=
-  page_goes (M := M) (Exact.fills .v8 _ F) hF sameOutside source agent id assembly_alone
+  page_goes (M := M) nb (Exact.fills .v8 _ F) hF sameOutside source agent id assembly_alone
 
 end Facts.HostTest

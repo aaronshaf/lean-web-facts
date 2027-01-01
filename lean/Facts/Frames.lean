@@ -178,6 +178,16 @@ theorem tooMuch_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {cx : Li
 theorem newError_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (c : Name) :
     Alike F R F.val (Machine.Prim.newError E [.enum c] σ) (Machine.Prim.newError (F.env E) [.enum c] τ) := Prims.newError h hF hR [.enum c] rfl
 
+/-- There is no new error in both runs when the realm has no such intrinsic, and that is known. -/
+theorem newError_fails (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {c : Name} (hk : K.knowsIntrinsics E σ = true) {why : Fault} {ρ : M.Store}
+    (he : Machine.Prim.newError E [.enum c] σ = .fail why ρ) : ∃ why' ρ', Machine.Prim.newError (F.env E) [.enum c] τ = .fail why' ρ' := by
+  unfold Machine.Prim.newError at he ⊢
+  simp only at he ⊢
+  rw [intrinsic_eq h hF hR hk]
+  cases hi : Prim.intrinsic E (c * 2 ^ 80 + n%".prototype") σ with
+  | none => exact ⟨_, _, rfl⟩
+  | some => rw [hi] at he; cases he
+
 /-! ## What a call runs -/
 
 /-- The algorithm and its arguments, the unknowns filled in. -/
@@ -215,10 +225,85 @@ theorem ruleTarget_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {op : Na
     | _ => exact hk
   · exact hk
 
+theorem tooMuch_nothing (σ : M.Store) (cx : List Ref) (f : Callee) (vs : List (Value M)) : (Knowledge.nothing : Knowledge M.toSorts).tooMuch σ cx f vs ≠ none := by
+  have depth : (Knowledge.nothing : Knowledge M.toSorts).clearDepth σ cx = true := by
+    unfold Knowledge.clearDepth
+    split <;> first | exact clear_none _ | rfl
+  have seen : vs.any (Knowledge.nothing : Knowledge M.toSorts).isHidden = false := List.any_eq_false.2 fun v _ => by rw [isHidden_none]; exact Bool.false_ne_true
+  unfold Knowledge.tooMuch
+  rw [depth, seen]
+  split <;> exact Option.some_ne_none _
+
 theorem behaviourArgs_eq (P : Machine.Program) (a : AlgId) (this newTarget : Value M) (args : List (Value M)) :
     behaviourArgs P a (F.val this) (F.val newTarget) (args.map F.val) = (behaviourArgs P a this newTarget args).map F.val := by
   unfold behaviourArgs
   split <;> rfl
+
+/-- Where nothing is unknown, a call runs nothing in both runs or in none, for the same reason. What it runs is nothing that is too much for an implementation. -/
+theorem resolve_fails (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {f : Callee} {vs : List (Value M)} {why : Fault} (ht : K.resolve E σ f vs = .error why) (fails : F.fails why = true) :
+    Machine.resolve (F.env E) τ f (vs.map F.val) = .error why := by
+  unfold Knowledge.resolve at ht
+  split at ht
+  · split at ht
+    · split at ht <;> cases ht
+      next hidden => rw [hF.both fails, isHidden_none, Bool.and_false] at hidden; cases hidden
+    · cases ht
+  · next hr =>
+    cases ht
+    have is : isLimit why = false := by
+      unfold Machine.resolve at hr
+      split at hr <;> first
+        | (cases hr; done)
+        | (cases hr; rfl)
+        | (split at hr <;> first
+          | (cases hr; done)
+          | (cases hr; rfl)
+          | (split at hr <;> first
+            | (cases hr; done)
+            | (cases hr; rfl)))
+    have both := Filling.both_of is fails
+    clear fails is
+    unfold Machine.resolve at hr
+    split at hr
+    · cases hr
+    · next m r args =>
+      show (match M.kind τ (F.addr r) with | some k => (match schemaMethod E.prog m 8 k with | some a => _ | none => _) | none => _ : Except Fault (Target M)) = _
+      rw [h.kind r hR]
+      split at hr
+      · next k hk =>
+        rw [hk]
+        split at hr <;> cases hr
+        next hs => simp only [hs]
+      · next hk => cases hr; rw [hk]
+    · next m r args =>
+      show (match internalMethodOf (F.env E) τ (F.addr r) m with | .alg a => _ | .closure a caps => _ | _ => _ : Except Fault (Target M)) = _
+      rw [internalMethodOf_eq h hR]
+      split at hr <;> cases hr
+      next ha hc =>
+      cases hv : internalMethodOf E σ r m with
+      | alg a => exact absurd hv (ha a)
+      | closure a caps => exact absurd hv (hc a caps)
+      | sym r => rw [F.both_sym both]
+      | real x => rw [F.both_real both]
+      | _ => rfl
+    · split at hr <;> cases hr
+      apply Except.failsWith_eq
+      show_failure
+    · cases hr
+    · next op t n args =>
+      show (match E.prog.sdos.find? op with | some table => (match findRule table n with | some (r, n) => _ | none => _) | none => _ : Except Fault (Target M)) = _
+      split at hr
+      · next table ht =>
+        rw [ht]
+        split at hr <;> cases hr
+        next hn => simp only [hn]
+      · next ht => cases hr; rw [ht]
+    · split at hr <;> cases hr
+      apply Except.failsWith_eq
+      show_failure
+    · cases hr
+      apply Except.failsWith_eq
+      show_failure
 
 /-- What a call runs, if it is known, is what it runs with any values in the place of the unknowns. -/
 theorem resolve_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {f : Callee} {vs : List (Value M)} {t : Target M} (ht : K.resolve E σ f vs = .ok t) :

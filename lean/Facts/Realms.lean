@@ -189,7 +189,7 @@ def Knowledge.tableProperty (K : Knowledge M.toSorts) (S : Realm.Making M) (σ :
   | .data k v w e c => Realm.bind (fun v => K.tableEntry S k (.data v w e c)) (Realm.language (Realm.tableValue S v σ))
   | .accessor k g s e c => Realm.bind (fun g σ => Realm.bind (fun s => K.tableEntry S k (.accessor g s e c)) (Realm.language (Realm.accessorValue S s σ)))
       (Realm.language (Realm.accessorValue S g σ))
-  | .only .. => .fail unknownFault σ
+  | .only .. => .fail (.stuck n%"property") σ
 
 /-- The properties that table entries describe, after `made` (`Realm.tableProperties`). -/
 def Knowledge.tableProperties (K : Knowledge M.toSorts) (S : Realm.Making M) : List PropertyDef → (made : List (Key M.toSorts × Property M.toSorts)) → M.Store →
@@ -230,7 +230,7 @@ def Knowledge.fillAll (K : Knowledge M.toSorts) (S : Realm.Making M) : List Intr
   | [], σ => .ok () σ
   | i :: rest, σ => match S.objects.find? i.id with
     | some (.obj o) => Realm.bind (fun _ => K.fillAll S rest) (K.fill S i o σ)
-    | _ => .fail unknownFault σ
+    | v => .fail (K.reason v.toList (.stuck i.id)) σ
 
 /-- Creates the intrinsic objects of a realm, where some values are not known (`Act.createIntrinsics`). -/
 def Knowledge.createIntrinsics (K : Knowledge M.toSorts) (E : Env M) (vs : List (Value M)) (σ : M.Store) (cx : List Ref) : Acted M :=
@@ -240,8 +240,8 @@ def Knowledge.createIntrinsics (K : Knowledge M.toSorts) (E : Env M) (vs : List 
       | (made, σ) => match K.fillAll ⟨E, realm, .ofEntries made, (NameMap.ofEntries made).find? n%"Function.prototype"⟩ E.prog.intrinsics (M.setFields σ is made) with
         | .ok _ σ => .ok σ cx
         | .fail why σ => .fail why σ
-    | _ => .fail unknownFault σ
-  | _ => .fail unknownFault σ
+    | v => .fail (K.reason [v] (.stuck n%"argument types")) σ
+  | vs => .fail (K.reason vs (.stuck n%"argument types")) σ
 
 /-! ## They go alike -/
 
@@ -314,7 +314,7 @@ theorem tableEntry_alike (h : Fills M F R) (hF : F.Knows K) (hS : MakingFilled F
     cases (Prim.keyOf S.env σ k).key? with
     | none => exact .fail
     | some key => exact Alike.ok (to := F.entry) (a := (key, p)) hR
-  · exact .fail
+  · next hn => exact .fail fun both => by rw [hF.both both, clear_none] at hn; cases hn
 
 theorem tableProperty_alike (h : Fills M F R) (hF : F.Knows K) (hS : MakingFilled F S T) (hR : R σ τ) (p : PropertyDef) :
     Alike F R F.entry (K.tableProperty S σ p) (Realm.tableProperty T τ p) := by
@@ -349,7 +349,7 @@ theorem newSymbol_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (descr
     have := Alike.ok (F := F) (to := F.val) (a := (.sym (M.alloc σ n%"Symbol" [(n%"Description", .str (M.strLit description))]).1 : Value M)) hs
     rw [hF.sym hk, ← hr] at this
     exact this
-  · exact .fail
+  · next hn => exact .fail fun both => by rw [hF.both both] at hn; cases hn
 
 mutual
 theorem slotValue_alike (h : Fills M F R) (hF : F.Knows K) (hS : MakingFilled F S T) : ∀ (v : SlotValue) {σ τ : M.Store}, R σ τ →

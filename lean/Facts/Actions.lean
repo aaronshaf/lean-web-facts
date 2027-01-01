@@ -42,6 +42,25 @@ def ActsAlike (a : Action) : Prop :=
   ∀ {F : Filling M.toSorts} {K : Knowledge M.toSorts} {R : M.Store → M.Store → Prop} (_ : Fills M F R) (_ : F.Knows K) {E : Env M} {σ τ : M.Store} (_ : R σ τ)
     (vs : List (Value M)) (cx : List Ref), K.clearFor E σ cx a vs = true → AlikeA F R (Act.run a E vs σ cx) (Act.run a (F.env E) (vs.map F.val) τ (cx.map F.addr))
 
+/-- Where nothing is unknown, all of it is known. -/
+theorem clearFor_nothing (E : Env M) (σ : M.Store) (cx : List Ref) (a : Action) (vs : List (Value M)) : (Knowledge.nothing : Knowledge M.toSorts).clearFor E σ cx a vs = true := by
+  have attributes (v : Value M) : (Knowledge.nothing : Knowledge M.toSorts).knowsAttributes σ v = true := by
+    unfold Knowledge.knowsAttributes
+    split
+    · exact List.all_eq_true.2 fun _ _ => hasKind_none _
+    · rfl
+  have depth : (Knowledge.nothing : Knowledge M.toSorts).clearDepth σ cx = true := by
+    unfold Knowledge.clearDepth
+    split <;> first | exact clear_none _ | rfl
+  unfold Knowledge.clearFor
+  split <;> first
+    | rfl
+    | exact clear_none _
+    | exact depth
+    | exact amongIn_nothing _ _ _
+    | (rw [clear_none, List.all_eq_true.2 fun v _ => attributes v]; rfl)
+    | (split <;> first | rfl | exact clearAdd_nothing _ _ _ _ | (rw [clear_none, clearEvent_nothing]; rfl))
+
 /-! ## Property Descriptors -/
 
 /-- What kind of value each attribute is, when that is known. -/
@@ -74,6 +93,19 @@ theorem fieldOr_some (h : Fills M F R) (hR : R σ τ) {d : Ref} {f : Name} {w x 
       | (cases hu; done)
       | exact hl
   | _ => intro hx; first | (cases hx; done) | exact F.language? hx
+
+/-- Where both runs have to fail alike, a field holds something of the language in both or in none. -/
+theorem fieldOr_both (h : Fills M F R) (hR : R σ τ) (both : F.both = true) (d : Ref) (f : Name) (w : LanguageValue M.toSorts) :
+    Act.fieldOr τ (F.addr d) f (F.lang w) = (Act.fieldOr σ d f w).map F.lang := by
+  unfold Act.fieldOr
+  rw [h.field d f hR]
+  have said := F.language?_both both (M.field σ d f)
+  revert said
+  cases M.field σ d f with
+  | absent => exact fun _ => rfl
+  | sym r => rw [F.both_sym both]; exact id
+  | real x => rw [F.both_real both]; exact id
+  | _ => exact id
 
 theorem fieldOr_undefined (h : Fills M F R) (hR : R σ τ) {d : Ref} {f : Name} {x : LanguageValue M.toSorts} (hx : Act.fieldOr σ d f .undefined = some x) :
     Act.fieldOr τ (F.addr d) f .undefined = some (F.lang x) := fieldOr_some h hR (w := .undefined) hx
@@ -130,6 +162,21 @@ theorem written_some (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {d : Ref}
     split at hq
     · next ha hg hs => cases hq; rw [ha, fieldOr_some h hR hg, fieldOr_some h hR hs]
     · cases hq
+
+theorem written_both (h : Fills M F R) (hR : R σ τ) (both : F.both = true) (d : Ref) (p : Property M.toSorts) :
+    Act.written τ (F.addr d) (F.property p) = (Act.written σ d p).map F.property := by
+  cases hq : Act.written σ d p with
+  | some q => exact written_some h (F.both_knows both) hR (List.all_eq_true.2 fun _ _ => hasKind_none _) hq
+  | none =>
+    cases p with
+    | data v w e c =>
+      simp only [Filling.property, written_data, h.field d _ hR, F.isAbsent_val, fieldOr_both h hR both] at hq ⊢
+      generalize ((M.field σ d n%"Get").isAbsent && (M.field σ d n%"Set").isAbsent) = a, Act.fieldOr σ d n%"Value" v = x at hq ⊢
+      cases a <;> cases x <;> first | rfl | (cases hq; done)
+    | accessor g s e c =>
+      simp only [Filling.property, written_accessor, h.field d _ hR, F.isAbsent_val, fieldOr_both h hR both] at hq ⊢
+      generalize ((M.field σ d n%"Value").isAbsent && (M.field σ d n%"Writable").isAbsent) = a, Act.fieldOr σ d n%"Get" g = x, Act.fieldOr σ d n%"Set" s = y at hq ⊢
+      cases a <;> cases x <;> cases y <;> first | rfl | (cases hq; done)
 
 /-! ## Lists -/
 
@@ -189,6 +236,29 @@ theorem sortedByKey_sound (h : Fills M F R) (hR : R σ τ) : ∀ {vs : List (Val
       simp only [List.map_cons, Act.sortedByKey, keyUnits_sound h hR hk, insertByKey_map]
       exact sortedByKey_sound h hR hs
     · cases hs
+
+theorem keyUnits_both (h : Fills M F R) (hR : R σ τ) (both : F.both = true) (v : Value M) : Act.keyUnits τ (F.val v) = Act.keyUnits σ v := by
+  cases v with
+  | record r =>
+    show (match M.field τ (F.addr r) n%"Key" with | .str s => some (M.strUnits s) | _ => none) = (match M.field σ r n%"Key" with | .str s => some (M.strUnits s) | _ => none)
+    rw [h.field r _ hR]
+    cases M.field σ r n%"Key" with
+    | sym s => rw [F.both_sym both]
+    | real x => rw [F.both_real both]
+    | _ => rfl
+  | sym r => rw [F.both_sym both]; rfl
+  | real x => rw [F.both_real both]; rfl
+  | _ => rfl
+
+theorem sortedByKey_none (h : Fills M F R) (hR : R σ τ) (both : F.both = true) : ∀ {vs : List (Value M)} {sorted : List (List Nat × Value M)},
+    Act.sortedByKey σ vs sorted = none → Act.sortedByKey τ (vs.map F.val) (sorted.map fun p => (p.1, F.val p.2)) = none
+  | [], _, hs => by cases hs
+  | v :: vs, sorted, hs => by
+    simp only [List.map_cons, Act.sortedByKey, keyUnits_both h hR both, insertByKey_map] at hs ⊢
+    revert hs
+    cases Act.keyUnits σ v with
+    | none => exact fun _ => rfl
+    | some k => exact sortedByKey_none h hR both
 
 /-! ## Objects and execution contexts -/
 
@@ -314,7 +384,7 @@ theorem sortByKey : ActsAlike (M := M) .sortByKey := by
   next r =>
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.sortByKey, h.elems r hR]
   cases hs : Act.sortedByKey σ (M.elems σ r) [] with
-  | none => exact .fail
+  | none => exact .fail fun both => by rw [show Act.sortedByKey τ ((M.elems σ r).map F.val) [] = none from sortedByKey_none h hR both hs]; failed
   | some ws =>
     rw [show Act.sortedByKey τ ((M.elems σ r).map F.val) [] = some (ws.map F.val) from sortedByKey_sound h hR hs]
     exact .ok (h.setElems r ws hR)
@@ -412,7 +482,7 @@ theorem setAttributes : ActsAlike (M := M) .setAttributes := by
     | some p =>
       simp only [Option.map_some]
       cases hq : Act.written σ d p with
-      | none => exact .fail
+      | none => exact .fail fun both => by rw [written_both h hR both, hq]; failed
       | some q => rw [written_some h hF hR ha hq]; exact .ok (h.setProp o k q hR)
 
 theorem removeOwnProperty : ActsAlike (M := M) .removeOwnProperty := by
@@ -605,7 +675,7 @@ theorem storeBytes : ActsAlike (M := M) .storeBytes := by
   next bytes r i =>
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.storeBytes, h.elems bytes hR, h.length _ hR]
   cases hn : natsOf (M.elems σ bytes) with
-  | none => exact .fail
+  | none => exact .fail fun both => by rw [natsOf_both both, hn]; failed
   | some _ =>
     rw [natsOf_sound hn]
     cases Nat.ble (i + M.length σ bytes) (M.length σ r) with
@@ -625,9 +695,12 @@ theorem addEvent : ActsAlike (M := M) .addEvent := by
     intro hc
     have ha := add_alike h hF hR hc
     simp only [Filling.val]
-    cases hs : Memory.add record events e σ with
-    | error => exact .fail
-    | ok σ' => obtain ⟨τ', ht, hR'⟩ := ha σ' hs; rw [ht]; exact .ok hR'
+    revert ha
+    generalize Memory.add record events e σ = x, Memory.add (F.addr record) (F.addr events) (F.addr e) τ = y
+    intro ha
+    cases ha with
+    | ok hR => exact .ok hR
+    | error fails => exact .fail fun both => by rw [Except.failsWith_eq (fails both)]; failed
   | _ => exact fun _ => .fail
 
 theorem addSynchronization : ActsAlike (M := M) .addSynchronization := by
@@ -682,7 +755,7 @@ theorem actClear_alike {a : Action} (ha : ActsAlike (M := M) a) (h : Fills M F R
   unfold Knowledge.actClear
   split
   · next hk => exact ha h hF hR vs cx hk
-  · exact .fail
+  · next hn => exact .fail fun both => by rw [hF.both both, clearFor_nothing] at hn; cases hn
 
 /-- spec 025 FR2: what an action does with unknowns is what it does with any values in their place. -/
 theorem act_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (a : Action) (vs : List (Value M)) (cx : List Ref) :

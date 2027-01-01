@@ -85,45 +85,6 @@ end
 
 /-! ## The filling that changes nothing -/
 
-namespace Filling
-variable {S : Sorts}
-
-/-- Every cell is where it is, and nothing is unknown. -/
-def same : Filling S where
-  addr r := r
-  addr_inj h := h
-  unknown _ := none
-
-mutual
-theorem same_val : ∀ v : Val S, same.val v = v
-  | .sym _ | .obj _ | .list _ | .record _ | .node _ _ => rfl
-  | .completion _ v w => by simp only [val, same_val v, same_val w]
-  | .closure _ vs | .rest vs => by simp only [val, same_vals vs]
-  | .prop _ k => by simp only [val, same_val k]; rfl
-  | .real x => val_real _ (by unfold behind; cases marked x <;> rfl)
-  | .undefined | .null | .bool _ | .str _ | .num _ | .big _ | .math _ | .enum _ | .alg _ | .text _ | .charSet _ | .interval _ _ _ | .absent => rfl
-theorem same_vals : ∀ vs : List (Val S), same.vals vs = vs
-  | [] => rfl
-  | v :: vs => by simp only [vals, same_val v, same_vals vs]
-end
-
-theorem same_map (vs : List (Val S)) : vs.map same.val = vs := by rw [← vals_eq, same_vals]
-
-theorem same_lang (v : LanguageValue S) : same.lang v = v := LanguageValue.same (same_val v.val)
-
-theorem same_key (k : Key S) : same.key k = k := by cases k <;> rfl
-
-theorem same_property (p : Property S) : same.property p = p := by cases p <;> simp only [property, same_lang]
-
-theorem same_binding (b : Binding S) : same.binding b = b := by cases b <;> simp only [binding, same_lang, same_val]
-
-theorem same_frame (f : Frame S) : same.frame f = f := by
-  cases f with
-  | alg => simp only [frame, locals, same_map]
-  | resumed => rfl
-
-end Filling
-
 namespace Exact
 
 open EcmaEngine

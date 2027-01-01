@@ -47,24 +47,24 @@ def Knowledge.seesCells (K : Knowledge M.toSorts) (σ : M.Store) (r : Ref) : Boo
     (K.refsOfList (Garbage.elemsOf σ (M.field σ r n%"Cells"))).all fun c => K.sees (M.field σ c n%"WeakRefTarget")
 
 /-- Which of `chosen` can be taken together (`Garbage.together`). -/
-def Knowledge.together (K : Knowledge M.toSorts) (home : Name) (σ : M.Store) (roots : List Ref) (chosen : List (Value M)) : Option (Garbage.Taking M) :=
+def Knowledge.together (K : Knowledge M.toSorts) (home : Name) (σ : M.Store) (roots : List Ref) (chosen : List (Value M)) : Except Fault (Garbage.Taking M) :=
   match K.garbage home σ roots with
-  | none => none
-  | some vs =>
+  | .error why => .error why
+  | .ok vs =>
     let asked := Garbage.Marks.addAll (K.refsOfList chosen) (.new σ)
     match K.seesAll vs && K.seesAll chosen with
-    | false => none
+    | false => .error unknownFault
     | true => match K.reached home σ (K.addRefsOfList (vs.filter fun v => !K.hasAny asked v) roots) with
-      | none => none
-      | some f => some { holders := f.holders.reverse, isTaken := fun v => K.hasAny asked v && !K.hasAny f.marks v }
+      | .error why => .error why
+      | .ok f => .ok { holders := f.holders.reverse, isTaken := fun v => K.hasAny asked v && !K.hasAny f.marks v }
 
 /-- Takes what can be taken of `chosen` (`Garbage.collect`). -/
-def Knowledge.collect (K : Knowledge M.toSorts) (home : Name) (σ : M.Store) (roots : List Ref) (chosen : List (Value M)) : Option (List Ref × M.Store) :=
+def Knowledge.collect (K : Knowledge M.toSorts) (home : Name) (σ : M.Store) (roots : List Ref) (chosen : List (Value M)) : Except Fault (List Ref × M.Store) :=
   match K.together home σ roots chosen with
-  | none => none
-  | some t => match t.holders.all (K.seesCells σ), K.take t.isTaken t.holders σ with
-    | true, some σ' => some (t.holders.filter (K.hasTaken σ t.isTaken), σ')
-    | _, _ => none
+  | .error why => .error why
+  | .ok t => match t.holders.all (K.seesCells σ), K.take t.isTaken t.holders σ with
+    | true, some σ' => .ok (t.holders.filter (K.hasTaken σ t.isTaken), σ')
+    | _, _ => .error unknownFault
 
 theorem emptyField_keeps (h : Fills M F R) (hR : R σ τ) (r : Ref) (f : Name) : R (Garbage.emptyField r f σ) (Garbage.emptyField (F.addr r) f τ) := by
   unfold Garbage.emptyField
@@ -159,12 +159,12 @@ structure TakingFilled (F : Filling M.toSorts) (K : Knowledge M.toSorts) (t t' :
   isTaken : ∀ v, K.sees v = true → t'.isTaken (F.val v) = t.isTaken v
 
 theorem together_filled (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : Name) (roots : List Ref) (chosen : List (Value M)) {t : Garbage.Taking M}
-    (hs : K.together home σ roots chosen = some t) : ∃ t', Garbage.together home τ (roots.map F.addr) (chosen.map F.val) = some t' ∧ TakingFilled F K t t' := by
+    (hs : K.together home σ roots chosen = .ok t) : ∃ t', Garbage.together home τ (roots.map F.addr) (chosen.map F.val) = some t' ∧ TakingFilled F K t t' := by
   unfold Knowledge.together at hs
   unfold Garbage.together
   cases hg : K.garbage home σ roots with
-  | none => rw [hg] at hs; cases hs
-  | some vs =>
+  | error => rw [hg] at hs; cases hs
+  | ok vs =>
     rw [hg] at hs
     rw [garbage_filled h hF hR home roots hg]
     simp only at hs ⊢
@@ -184,8 +184,8 @@ theorem together_filled (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home 
       exact congrArg (List.map F.val) (List.filter_congr fun v hv => congrArg not (ha.hasAny hF (seesAll_mem sv v hv)))
     rw [hv, addRefsOfList_val hF (seesAll_of fun v hv => seesAll_mem sv v (List.mem_filter.1 hv).1)]
     cases hr : K.reached home σ (K.addRefsOfList (vs.filter fun v => !K.hasAny asked v) roots) with
-    | none => rw [hr] at hs; cases hs
-    | some f =>
+    | error => rw [hr] at hs; cases hs
+    | ok f =>
       rw [hr] at hs
       cases hs
       obtain ⟨f', hf', hm, hh⟩ := reached_filled h hF hR home _ hr
@@ -197,13 +197,13 @@ theorem together_filled (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home 
         rw [ha.hasAny hF hs, hm.hasAny hF hs]
 
 theorem collect_filled (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : Name) (roots : List Ref) (chosen : List (Value M)) {registries : List Ref} {σ' : M.Store}
-    (hs : K.collect home σ roots chosen = some (registries, σ')) :
+    (hs : K.collect home σ roots chosen = .ok (registries, σ')) :
     ∃ τ', Garbage.collect home τ (roots.map F.addr) (chosen.map F.val) = some (registries.map F.addr, τ') ∧ R σ' τ' := by
   unfold Knowledge.collect at hs
   unfold Garbage.collect
   cases hg : K.together home σ roots chosen with
-  | none => rw [hg] at hs; cases hs
-  | some t =>
+  | error => rw [hg] at hs; cases hs
+  | ok t =>
     rw [hg] at hs
     simp only at hs
     split at hs <;> cases hs
@@ -214,15 +214,89 @@ theorem collect_filled (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home :
     rw [List.filter_map]
     exact congrArg (List.map F.addr) (List.filter_congr fun r hr => hasTaken_eq hi h hF hR (List.all_eq_true.1 seen r hr))
 
+/-! ## Where nothing is unknown, all of it is seen -/
+
+section
+variable (isTaken : Value M → Bool)
+
+theorem emptyEntries_nothing : ∀ (ps : List Ref) (σ : M.Store), ((Knowledge.nothing : Knowledge M.toSorts).emptyEntries isTaken ps σ).isSome = true
+  | [], _ => rfl
+  | p :: ps, σ => by unfold Knowledge.emptyEntries; simp only [sees_nothing]; exact emptyEntries_nothing ps _
+
+theorem take_nothing : ∀ (rs : List Ref) (σ : M.Store), ((Knowledge.nothing : Knowledge M.toSorts).take isTaken rs σ).isSome = true
+  | [], _ => rfl
+  | r :: rs, σ => by
+    unfold Knowledge.take
+    simp only [sees_nothing, seesEntries_nothing, Knowledge.seesSet, seesAll_nothing, Bool.and_self]
+    split
+    · exact take_nothing rs _
+    · next hn => have := emptyEntries_nothing isTaken _ _ ▸ congrArg Option.isSome hn; cases this
+
+theorem seesCells_nothing (σ : M.Store) (r : Ref) : (Knowledge.nothing : Knowledge M.toSorts).seesCells σ r = true := by
+  simp only [Knowledge.seesCells, sees_nothing, seesAll_nothing, Bool.and_self, List.all_eq_true, implies_true, Bool.true_and]
+
+end
+
+/-- The machine's searches stop when these do because they have followed too many references. -/
+theorem together_none (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : Name) (roots : List Ref) (chosen : List (Value M)) {why : Fault}
+    (hs : K.together home σ roots chosen = .error why) (fails : F.fails why = true) :
+    why = .limit n%"garbage" ∧ Garbage.together home τ (roots.map F.addr) (chosen.map F.val) = none := by
+  unfold Knowledge.together at hs
+  unfold Garbage.together
+  cases hg : K.garbage home σ roots with
+  | error => rw [hg] at hs; cases hs; have := garbage_none h hF hR home roots hg fails; exact ⟨this.1, by rw [this.2]⟩
+  | ok vs =>
+    rw [hg] at hs
+    rw [garbage_filled h hF hR home roots hg]
+    simp only at hs ⊢
+    split at hs
+    · next unseen =>
+      cases hs
+      rw [hF.both fails, seesAll_nothing, seesAll_nothing] at unseen; cases unseen
+    next seen =>
+    obtain ⟨sv, sc⟩ := Bool.and_eq_true_iff.1 seen
+    have ha : MarksFilled F (Garbage.Marks.addAll (K.refsOfList chosen) (.new σ)) (Garbage.Marks.addAll (Val.refsOfList (chosen.map F.val)) (.new τ)) := by
+      rw [refsOfList_val hF sc]
+      exact (MarksFilled.new σ τ).addAll _
+    revert ha
+    generalize Garbage.Marks.addAll (K.refsOfList chosen) (.new σ) = asked at hs
+    generalize Garbage.Marks.addAll (Val.refsOfList (chosen.map F.val)) (.new τ) = asked'
+    intro ha
+    have hv : (vs.map F.val).filter (fun v => !asked'.hasAny v) = (vs.filter fun v => !K.hasAny asked v).map F.val := by
+      rw [List.filter_map]
+      exact congrArg (List.map F.val) (List.filter_congr fun v hv => congrArg not (ha.hasAny hF (seesAll_mem sv v hv)))
+    rw [hv, addRefsOfList_val hF (seesAll_of fun v hv => seesAll_mem sv v (List.mem_filter.1 hv).1)]
+    cases hr : K.reached home σ (K.addRefsOfList (vs.filter fun v => !K.hasAny asked v) roots) with
+    | error => rw [hr] at hs; cases hs; have := reached_none h hF hR home _ hr fails; exact ⟨this.1, by rw [this.2]⟩
+    | ok f => rw [hr] at hs; cases hs
+
+theorem collect_none (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : Name) (roots : List Ref) (chosen : List (Value M)) {why : Fault}
+    (hs : K.collect home σ roots chosen = .error why) (fails : F.fails why = true) :
+    why = .limit n%"garbage" ∧ Garbage.collect home τ (roots.map F.addr) (chosen.map F.val) = none := by
+  unfold Knowledge.collect at hs
+  unfold Garbage.collect
+  cases hg : K.together home σ roots chosen with
+  | error => rw [hg] at hs; cases hs; have := together_none h hF hR home roots chosen hg fails; exact ⟨this.1, by rw [this.2]; rfl⟩
+  | ok t =>
+    rw [hg] at hs
+    simp only at hs
+    split at hs <;> cases hs
+    next hn =>
+    obtain rfl := hF.both fails
+    have := take_nothing (M := M) t.isTaken t.holders σ
+    cases ht : (Knowledge.nothing : Knowledge M.toSorts).take t.isTaken t.holders σ with
+    | none => rw [ht] at this; cases this
+    | some σ' => exact absurd ht (hn _ (List.all_eq_true.2 fun r _ => seesCells_nothing (M := M) σ r))
+
 /-- Takes what was chosen of the garbage, where some values are not known (`Act.takeGarbage`). -/
 def Knowledge.takeGarbage (K : Knowledge M.toSorts) (E : Env M) (vs : List (Value M)) (σ : M.Store) (cx : List Ref) : Acted M :=
   match vs, M.field σ E.agent n%"Signifier" with
   | [.list chosen, .list held, .list registries], .enum home => match E.callers.all K.seesFrame && K.seesAll (M.elems σ held) with
     | true => match K.collect home σ (K.roots E.callers cx E.agent ++ K.refsOfList (M.elems σ held)) (M.elems σ chosen) with
-      | some (fgs, σ) => .ok (M.setElems σ registries (M.elems σ registries ++ fgs.map .obj)) cx
-      | none => .fail unknownFault σ
+      | .ok (fgs, σ) => .ok (M.setElems σ registries (M.elems σ registries ++ fgs.map .obj)) cx
+      | .error why => .fail why σ
     | false => .fail unknownFault σ
-  | _, _ => .fail unknownFault σ
+  | vs, v => .fail (K.reason (v :: vs) (.stuck n%"argument types")) σ
 
 /-- spec 020 FR8: garbage is taken with unknowns as it is with any values in their place. -/
 theorem takeGarbage_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (vs : List (Value M)) (cx : List Ref) :
@@ -231,7 +305,11 @@ theorem takeGarbage_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (vs 
   split
   · next chosen held registries home hs =>
     split
-    case h_2 => exact .fail
+    case h_2 =>
+      next hn =>
+      refine .fail fun both => ?_
+      rw [hF.both both, seesAll_nothing, List.all_eq_true.2 fun f _ => seesFrame_nothing f] at hn
+      cases hn
     next seen =>
     obtain ⟨h₁, h₂⟩ := Bool.and_eq_true_iff.1 seen
     split
@@ -245,7 +323,14 @@ theorem takeGarbage_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (vs 
       rw [List.map_append, ← h.elems registries hR', List.map_map] at this
       simp only [List.map_map]
       exact .ok this
-    · exact .fail
+    · next hn =>
+      refine .fail fun fails => ?_
+      obtain ⟨rfl, none_⟩ := collect_none h hF hR home _ _ hn fails
+      rw [List.map_append, ← refsOfList_val hF h₂, ← roots_val hF h₁, ← h.elems held hR, ← h.elems chosen hR] at none_
+      have hs' : M.field τ (F.env E).agent n%"Signifier" = .enum home := (h.field _ _ hR).trans (by rw [hs]; rfl)
+      simp only [List.map_cons, List.map_nil, Filling.val, Act.takeGarbage, hs']
+      rw [show Garbage.collect home τ (Garbage.roots (F.env E).callers (cx.map F.addr) (F.env E).agent ++ Val.refsOfList (M.elems τ (F.addr held))) (M.elems τ (F.addr chosen)) = _ from none_]
+      failed
   · exact .fail
 
 end Facts

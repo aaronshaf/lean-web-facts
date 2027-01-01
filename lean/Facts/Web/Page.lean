@@ -256,7 +256,7 @@ section
 variable {O : Outside → Outside → Prop} {s t : Web.State M} {to : Host.Choice → Host.Choice → Prop} (h : Fills M F R) (hR : R σ τ) (hh : PageFilled F O s t) (k k' : Nat)
 include h hR hh
 
-theorem enterTheCause_alike (x : Value M) : AnswersAlike to F R (PageFilled F O) (Web.enterTheCause x k σ s) (Web.enterTheCause (F.val x) k' τ t) := by
+theorem enterTheCause_alike (nb : F.both = false) (x : Value M) : AnswersAlike to F R (PageFilled F O) (Web.enterTheCause x k σ s) (Web.enterTheCause (F.val x) k' τ t) := by
   obtain ⟨o, rfl, hh⟩ := hh.to_page
   unfold Web.enterTheCause
   cases hc : Web.keptBy σ s x with
@@ -275,7 +275,7 @@ theorem enterTheCause_alike (x : Value M) : AnswersAlike to F R (PageFilled F O)
     | true => exact .value (v := .enum _) hR { hh with returning := rfl }
     | false => exact .value (v := .enum _) hR { hh with returning := rfl, causes := rfl, current := rfl }
 
-theorem enterTheCauses_alike (list : Ref) : AnswersAlike to F R (PageFilled F O) (Web.enterTheCauses list k σ s) (Web.enterTheCauses (F.addr list) k' τ t) := by
+theorem enterTheCauses_alike (nb : F.both = false) (list : Ref) : AnswersAlike to F R (PageFilled F O) (Web.enterTheCauses list k σ s) (Web.enterTheCauses (F.addr list) k' τ t) := by
   obtain ⟨o, rfl, hh⟩ := hh.to_page
   unfold Web.enterTheCauses
   rw [h.elems list hR]

@@ -18,6 +18,13 @@ theorem bytesOf_sound (h : Fills M F R) (hR : R σ τ) {v : Value M} {bs : List 
   · next r => simp only [Filling.val, Prim.bytesOf, h.elems r hR, natsOf_sound hb]
   · cases hb
 
+theorem bytesOf_both (h : Fills M F R) (hR : R σ τ) (both : F.both = true) (v : Value M) : Prim.bytesOf τ (F.val v) = Prim.bytesOf σ v := by
+  cases v with
+  | list r => simp only [Filling.val, Prim.bytesOf, h.elems r hR, natsOf_both both]
+  | sym r => rw [F.both_sym both]; rfl
+  | real x => rw [F.both_real both]; rfl
+  | _ => rfl
+
 theorem elementsAt_eq (h : Fills M F R) (hR : R σ τ) (r : Ref) : ∀ n i : Nat, Prim.elementsAt τ (F.addr r) n i = (Prim.elementsAt σ r n i).map (List.map F.val)
   | 0, _ => rfl
   | n + 1, i => by
@@ -27,7 +34,7 @@ theorem elementsAt_eq (h : Fills M F R) (hR : R σ τ) (r : Ref) : ∀ n i : Nat
 /-- A new block is a Record, and there is one in both stores or none. -/
 theorem newBlock_cases (h : Fills M F R) (hR : R σ τ) (kind : Name) (args : List (Value M)) :
     (∃ r ρ ρ', Prim.newBlock kind args σ = .ok (.record r) ρ ∧ Prim.newBlock kind (args.map F.val) τ = .ok (.record (F.addr r)) ρ' ∧ R ρ ρ') ∨
-      ∃ why ρ, Prim.newBlock kind args σ = .fail why ρ := by
+      ∃ why ρ, Prim.newBlock kind args σ = .fail why ρ ∧ (F.fails why = true → (Prim.newBlock kind (args.map F.val) τ).FailsWith why (R ρ)) := by
   unfold Prim.newBlock
   split
   · next n =>
@@ -38,22 +45,22 @@ theorem newBlock_cases (h : Fills M F R) (hR : R σ τ) (kind : Name) (args : Li
       rw [List.map_replicate] at hs
       refine .inl ⟨(M.alloc σ kind []).1, _, _, rfl, ?_, hs⟩
       rw [← hr]; rfl
-    · exact .inr ⟨_, _, rfl⟩
-  · exact .inr ⟨_, _, rfl⟩
+    · exact .inr ⟨_, _, rfl, fun _ => ⟨rfl, hR⟩⟩
+  · exact .inr ⟨_, _, rfl, by intro both; replace both : F.both = true := both; show_failure⟩
 
 namespace Prims
 
 theorem newDataBlock : Follows (M := M) Prim.newDataBlock := by
   intro F R h E σ τ hR args hk
   unfold Prim.newDataBlock
-  rcases newBlock_cases h hR n%"Data Block" args with ⟨r, ρ, ρ', h₁, h₂, hR⟩ | ⟨why, ρ, h₁⟩
+  rcases newBlock_cases h hR n%"Data Block" args with ⟨r, ρ, ρ', h₁, h₂, hR⟩ | ⟨why, ρ, h₁, h₂⟩
   · rw [h₁, h₂]; exact .ok (a := Val.record r) hR
-  · rw [h₁]; exact .fail
+  · rw [h₁]; exact .fail h₂
 
 theorem newSharedDataBlock : Follows (M := M) Prim.newSharedDataBlock := by
   intro F R h E σ τ hR args hk
   unfold Prim.newSharedDataBlock
-  rcases newBlock_cases h hR n%"Shared Data Block" args with ⟨r, ρ, ρ', h₁, h₂, hR⟩ | ⟨why, ρ, h₁⟩
+  rcases newBlock_cases h hR n%"Shared Data Block" args with ⟨r, ρ, ρ', h₁, h₂, hR⟩ | ⟨why, ρ, h₁, h₂⟩
   · rw [h₁, h₂]
     have hr : (M.alloc ρ' n%"List" []).1 = F.addr (M.alloc ρ n%"List" []).1 := h.alloc_ref n%"List" [] hR
     have hl : M.length (M.alloc ρ' n%"List" []).2 (F.addr r) = M.length (M.alloc ρ n%"List" []).2 r := h.length r (h.alloc n%"List" [] hR)
@@ -64,7 +71,7 @@ theorem newSharedDataBlock : Follows (M := M) Prim.newSharedDataBlock := by
       (List.replicate (M.length (M.alloc ρ' n%"List" []).2 (F.addr r)) (.rest []))) (F.addr r) n%"Writes" (.list (M.alloc ρ' n%"List" []).1)))
     rw [hl, hr]
     exact .ok (a := Val.record r) hs
-  · rw [h₁]; exact .fail
+  · rw [h₁]; exact .fail fun both => by obtain ⟨_, e, _⟩ := Res.failsWith_eq (h₂ both); rw [e]; failed
 
 theorem bytesAt : Follows (M := M) Prim.bytesAt := by
   intro F R h E σ τ hR args hk
@@ -84,7 +91,7 @@ theorem floatFromBytes : Follows (M := M) Prim.floatFromBytes := by
   · simp only [List.map_cons, List.map_nil, show ∀ f, F.val (.enum f : Value M) = .enum f from fun _ => rfl]
     split
     · next hb hf => rw [bytesOf_sound h hR hb, hf]; exact .ok hR
-    · exact .fail
+    · next hn => exact .fail fun both => by rw [bytesOf_both h hR both]; split <;> first | failed | (next hb hf => exact absurd hf (hn _ _ hb))
   · exact .fail
 
 theorem floatToBytes : Follows (M := M) Prim.floatToBytes := by
@@ -104,7 +111,7 @@ theorem unsignedFromBytes : Follows (M := M) Prim.unsignedFromBytes := by
   · simp only [List.map_cons, List.map_nil]
     split
     · next hb => rw [bytesOf_sound h hR hb]; exact .ok hR
-    · exact .fail
+    · next hn => exact .fail fun both => by rw [bytesOf_both h hR both, hn]; failed
   · exact .fail
 
 theorem signedFromBytes : Follows (M := M) Prim.signedFromBytes := by
@@ -114,7 +121,7 @@ theorem signedFromBytes : Follows (M := M) Prim.signedFromBytes := by
   · simp only [List.map_cons, List.map_nil]
     split
     · next hb => rw [bytesOf_sound h hR hb]; exact .ok hR
-    · exact .fail
+    · next hn => exact .fail fun both => by rw [bytesOf_both h hR both, hn]; failed
   · exact .fail
 
 theorem integerToBytes : Follows (M := M) Prim.integerToBytes := by
@@ -137,7 +144,7 @@ theorem base64 : Follows (M := M) Prim.base64 := by
       split
       · exact .ok hR
       · exact .fail
-    · exact .fail
+    · next hn => exact .fail fun both => by rw [bytesOf_both h hR both, hn]; failed
   · exact .fail
 
 end Prims

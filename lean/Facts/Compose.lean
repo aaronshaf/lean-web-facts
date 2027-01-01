@@ -4,7 +4,7 @@ import Facts.Step
 # One filling after another
 
 If a store is another one with its unknowns filled in and its cells elsewhere, and a third one is that one with its unknowns filled in, then the third is the first with
-its unknowns filled in, too (spec 020 FR2).
+its unknowns filled in, too (spec 020 FR2). And each store is itself, with nothing filled in.
 -/
 
 namespace Facts
@@ -18,6 +18,46 @@ theorem LanguageValue.same {v w : LanguageValue S} (h : v.val = w.val) : v = w :
 
 namespace Filling
 
+/-! ## The filling that changes nothing -/
+
+/-- Every cell is where it is, and nothing is unknown. -/
+def same : Filling S where
+  addr r := r
+  addr_inj h := h
+  unknown _ := none
+  both := true
+  pure _ := ⟨fun _ => rfl, fun _ => rfl⟩
+
+mutual
+theorem same_val : ∀ v : Val S, same.val v = v
+  | .completion _ v w => by simp only [val, same_val v, same_val w]
+  | .closure _ vs | .rest vs => by simp only [val, same_vals vs]
+  | .prop _ k => by simp only [val, same_val k]; rfl
+  | .real x => both_real _ rfl x
+  | .sym _ | .obj _ | .list _ | .record _ | .node _ _ | .undefined | .null | .bool _ | .str _ | .num _ | .big _ | .math _ | .enum _ | .alg _ | .text _ | .charSet _
+  | .interval _ _ _ | .absent => rfl
+theorem same_vals : ∀ vs : List (Val S), same.vals vs = vs
+  | [] => rfl
+  | v :: vs => by simp only [vals, same_val v, same_vals vs]
+end
+
+theorem same_map (vs : List (Val S)) : vs.map same.val = vs := by rw [← vals_eq, same_vals]
+
+theorem same_lang (v : LanguageValue S) : same.lang v = v := LanguageValue.same (same_val v.val)
+
+theorem same_key (k : Key S) : same.key k = k := by cases k <;> rfl
+
+theorem same_property (p : Property S) : same.property p = p := by cases p <;> simp only [property, same_lang]
+
+theorem same_binding (b : Binding S) : same.binding b = b := by cases b <;> simp only [binding, same_lang, same_val]
+
+theorem same_frame (f : Frame S) : same.frame f = f := by
+  cases f with
+  | alg => simp only [frame, locals, same_map]
+  | resumed => rfl
+
+/-! ## One after another -/
+
 /-- From each address to where `F` has it, and from there to where `G` has that. What `F` puts in the place of an unknown can have unknowns of `G`. -/
 def comp (G F : Filling S) : Filling S where
   addr r := G.addr (F.addr r)
@@ -28,6 +68,10 @@ def comp (G F : Filling S) : Filling S where
   marks r := match F.marks r with
     | some w => some (G.thing w)
     | none => G.marks r
+  both := F.both && G.both
+  pure h := by
+    obtain ⟨hF, hG⟩ := Bool.and_eq_true_iff.1 h
+    exact ⟨fun r => by simp only [(F.pure hF).1, (G.pure hG).1], fun r => by simp only [(F.pure hF).2, (G.pure hG).2]⟩
 
 variable (G F : Filling S)
 

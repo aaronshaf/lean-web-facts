@@ -73,6 +73,9 @@ structure Filling (S : Sorts) where
   addr_inj : ∀ {a b}, addr a = addr b → a = b
   unknown : Ref → Option (LanguageValue S)
   marks : Nat → Option (Thing S) := fun _ => none
+  /-- Whether both runs have to fail alike, too, whatever the reason is. That can only be asked where nothing is an unknown, and then it holds (`Facts.Relate.step_related`). -/
+  both : Bool := false
+  pure : both = true → (∀ r, unknown r = none) ∧ ∀ r, marks r = none := by exact nofun
 
 namespace Filling
 
@@ -170,6 +173,33 @@ theorem hides_known {v : Val S} (h : F.isUnknown v = false) : F.hides v = false 
   cases v with
   | real x => simp only [hides, F.isUnknown_real.1 h]
   | _ => rfl
+
+theorem both_sym (h : F.both = true) (r : Ref) : F.val (.sym r) = .sym (F.addr r) := F.val_sym ((F.pure h).1 r)
+
+theorem both_behind (h : F.both = true) (x : RealTerm) : F.behind x = none := by
+  unfold behind
+  cases marked x with
+  | none => rfl
+  | some r => exact (F.pure h).2 r
+
+theorem both_real (h : F.both = true) (x : RealTerm) : F.val (.real x) = .real x := F.val_real (F.both_behind h x)
+
+theorem both_hides (h : F.both = true) (v : Val S) : F.hides v = false := by
+  cases v with
+  | real x => simp only [hides, F.both_behind h]
+  | _ => rfl
+
+theorem both_isUnknown (h : F.both = true) (v : Val S) : F.isUnknown v = false := by
+  cases v with
+  | sym r => exact F.isUnknown_sym.2 ((F.pure h).1 r)
+  | real x => exact F.isUnknown_real.2 (F.both_behind h x)
+  | _ => rfl
+
+/-- Where both runs have to fail alike, what is the same or not there is the same. -/
+theorem same_or {α : Type} {x y : Option α} (h : x = y ∨ y = none) (hb : F.both = true → x = y) : x = y ∨ F.both = false ∧ y = none := by
+  cases e : F.both with
+  | true => exact .inl (hb e)
+  | false => exact h.imp_right fun h => ⟨rfl, h⟩
 
 /-- A real number stays one, or it is the mark of a mathematical value, if it hides nothing else. -/
 theorem real_cases {x : RealTerm} (h : F.hides (.real x) = false) : F.val (.real x) = .real x ∨ ∃ m, F.val (.real x) = .math m := by

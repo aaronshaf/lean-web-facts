@@ -65,14 +65,14 @@ theorem shapesOf_assume {op : Op} {args : List (Value M)} {b : Bool} : ∀ vs : 
 theorem settled_assume {op : Op} {args : List (Value M)} {b : Bool} (v : Value M) : (K.assume op args b).settled v = K.settled v := by cases v <;> rfl
 
 /-- spec 025 FR6: with the right answer to a question, what is known is still so. -/
-theorem Filling.Knows.assume (hF : F.Knows K) (hK : K.Closed) {op : Op} {args : List (Value M)} {b : Bool} (hs : (K.shapesOf args).isSome = true)
+theorem Filling.Knows.assume (hF : F.Knows K) (nb : F.both = false) (hK : K.Closed) {op : Op} {args : List (Value M)} {b : Bool} (hs : (K.shapesOf args).isSome = true)
     (hv : op.value (args.map F.val) = some (.bool b)) : F.Knows (K.assume op args b) ∧ (K.assume op args b).Closed := by
   have cases_ {o : Op} {vs : List (Value M)} {v : Value M} (h : (K.assume op args b).make o vs = some v) : (o = op ∧ vs = args ∧ v = .bool b) ∨ K.make o vs = some v := by
     have h : (if o = op ∧ vs = args then some (.bool b) else K.make o vs) = some v := h
     split at h
     · next e => cases h; exact .inl ⟨e.1, e.2, rfl⟩
     · exact .inr h
-  refine ⟨⟨hF.known, hF.has, fun o vs v w hm hw => ?_, hF.marks⟩, fun o vs v hm => ?_⟩
+  refine ⟨⟨hF.known, hF.has, fun o vs v w hm hw => ?_, hF.marks, fun both => by rw [nb] at both; cases both⟩, fun o vs v hm => ?_⟩
   · rcases cases_ hm with ⟨rfl, rfl, rfl⟩ | hm
     · rw [hv] at hw; cases hw; rfl
     · exact hF.made o vs v w hm hw
@@ -126,7 +126,7 @@ def Cases.goTo (F : Filling M.toSorts) : Cases M.toSorts α → Knowledge M.toSo
 variable {F G : Filling M.toSorts} {K : Knowledge M.toSorts} {test : Knowledge M.toSorts → α → Bool}
 
 /-- What a question comes to: its answer, and the leaves of that branch. -/
-theorem Cases.goTo_ask (hF : F.Knows K) (hK : K.Closed) {op : Op} {args : List (Value M)} {yes no : Cases M.toSorts α} (h : (Cases.ask op args yes no).check test K = true) :
+theorem Cases.goTo_ask (hF : F.Knows K) (nb : F.both = false) (hK : K.Closed) {op : Op} {args : List (Value M)} {yes no : Cases M.toSorts α} (h : (Cases.ask op args yes no).check test K = true) :
     (K.shapesOf args).isSome = true ∧ ∃ b, op.value (args.map F.val) = some (.bool b) ∧ F.Knows (K.assume op args b) ∧ (K.assume op args b).Closed ∧
       (match b with | true => yes | false => no).check test (K.assume op args b) = true ∧
       (Cases.ask op args yes no).goTo F K = (match b with | true => yes | false => no).goTo F (K.assume op args b) := by
@@ -137,7 +137,7 @@ theorem Cases.goTo_ask (hF : F.Knows K) (hK : K.Closed) {op : Op} {args : List (
   next ss hss =>
   obtain ⟨b, hb⟩ := Op.asks_sound (shapesOf_have hF hss) hq
   have hs : (K.shapesOf args).isSome = true := by rw [hss]; rfl
-  obtain ⟨h₁, h₂⟩ := hF.assume hK hs hb
+  obtain ⟨h₁, h₂⟩ := hF.assume nb hK hs hb
   refine ⟨hs, b, hb, h₁, h₂, ?_, ?_⟩
   · cases b with
     | true => exact hy
@@ -146,45 +146,55 @@ theorem Cases.goTo_ask (hF : F.Knows K) (hK : K.Closed) {op : Op} {args : List (
     cases b <;> rfl
 
 /-- spec 025 FR6: what is right at every leaf is right at the one that the values of the unknowns lead to, and what is known there is so. -/
-theorem Cases.goTo_sound : ∀ {c : Cases M.toSorts α} {F : Filling M.toSorts} {K : Knowledge M.toSorts}, F.Knows K → K.Closed → c.check test K = true →
+theorem Cases.goTo_sound : ∀ {c : Cases M.toSorts α} {F : Filling M.toSorts} {K : Knowledge M.toSorts}, F.Knows K → F.both = false → K.Closed → c.check test K = true →
     (c.goTo F K).filling.Knows (c.goTo F K).known ∧ (c.goTo F K).known.Closed ∧ test (c.goTo F K).known (c.goTo F K).leaf = true
-  | .leaf _, _, _, hF, hK, h => ⟨hF, hK, h⟩
-  | .term t rest, F, K, hF, hK, h => by
+  | .leaf _, _, _, hF, _, hK, h => ⟨hF, hK, h⟩
+  | .term t rest, F, K, hF, _, hK, h => by
     simp only [Cases.check, Bool.and_eq_true] at h
     have next := hF.also hK h.1
-    exact Cases.goTo_sound (c := rest) (F := F.also t) next.1 next.2 h.2
-  | .ask op args yes no, F, K, hF, hK, h => by
-    obtain ⟨_, b, _, h₁, h₂, hc, e⟩ := Cases.goTo_ask hF hK h
+    exact Cases.goTo_sound (c := rest) (F := F.also t) next.1 rfl next.2 h.2
+  | .ask op args yes no, F, K, hF, nb, hK, h => by
+    obtain ⟨_, b, _, h₁, h₂, hc, e⟩ := Cases.goTo_ask hF nb hK h
     rw [e]
     cases b with
-    | true => exact Cases.goTo_sound (c := yes) h₁ h₂ hc
-    | false => exact Cases.goTo_sound (c := no) h₁ h₂ hc
+    | true => exact Cases.goTo_sound (c := yes) h₁ nb h₂ hc
+    | false => exact Cases.goTo_sound (c := no) h₁ nb h₂ hc
+
+/-- Nobody asks on the way that both runs fail alike. -/
+theorem Cases.goTo_both : ∀ (c : Cases M.toSorts α) (F : Filling M.toSorts) (K : Knowledge M.toSorts), F.both = false → (c.goTo F K).filling.both = false
+  | .leaf _, _, _, nb => nb
+  | .term t rest, F, K, _ => Cases.goTo_both rest (F.also t) (K.also t) rfl
+  | .ask op args yes no, F, K, nb => by
+    unfold Cases.goTo
+    split
+    · exact Cases.goTo_both yes F _ nb
+    · exact Cases.goTo_both no F _ nb
 
 /-- Two fillings that say the same of the unknowns lead to the same leaf, and say the same of the terms on the way, of the marks, too. -/
-theorem Cases.goTo_alike : ∀ {c : Cases M.toSorts α} {F G : Filling M.toSorts} {K : Knowledge M.toSorts}, F.Knows K → K.Closed → c.check test K = true → F.unknown = G.unknown →
+theorem Cases.goTo_alike : ∀ {c : Cases M.toSorts α} {F G : Filling M.toSorts} {K : Knowledge M.toSorts}, F.Knows K → F.both = false → K.Closed → c.check test K = true → F.unknown = G.unknown →
     (∀ r, (K.marks r).isKnown = true → F.marks r = G.marks r) →
       (c.goTo F K).leaf = (c.goTo G K).leaf ∧ (c.goTo F K).known = (c.goTo G K).known ∧ (c.goTo F K).filling.unknown = (c.goTo G K).filling.unknown ∧
         ∀ r, ((c.goTo F K).known.marks r).isKnown = true → (c.goTo F K).filling.marks r = (c.goTo G K).filling.marks r
-  | .leaf _, _, _, _, _, _, _, hu, hm => ⟨rfl, rfl, hu, hm⟩
-  | .term t rest, F, G, K, hF, hK, h, hu, hm => by
+  | .leaf _, _, _, _, _, _, _, _, hu, hm => ⟨rfl, rfl, hu, hm⟩
+  | .term t rest, F, G, K, hF, _, hK, h, hu, hm => by
     simp only [Cases.check, Bool.and_eq_true] at h
     have next := hF.also hK h.1
     have same := also_same hF h.1 hu hm
-    exact Cases.goTo_alike (c := rest) (F := F.also t) (G := G.also t) next.1 next.2 h.2 same.1 same.2
-  | .ask op args yes no, F, G, K, hF, hK, h, hu, hm => by
-    obtain ⟨hs, b, hb, h₁, h₂, hc, e⟩ := Cases.goTo_ask hF hK h
+    exact Cases.goTo_alike (c := rest) (F := F.also t) (G := G.also t) next.1 rfl next.2 h.2 same.1 same.2
+  | .ask op args yes no, F, G, K, hF, nb, hK, h, hu, hm => by
+    obtain ⟨hs, b, hb, h₁, h₂, hc, e⟩ := Cases.goTo_ask hF nb hK h
     have hb' : op.value (args.map G.val) = some (.bool b) := by rw [← hb, shapesOf_map (fun r _ => congrFun hu r) hF.unknown_ne hm hs]
     rw [e]
     simp only [Cases.goTo, hb']
     cases b with
-    | true => exact Cases.goTo_alike (c := yes) h₁ h₂ hc hu hm
-    | false => exact Cases.goTo_alike (c := no) h₁ h₂ hc hu hm
+    | true => exact Cases.goTo_alike (c := yes) h₁ nb h₂ hc hu hm
+    | false => exact Cases.goTo_alike (c := no) h₁ nb h₂ hc hu hm
 
 /-- The same for what stands for values of the language. -/
-theorem Cases.goTo_same {c : Cases M.toSorts α} {F G : Filling M.toSorts} {K : Knowledge M.toSorts} (hF : F.Knows K) (hK : K.Closed) (h : c.check test K = true)
+theorem Cases.goTo_same {c : Cases M.toSorts α} {F G : Filling M.toSorts} {K : Knowledge M.toSorts} (hF : F.Knows K) (nb : F.both = false) (hK : K.Closed) (h : c.check test K = true)
     (hu : F.unknown = G.unknown) (hm : ∀ r, (K.marks r).isKnown = true → F.marks r = G.marks r := by exact fun _ h => Bool.noConfusion h) :
     (c.goTo F K).leaf = (c.goTo G K).leaf ∧ (c.goTo F K).known = (c.goTo G K).known ∧ (c.goTo F K).filling.unknown = (c.goTo G K).filling.unknown :=
-  have same := Cases.goTo_alike hF hK h hu hm
+  have same := Cases.goTo_alike hF nb hK h hu hm
   ⟨same.1, same.2.1, same.2.2.1⟩
 
 /-- The cells are where they were. -/

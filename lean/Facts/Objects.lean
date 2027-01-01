@@ -130,7 +130,7 @@ theorem lookUp_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {byValue 
     unfold Knowledge.knowsRows at hk
     simp only [Prim.lookUp]
     cases hl : Prim.literal E σ l with
-    | error why => exact .fail
+    | error why => exact .fail fun fails => by rw [literal_fails h hR hl fails]; failed
     | ok k =>
       rw [hl] at hk
       rw [literal_ok h hR hl]
@@ -141,7 +141,7 @@ theorem lookUp_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {byValue 
         cases b with
         | true =>
           cases hm : Prim.literal E σ m with
-          | error why => exact .fail
+          | error why => exact .fail fun fails => by rw [literal_fails h hR hm fails]; failed
           | ok v => rw [literal_ok h hR hm]; exact .ok hR
         | false => simp only [hs] at hk; exact lookUp_alike h hF hR hk
 
@@ -221,7 +221,7 @@ theorem newBuiltinFunction : Follows (M := M) Prim.newBuiltinFunction := by
   split
   · next behaviour r =>
     simp only [List.map_cons, List.map_nil, Filling.val, h.elems r hR, isConstructorSteps_eq E (F.hides_known hk.head)]
-    rcases slots_or (F := F) (M.elems σ r) with e | e
+    rcases slots_or (F := F) (M.elems σ r) with e | ⟨nb, e⟩
     case inr => rw [e]; exact .fail
     rw [e]
     cases Prim.slots (M.elems σ r) with

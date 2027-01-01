@@ -91,7 +91,7 @@ theorem bigOf_alike (hR : R σ τ) (n : Int) : Alike F R F.val (Prim.bigOf n σ 
   · exact .ok hR
   · exact .fail
 
-theorem withRoom_alike {E : Env M} (ho : F.hides (operatorOf E) = false) (op : BigIntOperator) (x y : Int) {f g : M.Store → Res M (Value M)}
+theorem withRoom_alike {E : Env M} (hR : R σ τ) (ho : F.hides (operatorOf E) = false) (op : BigIntOperator) (x y : Int) {f g : M.Store → Res M (Value M)}
     (hf : Alike F R F.val (f σ) (g τ)) : Alike F R F.val (Prim.withRoom E op x y f σ) (Prim.withRoom (F.env E) op x y g τ) := by
   unfold Prim.withRoom
   rw [isOperator_env ho]
@@ -145,7 +145,9 @@ theorem textOf_eq (h : Fills M F R) (hR : R σ τ) {t : Ref} (ht : F.hides (M.fi
   exact text_val _ _ _ ht
 
 /-- A text that is read is no unknown. -/
-theorem textOf_or (h : Fills M F R) (hR : R σ τ) (t : Ref) (n : ParseNode) : Prim.textOf τ (F.addr t) n = Prim.textOf σ t n ∨ Prim.textOf σ t n = none := by
+theorem textOf_or (h : Fills M F R) (hR : R σ τ) (t : Ref) (n : ParseNode) :
+    Prim.textOf τ (F.addr t) n = Prim.textOf σ t n ∨ F.both = false ∧ Prim.textOf σ t n = none := by
+  refine F.same_or ?_ fun both => textOf_eq h hR (F.both_hides both _) n
   unfold Prim.textOf
   rw [h.field t _ hR]
   cases M.field σ t n%"Text" <;> first
@@ -153,13 +155,13 @@ theorem textOf_or (h : Fills M F R) (hR : R σ τ) (t : Ref) (n : ParseNode) : P
     | exact .inr rfl
 
 /-- The code units that a List holds, when they are known: an unknown one is none that the run finds. -/
-theorem unitsOfVals_or : ∀ vs : List (Value M), Prim.unitsOfVals (vs.map F.val) = Prim.unitsOfVals vs ∨ Prim.unitsOfVals vs = none
+theorem unitsOfVals_or' : ∀ vs : List (Value M), Prim.unitsOfVals (vs.map F.val) = Prim.unitsOfVals vs ∨ Prim.unitsOfVals vs = none
   | [] => .inl rfl
   | v :: vs => by
     cases v with
     | math a => cases a with
       | int n => cases n with
-        | ofNat n => rcases unitsOfVals_or vs with ih | ih <;> simp only [List.map_cons, Filling.val, Prim.unitsOfVals, ih, true_or, or_true]
+        | ofNat n => rcases unitsOfVals_or' vs with ih | ih <;> simp only [List.map_cons, Filling.val, Prim.unitsOfVals, ih, true_or, or_true]
         | negSucc n => exact .inr rfl
       | _ => exact .inr rfl
     | _ => exact .inr rfl
@@ -184,6 +186,9 @@ theorem unitsOfVals_eq : ∀ {vs : List (Value M)}, Known F vs → Prim.unitsOfV
     | real x => rw [List.map_cons, F.val_known_real hk.head]; rfl
     | _ => rfl
 
+theorem unitsOfVals_or (vs : List (Value M)) : Prim.unitsOfVals (vs.map F.val) = Prim.unitsOfVals vs ∨ F.both = false ∧ Prim.unitsOfVals vs = none :=
+  F.same_or (unitsOfVals_or' vs) fun both => unitsOfVals_eq fun v _ => F.both_isUnknown both v
+
 theorem codePointsVal_eq (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : F.isUnknown v = false) (he : ∀ r, v = .list r → Known F (M.elems σ r))
     (ht : ∀ t n, v = .node t n → F.hides (M.field σ t n%"Text") = false) :
     Prim.codePointsVal τ (F.val v) = Prim.codePointsVal σ v := by
@@ -194,30 +199,48 @@ theorem codePointsVal_eq (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : F.
   | real x => rw [F.val_known_real hv]; rfl
   | _ => rfl
 
-theorem codePointsVal_or (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : F.isUnknown v = false) :
-    Prim.codePointsVal τ (F.val v) = Prim.codePointsVal σ v ∨ Prim.codePointsVal σ v = none := by
+theorem codePointsVal_or (h : Fills M F R) (hR : R σ τ) (v : Value M) :
+    Prim.codePointsVal τ (F.val v) = Prim.codePointsVal σ v ∨ F.both = false ∧ Prim.codePointsVal σ v = none := by
+  refine F.same_or ?_ fun both => codePointsVal_eq h hR (F.both_isUnknown both v) (fun _ _ v _ => F.both_isUnknown both v) fun _ _ _ => F.both_hides both _
   cases v with
   | list r =>
     simp only [Filling.val, Prim.codePointsVal, h.elems r hR]
-    exact unitsOfVals_or _
+    exact unitsOfVals_or' _
   | node t n =>
     simp only [Filling.val, Prim.codePointsVal]
-    rcases textOf_or h hR t n with e | e <;> rw [e]
+    rcases textOf_or h hR t n with e | ⟨-, e⟩ <;> rw [e]
     · exact .inl rfl
     · exact .inr rfl
   | text s => exact .inl rfl
   | _ => exact .inr rfl
 
-theorem characterNumbers_or (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : F.isUnknown v = false) :
-    Prim.characterNumbers τ (F.val v) = Prim.characterNumbers σ v ∨ Prim.characterNumbers σ v = none := by
+theorem codePointsVal_both (h : Fills M F R) (hR : R σ τ) (both : F.both = true) (v : Value M) : Prim.codePointsVal τ (F.val v) = Prim.codePointsVal σ v := by
+  rcases codePointsVal_or h hR v with e | ⟨nb, -⟩
+  · exact e
+  · rw [both] at nb; cases nb
+
+theorem characterNumbers_or (h : Fills M F R) (hR : R σ τ) (v : Value M) :
+    Prim.characterNumbers τ (F.val v) = Prim.characterNumbers σ v ∨ F.both = false ∧ Prim.characterNumbers σ v = none := by
   cases v with
   | str s => exact .inl rfl
-  | list r => exact codePointsVal_or h hR hv
-  | node t n => exact codePointsVal_or h hR hv
+  | list r => exact codePointsVal_or h hR (.list r)
+  | node t n => exact codePointsVal_or h hR (.node t n)
   | text s => exact .inl rfl
-  | _ => exact .inr rfl
+  | sym r => exact F.same_or (.inr rfl) fun both => by rw [F.both_sym both]; rfl
+  | real x => exact F.same_or (.inr rfl) fun both => by rw [F.both_real both]; rfl
+  | _ => exact .inl rfl
 
-theorem around_or (h : Fills M F R) (hR : R σ τ) (t : Ref) (n : ParseNode) : Prim.around τ (F.addr t) n = Prim.around σ t n ∨ Prim.around σ t n = none := by
+theorem around_or (h : Fills M F R) (hR : R σ τ) (t : Ref) (n : ParseNode) :
+    Prim.around τ (F.addr t) n = Prim.around σ t n ∨ F.both = false ∧ Prim.around σ t n = none := by
+  refine F.same_or ?_ fun both => ?_
+  case refine_2 =>
+    unfold Prim.around
+    rw [h.field t _ hR]
+    generalize M.field σ t n%"Root" = v
+    cases v <;> first
+      | rfl
+      | rw [F.both_sym both]
+      | rw [F.both_real both]
   unfold Prim.around
   rw [h.field t _ hR]
   cases M.field σ t n%"Root" <;> first
@@ -238,7 +261,7 @@ theorem presentKids_eq (t : Ref) : ∀ ks : List ParseNode, (Prim.presentKids (F
 theorem closestOf_alike (h : Fills M F R) (hR : R σ τ) (nts : List Name) (t : Ref) (n : ParseNode) :
     Alike F R F.val (Prim.closestOf nts t n σ) (Prim.closestOf nts (F.addr t) n τ) := by
   unfold Prim.closestOf
-  rcases around_or h hR t n with e | e <;> rw [e]
+  rcases around_or h hR t n with e | ⟨nb, e⟩ <;> rw [e]
   · split
     · split
       · exact .ok hR
@@ -264,18 +287,20 @@ theorem nodeOfFrames_eq (P : Machine.Program) : ∀ fs : List (Frame M.toSorts),
 /-! ## Strings -/
 
 theorem strOfPart_or (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : F.isUnknown v = false) :
-    Prim.strOfPart τ (F.val v) = Prim.strOfPart σ v ∨ Prim.strOfPart σ v = none := by
+    Prim.strOfPart τ (F.val v) = Prim.strOfPart σ v ∨ F.both = false ∧ Prim.strOfPart σ v = none := by
   cases v with
   | str s => exact .inl rfl
   | list r =>
     simp only [Filling.val, Prim.strOfPart, h.elems r hR]
-    rcases unitsOfVals_or (F := F) (M.elems σ r) with e | e <;> rw [e]
+    rcases unitsOfVals_or (F := F) (M.elems σ r) with e | ⟨nb, e⟩ <;> rw [e]
     · exact .inl rfl
-    · exact .inr rfl
+    · exact .inr ⟨nb, rfl⟩
   | math a => cases a with
     | int n => cases n <;> exact .inl rfl
-    | _ => exact .inr rfl
-  | _ => exact .inr rfl
+    | _ => exact .inl rfl
+  | sym r => rw [F.val_known hv]; exact .inl rfl
+  | real x => rw [F.val_known_real hv]; exact .inl rfl
+  | _ => exact .inl rfl
 
 theorem partLength_eq (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : F.isUnknown v = false) : Prim.partLength τ (F.val v) = Prim.partLength σ v := by
   cases v with
@@ -285,15 +310,15 @@ theorem partLength_eq (h : Fills M F R) (hR : R σ τ) {v : Value M} (hv : F.isU
   | _ => rfl
 
 theorem strsOfParts_or (h : Fills M F R) (hR : R σ τ) : ∀ {vs : List (Value M)}, Known F vs →
-    Prim.strsOfParts τ (vs.map F.val) = Prim.strsOfParts σ vs ∨ Prim.strsOfParts σ vs = none
+    Prim.strsOfParts τ (vs.map F.val) = Prim.strsOfParts σ vs ∨ F.both = false ∧ Prim.strsOfParts σ vs = none
   | [], _ => .inl rfl
   | v :: vs, hk => by
     simp only [List.map_cons, Prim.strsOfParts]
-    rcases strOfPart_or h hR hk.head with e | e <;> rw [e]
-    · rcases strsOfParts_or h hR hk.tail with e | e <;> rw [e]
+    rcases strOfPart_or h hR hk.head with e | ⟨nb, e⟩ <;> rw [e]
+    · rcases strsOfParts_or h hR hk.tail with e | ⟨nb, e⟩ <;> rw [e]
       · exact .inl rfl
-      · exact .inr (by split <;> first | rfl | (next h => cases h))
-    · exact .inr rfl
+      · exact .inr ⟨nb, by split <;> first | rfl | (next h => cases h)⟩
+    · exact .inr ⟨nb, rfl⟩
 
 theorem partsLength_eq (h : Fills M F R) (hR : R σ τ) : ∀ {vs : List (Value M)}, Known F vs → Prim.partsLength τ (vs.map F.val) = Prim.partsLength σ vs
   | [], _ => rfl
@@ -306,7 +331,7 @@ theorem stringConcat : Follows (M := M) Prim.stringConcat := by
   unfold Prim.stringConcat
   rw [partsLength_eq h hR hk]
   split
-  · rcases strsOfParts_or h hR hk with e | e <;> rw [e]
+  · rcases strsOfParts_or h hR hk with e | ⟨nb, e⟩ <;> rw [e]
     · split
       · exact .ok hR
       · exact .fail
@@ -336,14 +361,12 @@ theorem toString : Follows (M := M) Prim.toString := by
           | (rw [F.val_known hk.head] at e; cases e)
           | (rw [F.val_known_real hk.head] at e; cases e)
       rw [List.map_cons, List.map_nil, one σ v hv, one τ _ hv', partLength_eq h hR hk.head]
-      rcases strOfPart_or h hR hk.head with e | e <;> rw [e]
+      rcases strOfPart_or h hR hk.head with e | ⟨nb, e⟩ <;> rw [e]
       · split
         · exact .ok hR
         · exact .fail
         · exact .fail
-      · split <;> first
-          | exact .fail
-          | (next h => cases h)
+      · cases Prim.tooLong M (Prim.partLength σ v) <;> exact .fail
   · cases v <;> first
       | exact .fail
       | (rw [List.map_cons, F.val_known hk.head]; exact .fail)
@@ -353,9 +376,9 @@ theorem codePoint : Follows (M := M) Prim.codePoint := by
   unfold Prim.codePoint
   split
   · next t n =>
-    have e := codePointsVal_or h hR (v := .node t n) rfl
+    have e := codePointsVal_or h hR (.node t n)
     simp only [List.map_cons, List.map_nil, Filling.val] at e ⊢
-    rcases e with e | e <;> rw [e]
+    rcases e with e | ⟨nb, e⟩ <;> rw [e]
     · split <;> first | exact .ok hR | exact .fail
     · exact .fail
   · exact .fail
@@ -366,7 +389,7 @@ theorem codePoints : Follows (M := M) Prim.codePoints := by
   · exact .fail
   · show Alike F R F.val (match Prim.codePointsVal σ v with | some cps => Prim.newList (cps.map Prim.nat) σ | none => Prim.badArgs σ)
       (match Prim.codePointsVal τ (F.val v) with | some cps => Prim.newList (cps.map Prim.nat) τ | none => Prim.badArgs τ)
-    rcases codePointsVal_or h hR hk.head with e | e <;> rw [e]
+    rcases codePointsVal_or h hR v with e | ⟨nb, e⟩ <;> rw [e]
     · split
       · exact newList_alike' h hR (by rw [List.map_map]; rfl)
       · exact .fail
@@ -378,9 +401,9 @@ theorem codePointCountExcluding : Follows (M := M) Prim.codePointCountExcluding 
   unfold Prim.codePointCountExcluding
   split
   · next t n nt =>
-    have e := codePointsVal_or h hR (v := .node t n) rfl
+    have e := codePointsVal_or h hR (.node t n)
     simp only [List.map_cons, List.map_nil, Filling.val] at e ⊢
-    rcases e with e | e <;> rw [e]
+    rcases e with e | ⟨nb, e⟩ <;> rw [e]
     · split <;> first | exact .ok hR | exact .fail
     · exact .fail
   · exact .fail
@@ -427,7 +450,7 @@ theorem parent : Follows (M := M) Prim.parent := by
   split
   · next t n =>
     simp only [List.map_cons, List.map_nil, Filling.val]
-    rcases around_or h hR t n with e | e <;> rw [e]
+    rcases around_or h hR t n with e | ⟨nb, e⟩ <;> rw [e]
     · split <;> first | exact .ok hR | exact .fail
     · exact .fail
   · exact .fail

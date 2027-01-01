@@ -37,16 +37,22 @@ theorem extended_alike (h : Fills M F R) (hR : R σ τ) (r : Ref) (vs : List (Va
   exact .ok (h.extend _ r vs hs)
 
 /-- The slots of a new object are named by the specification: none of the names is an unknown. -/
-theorem slots_or : ∀ vs : List (Value M), Prim.slots (vs.map F.val) = (Prim.slots vs).map F.fields ∨ Prim.slots vs = none
+theorem slots_or : ∀ vs : List (Value M), Prim.slots (vs.map F.val) = (Prim.slots vs).map F.fields ∨ F.both = false ∧ Prim.slots vs = none
   | [] => .inl rfl
   | v :: vs => by
     cases v with
     | enum f =>
       simp only [List.map_cons, Filling.val, Prim.slots]
-      rcases slots_or vs with ih | ih <;> rw [ih]
+      rcases slots_or vs with ih | ⟨nb, ih⟩ <;> rw [ih]
       · exact .inl (by cases Prim.slots vs <;> rfl)
-      · exact .inr rfl
-    | _ => exact .inr rfl
+      · exact .inr ⟨nb, rfl⟩
+    | sym r => cases hb : F.both with
+      | true => rw [List.map_cons, F.both_sym hb]; exact .inl rfl
+      | false => exact .inr ⟨rfl, rfl⟩
+    | real x => cases hb : F.both with
+      | true => rw [List.map_cons, F.both_real hb]; exact .inl rfl
+      | false => exact .inr ⟨rfl, rfl⟩
+    | _ => exact .inl rfl
 
 namespace Prims
 
@@ -99,7 +105,7 @@ theorem newObject : Follows (M := M) Prim.newObject := by
           | some fs => (match M.alloc τ n%"Object" fs with | (o, τ) => .ok (.obj o) τ)
           | none => Prim.badArgs τ)
       rw [h.elems r hR]
-      rcases slots_or (F := F) (M.elems σ r) with e | e <;> rw [e]
+      rcases slots_or (F := F) (M.elems σ r) with e | ⟨nb, e⟩ <;> rw [e]
       · cases Prim.slots (M.elems σ r) with
         | none => exact .fail
         | some fs => exact alloc_alike h hR _ fs .obj fun _ => rfl
@@ -128,7 +134,7 @@ theorem add : FollowsOperator (M := M) Prim.add := by
   all_goals first
     | exact ha
     | arith_case hR hk
-    | exact withRoom_alike ho _ _ _ (bigOf_alike hR _)
+    | exact withRoom_alike hR ho _ _ _ (bigOf_alike hR _)
     | (simp only [Prim.add]; split <;> first | exact addDecimal_alike hR _ _ _ | exact .fail)
 
 theorem sub : FollowsOperator (M := M) Prim.sub := by
@@ -140,7 +146,7 @@ theorem sub : FollowsOperator (M := M) Prim.sub := by
   all_goals first
     | exact ha
     | arith_case hR hk
-    | exact withRoom_alike ho _ _ _ (bigOf_alike hR _)
+    | exact withRoom_alike hR ho _ _ _ (bigOf_alike hR _)
     | (simp only [Prim.sub]; split <;> first | exact .ok hR | exact .fail)
 
 end Prims

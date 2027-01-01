@@ -461,7 +461,7 @@ theorem Filling.Knows.also (hF : F.Knows K) (hK : K.Closed) {t : Term M.toSorts}
         rw [ofMark, ite_eq_left rfl, e]; rfl
   have val {v : Value M} (h : K.settled v = true) : F.val v = (F.also t).val v := shapeOf_val other hF.unknown_ne otherMath h
   have vals {vs : List (Value M)} (h : (K.shapesOf vs).isSome = true) : vs.map F.val = vs.map (F.also t).val := shapesOf_map other hF.unknown_ne otherMath h
-  refine ⟨⟨fun r hr => ?_, fun r s hr => ?_, fun op vs v w' hm hv => ?_, fun r => ?_⟩, fun op vs v hm => ?_⟩
+  refine ⟨⟨fun r hr => ?_, fun r s hr => ?_, fun op vs v w' hm hv => ?_, fun r => ?_, nofun⟩, fun op vs v hm => ?_⟩
   · by_cases c : (r : Nat) = t.ref ∧ t.shape.isMarked = false
     · rw [shape, ite_eq_left c] at hr; cases hr
     · rw [shape, ite_eq_right c] at hr
@@ -676,7 +676,8 @@ theorem valuesFit_nothing : ∀ {us : List (Nat × Shape)} {vs : List (LanguageV
     · cases h₁
 
 /-- spec 025 FR4: values of the right shapes say all that is known of free unknowns. -/
-theorem free_knows {us : List (Nat × Shape)} {vs : List (LanguageValue M.toSorts)} (hu : F.unknown = unknownOf us vs) (h : Fit us vs) : F.Knows (Knowledge.free us) := by
+theorem free_knows {us : List (Nat × Shape)} {vs : List (LanguageValue M.toSorts)} (hu : F.unknown = unknownOf us vs) (h : Fit us vs) (nb : F.both = false := by rfl) :
+    F.Knows (Knowledge.free us) := by
   have shape (r : Ref) : ((Knowledge.free us : Knowledge M.toSorts).shape r = none ∧ unknownOf us vs r = none) ∨
       ∃ s w, (Knowledge.free us : Knowledge M.toSorts).shape r = some s ∧ unknownOf us vs r = some w ∧ s.Has w.val := by
     clear hu
@@ -687,7 +688,7 @@ theorem free_knows {us : List (Nat × Shape)} {vs : List (LanguageValue M.toSort
       cases Nat.beq u.1 r with
       | true => exact .inr ⟨_, _, rfl, rfl, h⟩
       | false => exact ih
-  refine ⟨fun r hr => ?_, fun r s hr => ?_, fun _ _ _ _ hm => (by cases hm), fun _ => trivial⟩
+  refine ⟨fun r hr => ?_, fun r s hr => ?_, fun _ _ _ _ hm => (by cases hm), fun _ => trivial, fun both => by rw [nb] at both; cases both⟩
   · rw [hu]
     rcases shape r with h | ⟨s, w, h, _⟩
     · exact h.2

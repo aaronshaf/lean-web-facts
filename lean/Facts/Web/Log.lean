@@ -146,7 +146,7 @@ variable {O O' : Outside → Outside → Prop} {s t : Web.State M} {to : Host.Ch
 include hR hh
 
 /-- `O` is what was said of the two sides before the entry, and `O'` after it. -/
-theorem logARequest_alike (hO : ∀ e c, O' ((outside s).logged k e c) ((outside t).logged k' e c)) (destination initiator : M.Str) (method : Value M) (url : M.Str) :
+theorem logARequest_alike (nb : F.both = false) (hO : ∀ e c, O' ((outside s).logged k e c) ((outside t).logged k' e c)) (destination initiator : M.Str) (method : Value M) (url : M.Str) :
     AnswersAlike to F R (PageFilled F O') (Web.logARequest destination initiator method url k σ s) (Web.logARequest destination initiator (F.val method) url k' τ t) := by
   obtain ⟨o, rfl, hh⟩ := hh.to_page
   unfold Web.logARequest
@@ -156,7 +156,7 @@ theorem logARequest_alike (hO : ∀ e c, O' ((outside s).logged k e c) ((outside
     rw [bytesOf_same hb, hb]
     exact .value (v := .enum _) hR { hh with outside := hO _ s.ledger.current }
 
-theorem logAnError_alike (h : Fills M F R) (hF : F.Knows K)
+theorem logAnError_alike (nb : F.both = false) (h : Fills M F R) (hF : F.Knows K)
     (hO : ∀ kind name message c, O' ((outside s).reported k kind name message c) ((outside t).reported k' kind name message c)) (kind : Name) (thrown : Value M) (string : M.Str) :
     AnswersAlike to F R (PageFilled F O') (K.logAnError kind thrown string k σ s) (Web.logAnError kind (F.val thrown) string k' τ t) := by
   obtain ⟨o, rfl, hh⟩ := hh.to_page

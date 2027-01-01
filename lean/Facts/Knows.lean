@@ -74,6 +74,12 @@ def Knowledge.clears {S : Sorts} (K : Knowledge S) : List (Val S) → Bool
   | v :: vs => K.clear v && K.clears vs
 end
 
+/-- Why something fails that looks at these values: for the reason of the machine where they are known, and otherwise since they aren't. -/
+def Knowledge.reason {S : Sorts} (K : Knowledge S) (vs : List (Val S)) (why : Fault) : Fault :=
+  match K.clears vs with
+  | true => why
+  | false => unknownFault
+
 /-- What is known of a mark, as a shape. -/
 def OfMark.shape : OfMark → Option Shape
   | .unused => none
@@ -176,10 +182,38 @@ structure Filling.Knows (F : Filling M.toSorts) (K : Knowledge M.toSorts) : Prop
   has : ∀ r s, K.shape r = some s → ∃ w, F.unknown r = some w ∧ s.Has (M := M) w.val
   made : ∀ op vs v w, K.make op vs = some v → op.value (vs.map F.val) = some w → F.val v = w
   marks : ∀ r, (K.marks r).Says (F.marks r) := by exact fun _ => trivial
+  both : F.both = true → K = .nothing := by exact nofun
 
 variable {F : Filling M.toSorts} {K : Knowledge M.toSorts}
 
-theorem Filling.Pure.knows (hF : F.Pure) : F.Knows Knowledge.nothing := ⟨fun r _ => hF.unknown r, fun _ _ h => (by cases h), fun _ _ _ _ h => (by cases h), hF.marks⟩
+theorem Filling.Pure.knows (hF : F.Pure) : F.Knows Knowledge.nothing := ⟨fun r _ => hF.unknown r, fun _ _ h => (by cases h), fun _ _ _ _ h => (by cases h), hF.marks, fun _ => rfl⟩
+
+/-- Where both runs have to fail alike, nothing is unknown. -/
+theorem Filling.both_knows (h : F.both = true) : F.Knows Knowledge.nothing := Filling.Pure.knows ⟨(F.pure h).1, (F.pure h).2⟩
+
+mutual
+theorem clear_none {S : Sorts} : ∀ v : Val S, (Knowledge.nothing : Knowledge S).clear v = true
+  | .completion _ v w => by simp only [Knowledge.clear, clear_none v, clear_none w, Bool.and_self]
+  | .closure _ vs | .rest vs => by simp only [Knowledge.clear, clears_none vs]
+  | .prop _ k => by simp only [Knowledge.clear, clear_none k]
+  | .real x => by simp only [Knowledge.clear, Knowledge.ofReal]; cases marked x <;> rfl
+  | .sym _ | .undefined | .null | .bool _ | .str _ | .num _ | .big _ | .obj _ | .math _ | .enum _ | .list _ | .record _ | .alg _ | .node _ _ | .text _
+  | .charSet _ | .interval _ _ _ | .absent => rfl
+theorem clears_none {S : Sorts} : ∀ vs : List (Val S), (Knowledge.nothing : Knowledge S).clears vs = true
+  | [] => rfl
+  | v :: vs => by simp only [Knowledge.clears, clear_none v, clears_none vs, Bool.and_self]
+end
+
+theorem reason_nothing {S : Sorts} (vs : List (Val S)) (why : Fault) : (Knowledge.nothing : Knowledge S).reason vs why = why := by unfold Knowledge.reason; rw [clears_none]
+
+theorem both_of_reason {vs : List (Value M)} {why : Fault} (h : F.fails (K.reason vs why) = true) (is : isLimit why = false) : F.both = true := by
+  unfold Knowledge.reason at h
+  cases hc : K.clears vs with
+  | true => rw [hc] at h; unfold Filling.fails at h; rw [is] at h; exact h
+  | false => rw [hc] at h; exact h
+
+macro_rules | `(tactic| fails_known) => `(tactic|
+  (intro both; have both := both_of_reason both rfl; have known := Filling.Knows.both (by assumption) both; subst known; simp only [reason_nothing]; show_failure))
 
 namespace Filling.Knows
 
@@ -337,18 +371,11 @@ theorem of_clears (hF : F.Knows K) : ∀ {vs : List (Value M)}, K.clears vs = tr
 
 end Filling.Knows
 
-mutual
-theorem clear_none {S : Sorts} : ∀ v : Val S, (Knowledge.nothing : Knowledge S).clear v = true
-  | .completion _ v w => by simp only [Knowledge.clear, clear_none v, clear_none w, Bool.and_self]
-  | .closure _ vs | .rest vs => by simp only [Knowledge.clear, clears_none vs]
-  | .prop _ k => by simp only [Knowledge.clear, clear_none k]
-  | .real x => by simp only [Knowledge.clear, Knowledge.ofReal]; cases marked x <;> rfl
-  | .sym _ | .undefined | .null | .bool _ | .str _ | .num _ | .big _ | .obj _ | .math _ | .enum _ | .list _ | .record _ | .alg _ | .node _ _ | .text _
-  | .charSet _ | .interval _ _ _ | .absent => rfl
-theorem clears_none {S : Sorts} : ∀ vs : List (Val S), (Knowledge.nothing : Knowledge S).clears vs = true
-  | [] => rfl
-  | v :: vs => by simp only [Knowledge.clears, clear_none v, clears_none vs, Bool.and_self]
-end
+theorem of_nothing {S : Sorts} (v : Val S) : (Knowledge.nothing : Knowledge S).of v = none := by
+  unfold Knowledge.of
+  cases v with
+  | real x => simp only [Knowledge.ofReal]; cases marked x <;> rfl
+  | _ => rfl
 
 theorem hasKind_none {S : Sorts} (v : Val S) : (Knowledge.nothing : Knowledge S).hasKind v = true := by
   unfold Knowledge.hasKind Knowledge.of

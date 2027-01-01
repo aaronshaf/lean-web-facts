@@ -95,7 +95,7 @@ theorem thePageToOpen_alike (h : Fills M F R) (hp : t.page = s.page) : AnswersAl
   rw [hp]
   exact this
 
-theorem listOfBytes_alike (h : Fills M F R) (sequence : Value M) :
+theorem listOfBytes_alike (nb : F.both = false) (h : Fills M F R) (sequence : Value M) :
     AnswersAlike to F R (PageFilled F O) (Web.listOfBytes sequence k σ s) (Web.listOfBytes (F.val sequence) k' τ t) := by
   unfold Web.listOfBytes
   cases hb : Web.bytesOf sequence with
@@ -104,7 +104,7 @@ theorem listOfBytes_alike (h : Fills M F R) (sequence : Value M) :
     rw [bytesOf_same hb, hb]
     exact new_alike hR hh (list_makes' h (by rw [List.map_map]; rfl))
 
-theorem byteSequenceOf_alike (h : Fills M F R) (parts : Value M) :
+theorem byteSequenceOf_alike (nb : F.both = false) (h : Fills M F R) (parts : Value M) :
     AnswersAlike to F R (PageFilled F O) (Web.byteSequenceOf parts k σ s) (Web.byteSequenceOf (F.val parts) k' τ t) := by
   cases parts with
   | list r =>
@@ -116,7 +116,7 @@ theorem byteSequenceOf_alike (h : Fills M F R) (parts : Value M) :
       exact .value (v := .text _) hR hh
   | _ => exact .stop
 
-theorem waitForAnAnswer_alike (method : Value M) (url : M.Str) (steps : Value M) :
+theorem waitForAnAnswer_alike (nb : F.both = false) (method : Value M) (url : M.Str) (steps : Value M) :
     AnswersAlike to F R (PageFilled F O) (Web.waitForAnAnswer method url steps k σ s) (Web.waitForAnAnswer (F.val method) url (F.val steps) k' τ t) := by
   unfold Web.waitForAnAnswer
   cases hb : Web.bytesOf method with

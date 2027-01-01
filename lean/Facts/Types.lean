@@ -325,6 +325,33 @@ theorem literal_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {l : Lit} (
       cases M.field σ E.agent x <;> intro hv <;> first | (cases hv; done) | (cases hv; rfl)
     | _ => cases hv
 
+theorem knowsIntrinsics_nothing (E : Env M) (σ : M.Store) : (Knowledge.nothing : Knowledge M.toSorts).knowsIntrinsics E σ = true := by
+  unfold Knowledge.knowsIntrinsics
+  split <;> (rw [isHidden_none]; rfl)
+
+theorem knowsLiteral_nothing (E : Env M) (σ : M.Store) (l : Lit) : (Knowledge.nothing : Knowledge M.toSorts).knowsLiteral E σ l = true := by
+  cases l <;> first
+    | rfl
+    | exact knowsIntrinsics_nothing E σ
+
+/-- Where both runs have to fail alike, a literal has a value in both or in none. -/
+theorem literal_both (h : Fills M F R) (hR : R σ τ) (both : F.both = true) (l : Lit) : Prim.literal (F.env E) τ l = (Prim.literal E σ l).map F.val :=
+  literal_eq h (F.both_knows both) hR (knowsLiteral_nothing E σ l)
+
+/-- No literal is too much for an implementation. So where the other run has to fail alike, nothing is unknown. -/
+theorem literal_fails (h : Fills M F R) (hR : R σ τ) {l : Lit} {why : Fault} (hl : Prim.literal E σ l = .error why) (fails : F.fails why = true) :
+    Prim.literal (F.env E) τ l = .error why := by
+  have is : isLimit why = false := by
+    cases l with
+    | number n => cases n with
+      | infinity b => cases b <;> cases hl
+      | _ => cases hl
+    | infinity b => cases b <;> cases hl
+    | intrinsic x => simp only [Prim.literal] at hl; split at hl <;> cases hl; rfl
+    | symbol x => simp only [Prim.literal] at hl; split at hl <;> cases hl; rfl
+    | _ => cases hl
+  rw [literal_both h hR (Filling.both_of is fails), hl]; rfl
+
 /-! ## Values that count by their value -/
 
 /-- What is no mathematical value is none with its unknowns filled in. Of a mark, nobody says so. -/
@@ -753,5 +780,107 @@ end
 /-- spec 025 FR2: the same where a Number is no mathematical value. -/
 theorem Knowledge.isA_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {t : Ty} {v : Value M} {b : Bool} (hb : K.isA E σ t v = some b) :
     Machine.isA (F.env E) τ t (F.val v) = b := Knowledge.isAIn_sound h hF hR hb
+
+/-! ## Where nothing is unknown, each question has its answer -/
+
+theorem sameIn_nothing (byValue : Bool) (v w : Value M) : (Knowledge.nothing : Knowledge M.toSorts).sameIn byValue v w = some (sameIn byValue v w) := by
+  simp only [Knowledge.sameIn, clear_none, Bool.and_self]
+
+theorem amongIn_nothing (byValue : Bool) (v : Value M) : ∀ ws : List (Value M), ((Knowledge.nothing : Knowledge M.toSorts).amongIn byValue v ws).isSome = true
+  | [] => rfl
+  | w :: ws => by
+    simp only [Knowledge.amongIn, sameIn_nothing]
+    cases sameIn byValue v w with
+    | true => rfl
+    | false => exact amongIn_nothing byValue v ws
+
+theorem knowsMethods_nothing (r : Ref) : (Knowledge.nothing : Knowledge M.toSorts).knowsMethods E σ r = true := List.all_eq_true.2 fun p _ => by rw [isHidden_none]; rfl
+
+theorem knowsFor_nothing (k : Kind) (v : Value M) : (Knowledge.nothing : Knowledge M.toSorts).knowsFor E σ k v = true := by
+  unfold Knowledge.knowsFor
+  split
+  · split <;> simp only [knowsMethods_nothing, hasKind_none, Bool.and_self]
+  · rfl
+
+theorem everyOne_isSome {f : Value M → Option Bool} (hf : ∀ v, (f v).isSome = true) : ∀ vs : List (Value M), (everyOne f vs).isSome = true
+  | [] => rfl
+  | v :: vs => by
+    unfold everyOne
+    have := hf v
+    cases hv : f v with
+    | none => rw [hv] at this; cases this
+    | some b => cases b with
+      | true => exact everyOne_isSome hf vs
+      | false => rfl
+
+theorem both_isSome {f : Bool → Bool → Bool} {x y : Option Bool} (hx : x.isSome = true) (hy : y.isSome = true) : (both f x y).isSome = true := by
+  cases x <;> cases y <;> first | rfl | (cases hx; done) | (cases hy; done)
+
+theorem byShape_nothing (t : Ty) (v : Value M) (known : Bool) : (Knowledge.nothing : Knowledge M.toSorts).byShape t v known = some known := by
+  unfold Knowledge.byShape; rw [of_nothing]
+
+mutual
+theorem isAIn_nothing (byValue : Bool) : ∀ (t : Ty) (v : Value M), ((Knowledge.nothing : Knowledge M.toSorts).isAIn byValue E σ t v).isSome = true
+  | .any, _ => by simp only [Knowledge.isAIn]; rfl
+  | .undefined, _ | .null, _ | .boolean, _ | .string, _ | .symbol, _ | .number, _ | .bigint, _ | .object, _ | .node _, _ | .record _, _ | .errorObject _, _
+  | .withSlot _, _ => by simp only [Knowledge.isAIn, byShape_nothing]; rfl
+  | .kind k, v => by
+    simp only [Knowledge.isAIn, of_nothing, knowsFor_nothing]
+    cases byValue && isOfQuantity k <;> rfl
+  | .lit l, v => by
+    simp only [Knowledge.isAIn]
+    split
+    · rw [sameIn_nothing]; rfl
+    · rw [knowsLiteral_nothing]; rfl
+  | .recordWith fs ts, v => by
+    simp only [Knowledge.isAIn]
+    split
+    · exact fieldsAreIn_nothing byValue _ fs ts
+    · rw [isHidden_none]; rfl
+  | .listOf t, v => by
+    simp only [Knowledge.isAIn]
+    split
+    · exact everyOne_isSome (fun w => isAIn_nothing byValue t w) _
+    · rw [isHidden_none]; rfl
+  | .nonEmptyListOf t, v => by
+    simp only [Knowledge.isAIn]
+    split
+    · split
+      · rfl
+      · exact everyOne_isSome (fun w => isAIn_nothing byValue t w) _
+    · rw [isHidden_none]; rfl
+  | .completion k t, v => by
+    simp only [Knowledge.isAIn]
+    split
+    · split
+      · exact isAIn_nothing byValue t _
+      · rfl
+    · rw [isHidden_none]; rfl
+  | .either ts, v => by simp only [Knowledge.isAIn]; exact isAnyOfIn_nothing byValue ts v
+  | .butNot t u, v => by simp only [Knowledge.isAIn]; exact both_isSome (isAIn_nothing byValue t v) (isAIn_nothing byValue u v)
+  | .interval t lo hi, v => by
+    simp only [Knowledge.isAIn, of_nothing]
+    split
+    · exact both_isSome (isAIn_nothing byValue t v) rfl
+    · rw [knowsLiteral_nothing, knowsLiteral_nothing]; exact both_isSome (isAIn_nothing byValue t v) rfl
+    · next h => cases h
+theorem isAnyOfIn_nothing (byValue : Bool) : ∀ (ts : List Ty) (v : Value M), ((Knowledge.nothing : Knowledge M.toSorts).isAnyOfIn byValue E σ ts v).isSome = true
+  | [], _ => by simp only [Knowledge.isAnyOfIn]; rfl
+  | t :: ts, v => by
+    simp only [Knowledge.isAnyOfIn]
+    split
+    · exact isAnyOfIn_nothing byValue ts v
+    · exact isAIn_nothing byValue t v
+theorem fieldsAreIn_nothing (byValue : Bool) (r : Ref) : ∀ (fs : List Name) (ts : List Ty), ((Knowledge.nothing : Knowledge M.toSorts).fieldsAreIn byValue E σ r fs ts).isSome = true
+  | [], [] => by simp only [Knowledge.fieldsAreIn]; rfl
+  | [], _ :: _ => by simp only [Knowledge.fieldsAreIn]; rfl
+  | _ :: _, [] => by simp only [Knowledge.fieldsAreIn]; rfl
+  | f :: fs, t :: ts => by
+    simp only [Knowledge.fieldsAreIn]
+    split
+    · rfl
+    · exact fieldsAreIn_nothing byValue r fs ts
+    · exact isAIn_nothing byValue t _
+end
 
 end Facts

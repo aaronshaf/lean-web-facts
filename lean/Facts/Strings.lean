@@ -26,6 +26,15 @@ theorem strings?_sound : ∀ {vs : List (Value M)} {ss : List M.Str}, Prim.strin
       · cases h
     | _ => cases h
 
+theorem strings?_both (both : F.both = true) : ∀ vs : List (Value M), Prim.strings? (vs.map F.val) = Prim.strings? vs
+  | [] => rfl
+  | v :: vs => by
+    cases v with
+    | str s => simp only [List.map_cons, Filling.val, Prim.strings?, strings?_both both vs]
+    | sym r => rw [List.map_cons, F.both_sym both]; rfl
+    | real x => rw [List.map_cons, F.both_real both]; rfl
+    | _ => rfl
+
 theorem joined_alike (hR : R σ τ) (ss : List M.Str) : Alike F R F.val (Prim.joined ss σ : Res M (Value M)) (Prim.joined ss τ) := by
   unfold Prim.joined
   split
@@ -53,6 +62,19 @@ theorem sortStrings_sound : ∀ (vs : List (Value M)) (sorted : List (List Nat �
       exact this
     | _ => cases h
 
+theorem sortStrings_none (both : F.both = true) : ∀ (vs : List (Value M)) (sorted : List (List Nat × Value M)), Prim.sortStrings vs sorted = none →
+    Prim.sortStrings (vs.map F.val) (sorted.map fun p => (p.1, F.val p.2)) = none
+  | [], _, h => by cases h
+  | v :: vs, sorted, h => by
+    cases v with
+    | str s =>
+      have := sortStrings_none both vs _ h
+      rw [← insertByKey_map] at this
+      exact this
+    | sym r => rw [List.map_cons, F.both_sym both]; rfl
+    | real x => rw [List.map_cons, F.both_real both]; rfl
+    | _ => rfl
+
 /-! ## Digits, code points and repetitions -/
 
 theorem hexOf_alike (hR : R σ τ) (a : Nat) (args : List (Value M)) : Alike F R F.val (Prim.hexOf a args σ) (Prim.hexOf a (args.map F.val) τ) := by
@@ -75,7 +97,7 @@ theorem mapCodePoints_alike (h : Fills M F R) (hR : R σ τ) (f : List Nat → L
   · simp only [List.map_cons, List.map_nil]
     split
     · next hc => rw [codePointsVal_sound h hR hc]; exact newNats_alike h hR _
-    · exact .fail
+    · next hn => exact .fail fun both => by rw [codePointsVal_both h hR both, hn]; failed
   · exact .fail
 
 namespace Prims
@@ -88,12 +110,12 @@ theorem join : Follows (M := M) Prim.join := by
     simp only [List.map_cons, List.map_nil, Filling.val, h.elems r hR]
     split
     · next ss hs => rw [strings?_sound hs, hs]; exact joined_alike hR _
-    · exact .fail
+    · next hn => exact .fail fun both => by rw [strings?_both both, hn]; failed
   · next r u =>
     simp only [List.map_cons, List.map_nil, Filling.val, h.elems r hR]
     split
     · next ss hs => rw [strings?_sound hs, hs]; exact joined_alike hR _
-    · exact .fail
+    · next hn => exact .fail fun both => by rw [strings?_both both, hn]; failed
   · exact .fail
 
 theorem sortedStrings : Follows (M := M) Prim.sortedStrings := by
@@ -108,7 +130,11 @@ theorem sortedStrings : Follows (M := M) Prim.sortedStrings := by
       rw [List.map_nil] at this
       rw [this]
       exact newList_alike h hR _
-    · exact .fail
+    · next hn =>
+      refine .fail fun both => ?_
+      have := sortStrings_none both _ _ hn
+      rw [List.map_nil] at this
+      rw [this]; failed
   · exact .fail
 
 theorem lowercaseHex : Follows (M := M) Prim.lowercaseHex := fun _ _ _ _ hR args _ => hexOf_alike hR _ args
@@ -123,7 +149,7 @@ theorem codePointCount : Follows (M := M) Prim.codePointCount := by
   · simp only [List.map_cons, List.map_nil]
     split
     · next hc => rw [codePointsVal_sound h hR hc]; exact .ok hR
-    · exact .fail
+    · next hn => exact .fail fun both => by rw [codePointsVal_both h hR both, hn]; failed
   · exact .fail
 
 theorem utf8Encode : Follows (M := M) Prim.utf8Encode := by
@@ -141,14 +167,17 @@ theorem utf8Decode : Follows (M := M) Prim.utf8Decode := by
     simp only [List.map_cons, List.map_nil, Filling.val, h.elems r hR]
     split
     · next hu =>
-      rcases unitsOfVals_or (F := F) (M.elems σ r) with e | e
+      rcases unitsOfVals_or (F := F) (M.elems σ r) with e | ⟨-, e⟩
       · rw [e, hu]
         simp only
         split
         · exact .ok hR
         · exact .fail
       · rw [e] at hu; cases hu
-    · exact .fail
+    · next hn =>
+      rcases unitsOfVals_or (F := F) (M.elems σ r) with e | ⟨nb, e⟩
+      · rw [e, hn]; exact .fail
+      · exact .fail
   · exact .fail
 
 theorem cycle : Follows (M := M) Prim.cycle := by
@@ -183,7 +212,7 @@ theorem longestPrefix : Follows (M := M) Prim.longestPrefix := by
       · exact .ok hR
       · exact .ok hR
       · exact .fail
-    · exact .fail
+    · next hn => exact .fail fun both => by rw [codePointsVal_both h hR both, hn]; failed
   · exact .fail
 
 end Prims

@@ -33,6 +33,10 @@ def Knowledge.parseValues (K : Knowledge M.toSorts) (E : Env M) : Res M (List (V
     | false => .fail unknownFault σ
   | .fail why σ => .fail why σ
 
+theorem knowsStrict_nothing (E : Env M) : (Knowledge.nothing : Knowledge M.toSorts).knowsStrict E = true := by
+  unfold Knowledge.knowsStrict
+  split <;> first | exact knowsSays_nothing _ _ _ _ | rfl
+
 theorem parseText_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (hk : K.knowsStrict E = true) (s : M.Str) (goal : Name) :
     Alike F R F.val (parseText E s goal σ) (parseText (F.env E) s goal τ) := by
   unfold parseText
@@ -60,7 +64,7 @@ theorem parseValues_alike (h : Fills M F R) (hF : F.Knows K) {x y : Res M (List 
   | @ok vs σ τ hR =>
     show Alike F R F.val (match K.knowsStrict E with | true => Machine.parseValues E (.ok vs σ) | false => .fail unknownFault σ) _
     cases hk : K.knowsStrict E with
-    | false => exact .fail
+    | false => exact .fail fun both => by rw [hF.both both, knowsStrict_nothing] at hk; cases hk
     | true =>
     show Alike F R F.val (Machine.parseValues E (.ok vs σ)) _
     rcases vs with _ | ⟨v, _ | ⟨g, _ | ⟨w, ws⟩⟩⟩
@@ -83,7 +87,7 @@ theorem parseValues_alike (h : Fills M F R) (hF : F.Knows K) {x y : Res M (List 
               | false => .fail (.unsupported n%"surrogate code points") τ
             | none => .fail (.stuck n%"source text") τ) := by
         cases hc : Prim.codePointsVal σ v with
-        | none => exact .fail
+        | none => exact .fail fun both => by rw [codePointsVal_both h hR both, hc]; failed
         | some cs =>
           simp only [hv cs hc]
           split

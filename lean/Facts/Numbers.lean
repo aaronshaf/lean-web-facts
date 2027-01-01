@@ -39,6 +39,15 @@ theorem numbersOf_sound : ∀ {vs : List (Value M)} {xs : List M.Number}, Prim.n
       rw [List.map_cons, numbersOf_sound hs]; rfl
     | _ => cases h
 
+theorem numbersOf_both (both : F.both = true) : ∀ vs : List (Value M), Prim.numbersOf (vs.map F.val) = Prim.numbersOf vs
+  | [] => rfl
+  | v :: vs => by
+    cases v with
+    | num x => simp only [List.map_cons, Filling.val, Prim.numbersOf, numbersOf_both both vs]
+    | sym r => rw [List.map_cons, F.both_sym both]; rfl
+    | real x => rw [List.map_cons, F.both_real both]; rfl
+    | _ => rfl
+
 theorem numbersOf_eq (hF : F.Knows K) : ∀ {vs : List (Value M)}, K.clears vs = true → Prim.numbersOf (vs.map F.val) = Prim.numbersOf vs
   | [], _ => rfl
   | v :: vs, h => by
@@ -151,7 +160,7 @@ theorem mul : FollowsOperator (M := M) Prim.mul := by
   all_goals first
     | exact ha
     | arith_case hR hk
-    | exact withRoom_alike ho _ _ _ (bigOf_alike hR _)
+    | exact withRoom_alike hR ho _ _ _ (bigOf_alike hR _)
     | (simp only [Prim.mul]; split <;> first | exact ok_same hR (val_scaledTen ..) | exact .fail)
 
 theorem pow : FollowsOperator (M := M) Prim.pow := by
@@ -160,7 +169,7 @@ theorem pow : FollowsOperator (M := M) Prim.pow := by
   split
   · simp only [List.map_cons, List.map_nil, Filling.val]
     split
-    · exact withRoom_alike ho _ _ _ (bigPow_alike hR _ _)
+    · exact withRoom_alike hR ho _ _ _ (bigPow_alike hR _ _)
     · exact .fail
   · simp only [List.map_cons, List.map_nil, Filling.val]
     split
@@ -253,7 +262,7 @@ theorem sumOfSquares : Follows (M := M) Prim.sumOfSquares := by
       obtain ⟨xs, hx, _⟩ := Option.bind_eq_some_iff.1 hq
       rw [numbersOf_sound hx, hq]
       exact .ok hR
-    · exact .fail
+    · next hn => exact .fail fun both => by rw [numbersOf_both both, hn]; failed
   · exact .fail
 
 theorem realFunction : CarriesIf (M := M) makesReal Prim.realFunction := by

@@ -357,7 +357,7 @@ theorem declareTheInterfaces_alike : StoreAlike F R (match Web.Bindings.declarat
   rw [declarations_there S hr, declarations_there S hr']
   exact .value (v := .enum _) hR trivial
 
-theorem theInterface_alike (name : Web.Idl.Text) : StoreAlike F R (Web.Bindings.theInterface S agent name σ) (Web.Bindings.theInterface S (F.addr agent) name τ) := by
+theorem theInterface_alike (nb : F.both = false) (name : Web.Idl.Text) : StoreAlike F R (Web.Bindings.theInterface S agent name σ) (Web.Bindings.theInterface S (F.addr agent) name τ) := by
   obtain ⟨r, hr, hr'⟩ := declaredAt h hR hd
   unfold Web.Bindings.theInterface
   rw [allOf_there S hr, allOf_there S hr']
@@ -372,7 +372,7 @@ theorem theInterface_alike (name : Web.Idl.Text) : StoreAlike F R (Web.Bindings.
     · next hn hv => rw [hn, hv]; exact .value hR trivial
     · exact .stop
 
-theorem theIDLType_alike (hF : F.Knows K) (words : Web.Idl.Text) : StoreAlike F R (K.theIDLType S agent words σ) (Web.Bindings.theIDLType S (F.addr agent) words τ) := by
+theorem theIDLType_alike (nb : F.both = false) (hF : F.Knows K) (words : Web.Idl.Text) : StoreAlike F R (K.theIDLType S agent words σ) (Web.Bindings.theIDLType S (F.addr agent) words τ) := by
   obtain ⟨r, hr, hr'⟩ := declaredAt h hR hd
   unfold Web.Bindings.theIDLType Knowledge.theIDLType
   rw [allOf_there S hr, allOf_there S hr']
@@ -603,7 +603,7 @@ theorem runTheMethodSteps_eq (S : Source) (operation : Ref) (this : Value M) (va
 def Knowledge.knowsMethod (K : Knowledge M.toSorts) (operation : Ref) (values : List (Value M)) (σ : M.Store) : Bool :=
   K.knowsArguments operation σ && !values.any K.isHidden && K.hasKind (M.field (Web.Bindings.valuesOf σ operation values).2 operation n%"static")
 
-theorem runTheMethodSteps_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (S : Source) (operation : Ref) (this : Value M) (values : List (Value M))
+theorem runTheMethodSteps_alike (nb : F.both = false) (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (S : Source) (operation : Ref) (this : Value M) (values : List (Value M))
     (hk : K.knowsMethod operation values σ = true) :
     StoreAlike F R (Web.Bindings.runTheMethodSteps S operation this values σ) (Web.Bindings.runTheMethodSteps S (F.addr operation) (F.val this) (values.map F.val) τ) := by
   simp only [Knowledge.knowsMethod, Bool.and_eq_true] at hk
@@ -645,7 +645,7 @@ def whenever (check : M.Store → Bool) (f : Web.StoreOp M) : Web.StoreOp M := f
   | true => f σ
   | false => .stop (.unsupported n%"#unknown")
 
-theorem whenever_alike {check : M.Store → Bool} {f : Web.StoreOp M} {y : HostAnswer M Unit Empty} (hf : check σ = true → StoreAlike F R (f σ) y) :
+theorem whenever_alike (nb : F.both = false) {check : M.Store → Bool} {f : Web.StoreOp M} {y : HostAnswer M Unit Empty} (hf : check σ = true → StoreAlike F R (f σ) y) :
     StoreAlike F R (whenever check f σ) y := by
   unfold whenever
   cases hc : check σ with
@@ -685,28 +685,28 @@ def StoreOpsGo (F : Filling M.toSorts) (R : M.Store → M.Store → Prop) (more 
     ∃ g, more' alg (args.map F.val) = some g ∧ ∀ {σ τ : M.Store}, R σ τ → StoreAlike F R (f σ) (g τ)
 
 /-- spec 020 FR8: what the steps of Web IDL and DOM ask of the host has the same answer with unknowns as with any values in their place. -/
-theorem bindings_go (h : Fills M F R) (hF : F.Knows K) (S : Source) (agent : Ref) : StoreOpsGo F R (K.bindings S agent) (Web.Bindings.bindings S (F.addr agent)) := by
+theorem bindings_go (nb : F.both = false) (h : Fills M F R) (hF : F.Knows K) (S : Source) (agent : Ref) : StoreOpsGo F R (K.bindings S agent) (Web.Bindings.bindings S (F.addr agent)) := by
   intro alg args f hf
   unfold Knowledge.bindings at hf
   split at hf
   · have hm := called_mem hf
     simp only [List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
     rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · exact ⟨_, rfl, fun hR => whenever_alike fun hd => declareTheInterfaces_alike h hR S hd⟩
-    · exact ⟨_, rfl, fun hR => whenever_alike fun hd => theIDLDeclarations_alike h hR S hd⟩
+    · exact ⟨_, rfl, fun hR => whenever_alike nb fun hd => declareTheInterfaces_alike h hR S hd⟩
+    · exact ⟨_, rfl, fun hR => whenever_alike nb fun hd => theIDLDeclarations_alike h hR S hd⟩
   · have hm := called_mem hf
     simp only [List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
     rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · exact ⟨_, rfl, fun hR => whenever_alike fun hd => theInterface_alike h hR S hd _⟩
-    · exact ⟨_, rfl, fun hR => whenever_alike fun hd => theIDLType_alike h hR S hd hF _⟩
+    · exact ⟨_, rfl, fun hR => whenever_alike nb fun hd => theInterface_alike h hR S hd nb _⟩
+    · exact ⟨_, rfl, fun hR => whenever_alike nb fun hd => theIDLType_alike h hR S hd nb hF _⟩
     · exact ⟨_, rfl, fun hR => theAlgorithmsOfAllTexts_alike h hR S _⟩
   · next operation this values =>
     have hm := called_mem hf
     simp only [List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
     obtain ⟨rfl, rfl⟩ := hm
-    refine ⟨_, rfl, fun {σ τ} hR => whenever_alike fun hk => ?_⟩
+    refine ⟨_, rfl, fun {σ τ} hR => whenever_alike nb fun hk => ?_⟩
     rw [h.elems values hR]
-    exact runTheMethodSteps_alike h hF hR S operation this _ hk
+    exact runTheMethodSteps_alike nb h hF hR S operation this _ hk
   · have hm := called_mem hf
     simp only [List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
     obtain ⟨rfl, rfl⟩ := hm

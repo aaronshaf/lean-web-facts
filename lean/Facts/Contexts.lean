@@ -64,7 +64,7 @@ def ofAnswer (other : Res M (Value M)) (σ : M.Store) : Option (Except Name (Val
   | some (.error what) => .fail (.unsupported what) σ
   | none => other
 
-theorem ofAnswer_alike {x y : Option (Except Name (Value M × M.Store))} (ha : AnswerFilled F R x y) {a b : Res M (Value M)} (hn : Alike F R F.val a b) :
+theorem ofAnswer_alike (hR : R σ τ) {x y : Option (Except Name (Value M × M.Store))} (ha : AnswerFilled F R x y) {a b : Res M (Value M)} (hn : Alike F R F.val a b) :
     Alike F R F.val (ofAnswer a σ x) (ofAnswer b τ y) := by
   cases ha with
   | none => exact hn
@@ -76,7 +76,7 @@ theorem askedField_alike (h : Fills M F R) (hR : R σ τ) (record f : Name) : Al
     unfold Prim.askedField ofAnswer
     rcases M.implementation record [.enum f] ρ with _ | _ | ⟨_, _⟩ <;> rfl
   rw [is, is]
-  exact ofAnswer_alike (h.implementation record [.enum f] hR (fun v hv => by rw [List.mem_singleton.1 hv]; rfl) fun v hv r e => by rw [List.mem_singleton.1 hv] at e; cases e) .fail
+  exact ofAnswer_alike hR (h.implementation record [.enum f] hR (fun v hv => by rw [List.mem_singleton.1 hv]; rfl) fun v hv r e => by rw [List.mem_singleton.1 hv] at e; cases e) .fail
 
 /-- Whether no unknown is in a Record, or in one that it has. -/
 def Knowledge.clearRecord (K : Knowledge M.toSorts) (σ : M.Store) : Value M → Bool
@@ -285,7 +285,7 @@ theorem asked {name : Name} : CarriesIf (M := M) hasClearRecords (Prim.asked nam
     unfold Prim.asked ofAnswer
     rcases M.implementation name args ρ with _ | _ | ⟨_, _⟩ <;> rfl
   rw [is, is]
-  exact ofAnswer_alike (h.implementation name args hR (hF.of_clears hc) fun v hv => clearRecord_sound hF (List.all_eq_true.1 hs v hv)) .fail
+  exact ofAnswer_alike hR (h.implementation name args hR (hF.of_clears hc) fun v hv => clearRecord_sound hF (List.all_eq_true.1 hs v hv)) .fail
 
 /-- The name of the time zone of the environment: that of UTC when the implementation has no other. -/
 theorem timeZoneName : Follows (M := M) Prim.timeZoneName := by
@@ -297,7 +297,7 @@ theorem timeZoneName : Follows (M := M) Prim.timeZoneName := by
       simp only
       rcases M.implementation n%"timeZoneName" [] ρ with _ | _ | ⟨_, _⟩ <;> rfl
     rw [List.map_nil, is, is]
-    exact ofAnswer_alike (h.implementation _ [] hR (fun _ hv => by cases hv) fun _ hv => by cases hv) (.ok hR)
+    exact ofAnswer_alike hR (h.implementation _ [] hR (fun _ hv => by cases hv) fun _ hv => by cases hv) (.ok hR)
   | cons v vs => exact .fail
 
 end Prims

@@ -19,6 +19,92 @@ namespace Facts
 
 open Ecma Ecma.Machine
 
+/-! ## The checks say yes where nothing is unknown -/
+
+section
+variable {M : Model} (E : Env M) (args : List (Value M)) (σ : M.Store)
+
+theorem knowsOperator_nothing : knowsOperator .nothing E args σ = true := by rw [knowsOperator, isHidden_none]; rfl
+
+theorem hasClearRecords_nothing : hasClearRecords .nothing E args σ = true := List.all_eq_true.2 fun v _ => clearRecord_nothing v
+
+theorem hasClearLists_nothing : hasClearLists .nothing E args σ = true := List.all_eq_true.2 fun v _ => by split <;> first | exact clears_none _ | rfl
+
+theorem makesReal_nothing : makesReal .nothing E args σ = true := by
+  unfold makesReal
+  split
+  · split <;> first | exact clear_none _ | rfl
+  · rfl
+
+theorem tellsFirst_nothing : tellsFirst .nothing E args σ = true := by
+  unfold tellsFirst
+  split <;> first | exact amongIn_nothing _ _ _ | rfl
+
+theorem tellsElements_nothing : tellsElements .nothing E args σ = true := by
+  unfold tellsElements
+  split
+  · exact List.all_eq_true.2 fun _ _ => by rw [sameIn_nothing]; rfl
+  · rfl
+
+theorem tellsKeys_nothing : tellsKeys .nothing E args σ = true := by
+  unfold tellsKeys
+  split
+  · split <;> first | exact knowsRows_nothing _ _ _ _ _ | rfl
+  · rfl
+
+theorem hasClearKeys_nothing : hasClearKeys .nothing E args σ = true := by
+  unfold hasClearKeys
+  split <;> first | exact clears_none _ | rfl
+
+theorem makesSymbol_nothing : makesSymbol .nothing E args σ = true := by
+  unfold makesSymbol
+  split <;> rfl
+
+theorem hasClearName_nothing : hasClearName .nothing E args σ = true := by
+  unfold hasClearName
+  split <;> first | (rw [clear_none, isHidden_none]; rfl) | rfl
+
+theorem knowsDiscarded_nothing : knowsDiscarded .nothing E args σ = true := List.all_eq_true.2 fun _ _ => hasKind_none _
+
+theorem knowsScripts_nothing : knowsScripts .nothing E args σ = true := by
+  unfold knowsScripts
+  generalize E.context = cs
+  induction cs with
+  | nil => rfl
+  | cons c cs ih => unfold Knowledge.knowsScript; split <;> first | exact ih | exact hasKind_none _
+
+theorem knowsCells_nothing : knowsCells .nothing E args σ = true := by
+  unfold knowsCells
+  split
+  · exact List.all_eq_true.2 fun _ _ => by split <;> rw [isHidden_none] <;> rfl
+  · rfl
+
+theorem hasFields_nothing : hasFields .nothing E args σ = true := by
+  unfold hasFields
+  split
+  · rw [Knowledge.knowsAsked, isHidden_none]; rfl
+  · rfl
+
+end
+
+/-- The theorem that a check says yes where nothing is unknown. A new check needs its own here. -/
+macro "says_yes" : tactic => `(tactic| first
+  | exact fun _ _ _ => rfl
+  | exact knowsOperator_nothing
+  | exact hasClearRecords_nothing
+  | exact hasClearLists_nothing
+  | exact makesReal_nothing
+  | exact tellsFirst_nothing
+  | exact tellsElements_nothing
+  | exact tellsKeys_nothing
+  | exact hasClearKeys_nothing
+  | exact makesSymbol_nothing
+  | exact hasClearName_nothing
+  | exact knowsDiscarded_nothing
+  | exact knowsScripts_nothing
+  | exact knowsCells_nothing
+  | exact hasFields_nothing)
+
 /-- What stands for a primitive in a run with unknowns, and the proof that it can. -/
 structure Carried (M : Model) (p : Env M → List (Value M) → M.Store → Res M (Value M)) where
   run : Stand M
@@ -39,10 +125,10 @@ elab "carried_table" : command => do
     let some known := (← getEnv).find? proof | throwError "{c} has no theorem: {proof}"
     let states (what : Lean.Name) : Bool := (known.type.find? (·.isConstOf what)).isSome
     let term ← if states ``StandsFor then `($(mkIdent proof))
-      else if states ``CarriesIf then `(CarriesIf.stands $(mkIdent proof))
-      else if states ``FollowsOperator then `(CarriesIf.stands (FollowsOperator.carries $(mkIdent proof)))
-      else if states ``Carries then `(CarriesIf.stands (Carries.always $(mkIdent proof)))
-      else `(CarriesIf.stands (Carries.always (Follows.carries $(mkIdent proof))))
+      else if states ``CarriesIf then `(CarriesIf.stands $(mkIdent proof) (by says_yes))
+      else if states ``FollowsOperator then `(CarriesIf.stands (FollowsOperator.carries $(mkIdent proof)) (by says_yes))
+      else if states ``Carries then `(CarriesIf.stands (Carries.always $(mkIdent proof)) (by says_yes))
+      else `(CarriesIf.stands (Carries.always (Follows.carries $(mkIdent proof))) (by says_yes))
     arms := arms.push (← `(Lean.Parser.Term.matchAltExpr| | $(mkIdent c) => ⟨_, $term⟩))
   let name := mkIdent `carried
   elabCommand (← `(/-- What stands for each primitive in a run with unknowns. -/
@@ -58,96 +144,26 @@ theorem itself_nothing {check : Check M} {p : Env M → List (Value M) → M.Sto
     itself check p Knowledge.nothing E args σ = p E args σ := by
   unfold itself; rw [clears_none, hc]; rfl
 
-theorem sameIn_nothing (byValue : Bool) (v w : Value M) : (Knowledge.nothing : Knowledge M.toSorts).sameIn byValue v w = some (sameIn byValue v w) := by
-  simp only [Knowledge.sameIn, clear_none, Bool.and_self]
-
-theorem amongIn_nothing (byValue : Bool) (v : Value M) : ∀ ws : List (Value M), ((Knowledge.nothing : Knowledge M.toSorts).amongIn byValue v ws).isSome = true
-  | [] => rfl
-  | w :: ws => by
-    simp only [Knowledge.amongIn, sameIn_nothing]
-    cases sameIn byValue v w with
-    | true => rfl
-    | false => exact amongIn_nothing byValue v ws
-
-theorem knowsRows_nothing (byValue : Bool) (v : Value M) : ∀ rows : List (Notation.Lit × Notation.Lit),
-    (Knowledge.nothing : Knowledge M.toSorts).knowsRows E σ byValue v rows = true
-  | [] => rfl
-  | (l, _) :: rows => by
-    unfold Knowledge.knowsRows
-    cases Prim.literal E σ l with
-    | error => rfl
-    | ok w =>
-      simp only [sameIn_nothing]
-      cases sameIn byValue v w with
-      | true => rfl
-      | false => exact knowsRows_nothing byValue v rows
-
 /-- spec 020 FR2: no check says no to a run without unknowns: there each primitive stands for itself. (In the place of `garbage` is the same search, with nothing to leave
 out.) -/
 theorem carried_nothing (p : Notation.Prim) (hp : p ≠ .garbage) (args : List (Value M)) : (carried M p).run Knowledge.nothing E args σ = Prim.run p E args σ := by
-  cases p <;> try first
+  cases p <;> first
+    | exact absurd rfl hp
     | exact itself_nothing (check := fun _ _ _ _ => true) rfl
-    | exact itself_nothing (check := hasClearRecords) (List.all_eq_true.2 fun v _ => clearRecord_nothing v)
-  case garbage => exact absurd rfl hp
-  case newWrapper => rfl
-  case approximate => exact itself_nothing (List.all_eq_true.2 fun v _ => by split <;> first | exact clears_none _ | rfl)
-  case realFunction =>
-    refine itself_nothing ?_
-    unfold makesReal
-    split
-    · split <;> first | exact clear_none _ | rfl
-    · rfl
-  case indexOf =>
-    refine itself_nothing ?_
-    unfold tellsFirst
-    split <;> first | exact amongIn_nothing _ _ _ | rfl
-  case occurrences =>
-    refine itself_nothing ?_
-    unfold tellsElements
-    split
-    · exact List.all_eq_true.2 fun _ _ => by rw [sameIn_nothing]; rfl
-    · rfl
-  case tableValue =>
-    refine itself_nothing ?_
-    unfold tellsKeys
-    split
-    · split <;> first | exact knowsRows_nothing _ _ _ | rfl
-    · rfl
-  case ownSymbolKeys =>
-    refine itself_nothing ?_
-    unfold hasClearKeys
-    split <;> first | exact clears_none _ | rfl
-  case newSymbol =>
-    refine itself_nothing ?_
-    unfold makesSymbol
-    split <;> rfl
-  case nativeFunctionSource =>
-    refine itself_nothing ?_
-    unfold hasClearName
-    split <;> first | (rw [clear_none, isHidden_none]; rfl) | rfl
-  case add => exact itself_nothing (by rw [knowsOperator, isHidden_none]; rfl)
-  case sub => exact itself_nothing (by rw [knowsOperator, isHidden_none]; rfl)
-  case mul => exact itself_nothing (by rw [knowsOperator, isHidden_none]; rfl)
-  case pow => exact itself_nothing (by rw [knowsOperator, isHidden_none]; rfl)
-  case executionContexts => exact itself_nothing (List.all_eq_true.2 fun _ _ => hasKind_none _)
-  case topScriptContext =>
-    refine itself_nothing ?_
-    unfold knowsScripts
-    generalize E.context = cs
-    induction cs with
-    | nil => rfl
-    | cons c cs ih => unfold Knowledge.knowsScript; split <;> first | exact ih | exact hasKind_none _
-  case anyEmptyCell =>
-    refine itself_nothing ?_
-    unfold knowsCells
-    split
-    · exact List.all_eq_true.2 fun _ _ => by split <;> rw [isHidden_none] <;> rfl
-    · rfl
-  case entries =>
-    refine itself_nothing ?_
-    unfold hasFields
-    split
-    · rw [Knowledge.knowsAsked, isHidden_none]; rfl
-    · rfl
+    | exact itself_nothing (knowsOperator_nothing _ _ _)
+    | exact itself_nothing (hasClearRecords_nothing _ _ _)
+    | exact itself_nothing (hasClearLists_nothing _ _ _)
+    | exact itself_nothing (makesReal_nothing _ _ _)
+    | exact itself_nothing (tellsFirst_nothing _ _ _)
+    | exact itself_nothing (tellsElements_nothing _ _ _)
+    | exact itself_nothing (tellsKeys_nothing _ _ _)
+    | exact itself_nothing (hasClearKeys_nothing _ _ _)
+    | exact itself_nothing (makesSymbol_nothing _ _ _)
+    | exact itself_nothing (hasClearName_nothing _ _ _)
+    | exact itself_nothing (knowsDiscarded_nothing _ _ _)
+    | exact itself_nothing (knowsScripts_nothing _ _ _)
+    | exact itself_nothing (knowsCells_nothing _ _ _)
+    | exact itself_nothing (hasFields_nothing _ _ _)
+    | rfl
 
 end Facts

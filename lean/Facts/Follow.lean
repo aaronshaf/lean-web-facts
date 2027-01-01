@@ -31,13 +31,6 @@ theorem comes_of_goes {M : Model} {P : Machine.Program} {H : HostOps M} {cx : Li
     (h : GoesTo P H cx ag k fs σ fs' σ') (s : H.State) (n : Nat) : Comes P H ⟨fs, cx, ag, σ, s, n⟩ ⟨fs', cx, ag, σ', s, n + k⟩ :=
   comes_of_run (h s n 0 [])
 
-/-- What a result is alike to, when it is one. -/
-theorem Alike.of_ok {M : Model} {F : Filling M.toSorts} {R : M.Store → M.Store → Prop} {α β : Type} {to : α → β} {a : α} {σ : M.Store} {x : Res M α} {y : Res M β}
-    (h : Alike F R to x y) (hx : x = .ok a σ) : ∃ τ, y = .ok (to a) τ ∧ R σ τ := by
-  cases h with
-  | ok hR => cases hx; exact ⟨_, rfl, hR⟩
-  | fail => cases hx
-
 /-! ## Calls that have a summary -/
 
 section
@@ -77,8 +70,8 @@ def Knowledge.until {M : Model} {H : HostOps M} {Seen : Type} (K : Knowledge M.t
       | _ => none
 
 /-- The same knowledge is right of another filling, when that says the same of the unknowns. -/
-theorem Filling.Knows.of_unknown {F G : Filling M.toSorts} {K : Knowledge M.toSorts} (hF : F.Knows K) (hK : K.Closed) (h : G.unknown = F.unknown) (hm : G.marks = F.marks) :
-    G.Knows K where
+theorem Filling.Knows.of_unknown {F G : Filling M.toSorts} {K : Knowledge M.toSorts} (hF : F.Knows K) (hK : K.Closed) (h : G.unknown = F.unknown) (hm : G.marks = F.marks)
+    (hb : G.both = F.both) : G.Knows K where
   known r hr := by rw [h]; exact hF.known r hr
   has r s hr := by rw [h]; exact hF.has r s hr
   made op vs v w hv' hv := by
@@ -89,6 +82,7 @@ theorem Filling.Knows.of_unknown {F G : Filling M.toSorts} {K : Knowledge M.toSo
     rw [← shapeOf_val same hF.unknown_ne sameMath hc.2]
     exact hF.made op vs v w hv' hv
   marks r := by rw [hm]; exact hF.marks r
+  both h := hF.both (hb ▸ h)
 
 end
 
@@ -100,6 +94,16 @@ variable {M : Model} {K : Knowledge M.toSorts} {H : HostOps M} (alg : AlgId) (pc
 
 theorem returnValue_goes_on {C : Prop} {v : Value M} {σ : M.Store} {x : Config M H} {f : H.Choice → Option (Config M H)} (hn : returnValue dst fs cx ag h k v σ = .needs x f) : C := by
   unfold returnValue at hn; split at hn <;> cases hn
+
+/-- What a program sees of a limit is no choice. -/
+theorem seen_needs {P : Machine.Program} {n : Nat} {r : StepResult M H} {x : Config M H} {f : H.Choice → Option (Config M H)} (hn : K.seenByProgram P n r = .needs x f) :
+    r = .needs x f := by
+  unfold Knowledge.seenByProgram at hn
+  split at hn
+  · split at hn
+    · exact returnValue_goes_on _ _ _ _ _ _ hn
+    · split at hn <;> cases hn
+  · exact hn
 
 /-- Only a call can wait for a choice. It waits for what the operation that it calls asks for, and nothing can happen that this one doesn't allow. -/
 theorem exec_needs {P : Machine.Program} {σ : M.Store} {i : Instr} {x : Config M H} {f : H.Choice → Option (Config M H)}
@@ -159,7 +163,7 @@ theorem needs_same {P : Machine.Program} {c x : Config M H} {f : H.Choice → Op
   · next e =>
     cases e
     split at hn
-    · exact (exec_needs _ _ _ _ _ _ _ _ _ _ hn).1
+    · exact (exec_needs _ _ _ _ _ _ _ _ _ _ (seen_needs hn)).1
     · cases hn
   · cases hn
 
@@ -185,7 +189,7 @@ theorem needs_calls {P : Machine.Program} {c x : Config M H} {f : H.Choice → O
     cases e
     split at hn
     · next hi =>
-      obtain ⟨-, d, callee, args, vs, σ', t, g, rfl, hv, ht, hg, hf⟩ := exec_needs _ _ _ _ _ _ _ _ _ _ hn
+      obtain ⟨-, d, callee, args, vs, σ', t, g, rfl, hv, ht, hg, hf⟩ := exec_needs _ _ _ _ _ _ _ _ _ _ (seen_needs hn)
       exact ⟨t.alg, t.args, σ', g, by simp only [Knowledge.calls, hi, hv, ht], hg, hf⟩
     · cases hn
   · cases hn
@@ -231,7 +235,7 @@ theorem call_goes [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk : 
     (hK : Knowledge.Closed (M := withAnswers p answers) K) {F : Filling sorts} (hF : Filling.Knows (M := withAnswers p answers) F K)
     {c c' : Config (withAnswers p answers) H} {d : Config (withAnswers p answers) H'} (hc : K.call ss P c = some c') (hw : within K host c' = true)
     (hu : Under (M := withAnswers p answers) F (Filled F) (HR F) c d) :
-    ∃ d' G, Comes P H' d d' ∧ (G.unknown = F.unknown ∧ G.marks = F.marks) ∧ Filling.Knows (M := withAnswers p answers) G K ∧
+    ∃ d' G, Comes P H' d d' ∧ (G.unknown = F.unknown ∧ G.marks = F.marks ∧ G.both = F.both) ∧ Filling.Knows (M := withAnswers p answers) G K ∧
       Under (M := withAnswers p answers) G (Filled G) (HR G) c' d' := by
   have hs : Fills (withAnswers p answers) F (Filled F) := fills p answers F
   obtain ⟨fs, cx, ag, σ, h, k⟩ := c
@@ -271,7 +275,7 @@ theorem call_goes [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk : 
     have hw' := hw
     simp only [within, Bool.and_eq_true] at hw'
     obtain ⟨G, hG, hA, hR₂⟩ := Filled.later (K := K) hR₁ adds.grows hw'.1.1.1.1 hF.unknown_ne
-    refine ⟨_, G, comes_of_goes (first.trans rest) h' k', hG, hF.of_unknown hK hG.1 hG.2, ?_⟩
+    refine ⟨_, G, comes_of_goes (first.trans rest) h' k', hG, hF.of_unknown hK hG.1 hG.2.1 hG.2.2, ?_⟩
     have here : Under (M := withAnswers p answers) F (fun _ _ => True) (HR F)
         (⟨.alg alg (pc + 1) (setLocal L d v) dst :: fs, cx, ag, σ', h, k + 1⟩ : Config (withAnswers p answers) H)
         (⟨.alg alg (pc + 1) (setLocal (F.locals L) d (F.val v)) dst :: fs.map F.frame, cx.map F.addr, F.addr ag, τ₂, h', k' + (1 + j)⟩ : Config (withAnswers p answers) H') :=
@@ -289,16 +293,16 @@ def follow (K : Knowledge sorts) (ss : List (Summary (withAnswers p answers))) (
   K.until ss P (fun seen c => match withinFrom K host seen c with | true => some c.store | false => none) budget seen c
 
 /-- spec 025 FR5: where the run with unknowns needs a choice, the real one comes to the same place, whatever the unknowns are. What they are doesn't change on the way, and neither does
-what the marks of mathematical values are. -/
+what the marks of mathematical values are. Nothing is said of a run that stops, so nobody needs that both fail alike (`Filling.both`). -/
 theorem follow_marks [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk : ∀ F, Lasts (HR F)) (ht : HostAgrees K host HR)
     (hK : Knowledge.Closed (M := withAnswers p answers) K)
-    (hH : ∀ F : Filling sorts, Filling.Knows (M := withAnswers p answers) F K → HostGoes H H' (to F) F (Filled F) (HR F)) :
+    (hH : ∀ F : Filling sorts, Filling.Knows (M := withAnswers p answers) F K → F.both = false → HostGoes H H' (to F) F (Filled F) (HR F)) :
     ∀ {n : Nat} {seen : Store} {F : Filling sorts} {c w : Config (withAnswers p answers) H} {d : Config (withAnswers p answers) H'}, follow K ss P H host n seen c = some w →
-      withinStore K seen.size seen = true → Filling.Knows (M := withAnswers p answers) F K → Under (M := withAnswers p answers) F (Filled F) (HR F) c d →
-      ∃ w' G, Comes P H' d w' ∧ (G.unknown = F.unknown ∧ G.marks = F.marks) ∧ Filling.Knows (M := withAnswers p answers) G K ∧
+      withinStore K seen.size seen = true → Filling.Knows (M := withAnswers p answers) F K → F.both = false → Under (M := withAnswers p answers) F (Filled F) (HR F) c d →
+      ∃ w' G, Comes P H' d w' ∧ (G.unknown = F.unknown ∧ G.marks = F.marks ∧ G.both = false) ∧ Filling.Knows (M := withAnswers p answers) G K ∧
         Under (M := withAnswers p answers) G (Filled G) (HR G) w w' ∧ ∃ x f, K.step P H w = .needs x f
-  | 0, _, _, _, _, _, h, _, _, _ => by cases h
-  | n + 1, seen, F, c, w, d, h, hs, hF, hu => by
+  | 0, _, _, _, _, _, h, _, _, _, _ => by cases h
+  | n + 1, seen, F, c, w, d, h, hs, hF, nb, hu => by
     simp only [follow, Knowledge.until] at h
     split at h
     · next c' hc =>
@@ -312,37 +316,38 @@ theorem follow_marks [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk
         have hw := withinFrom_sound hs (.refl K) hw'
         have hs' : withinStore K c'.store.size c'.store = true := by simp only [within, Bool.and_eq_true] at hw; exact hw.1.1.1.1
         obtain ⟨d', G, hd, hG, hGK, hu'⟩ := call_goes hss hk ht hK hF hc hw hu
-        obtain ⟨w', G', hw', hG', hGK', hu'', hn⟩ := follow_marks hss hk ht hK hH h hs' hGK hu'
-        exact ⟨w', G', hd.trans hw', ⟨hG'.1.trans hG.1, hG'.2.trans hG.2⟩, hGK', hu'', hn⟩
+        obtain ⟨w', G', hw', hG', hGK', hu'', hn⟩ := follow_marks hss hk ht hK hH h hs' hGK (hG.2.2.trans nb) hu'
+        exact ⟨w', G', hd.trans hw', ⟨hG'.1.trans hG.1, hG'.2.1.trans hG.2.1, hG'.2.2⟩, hGK', hu'', hn⟩
       · cases h
-    · have hg := step_goes P (fills p answers F) hF (hH F hF) (hk _) hu
+    · have hg := step_goes P (fills p answers F) hF (hH F hF nb) (Lasts.goesOn (hk F)) hu fun both => Bool.noConfusion (both.symm.trans nb)
       split at h
       · next hc =>
         have h : follow K ss P H host n seen _ = some w := h
         obtain ⟨d', hd, hu'⟩ := hg.next _ hc
-        obtain ⟨w', G, hw', hG, hGK, hu'', hn⟩ := follow_marks hss hk ht hK hH h hs hF hu'
+        obtain ⟨w', G, hw', hG, hGK, hu'', hn⟩ := follow_marks hss hk ht hK hH h hs hF nb hu'
         exact ⟨w', G, .next hd hw', hG, hGK, hu'', hn⟩
-      · next hc => cases h; obtain rfl := needs_same hc; exact ⟨d, F, .here, ⟨rfl, rfl⟩, hF, hu, _, _, hc⟩
+      · next hc => cases h; obtain rfl := needs_same hc; exact ⟨d, F, .here, ⟨rfl, rfl, nb⟩, hF, hu, _, _, hc⟩
       · cases h
 
 theorem follow_sound [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk : ∀ F, Lasts (HR F)) (ht : HostAgrees K host HR)
     (hK : Knowledge.Closed (M := withAnswers p answers) K)
-    (hH : ∀ F : Filling sorts, Filling.Knows (M := withAnswers p answers) F K → HostGoes H H' (to F) F (Filled F) (HR F))
+    (hH : ∀ F : Filling sorts, Filling.Knows (M := withAnswers p answers) F K → F.both = false → HostGoes H H' (to F) F (Filled F) (HR F))
     {n : Nat} {seen : Store} {F : Filling sorts} {c w : Config (withAnswers p answers) H} {d : Config (withAnswers p answers) H'} (h : follow K ss P H host n seen c = some w)
-    (hs : withinStore K seen.size seen = true) (hF : Filling.Knows (M := withAnswers p answers) F K) (hu : Under (M := withAnswers p answers) F (Filled F) (HR F) c d) :
+    (hs : withinStore K seen.size seen = true) (hF : Filling.Knows (M := withAnswers p answers) F K) (nb : F.both = false)
+    (hu : Under (M := withAnswers p answers) F (Filled F) (HR F) c d) :
     ∃ w' G, Comes P H' d w' ∧ G.unknown = F.unknown ∧ Filling.Knows (M := withAnswers p answers) G K ∧
       Under (M := withAnswers p answers) G (Filled G) (HR G) w w' ∧ ∃ x f, K.step P H w = .needs x f :=
-  let ⟨w', G, hw', hG, hGK, hu, hn⟩ := follow_marks hss hk ht hK hH h hs hF hu
+  let ⟨w', G, hw', hG, hGK, hu, hn⟩ := follow_marks hss hk ht hK hH h hs hF nb hu
   ⟨w', G, hw', hG.1, hGK, hu, hn⟩
 
 /-- What waits for a choice waits there with any values in the place of the unknowns, too, and goes on alike with each choice. -/
-theorem waits_under [AnswersFilled answers] {F : Filling sorts} (hF : Filling.Knows (M := withAnswers p answers) F K) (hH : HostGoes H H' (to F) F (Filled F) (HR F))
-    (hk : Lasts (HR F))
+theorem waits_under [AnswersFilled answers] {F : Filling sorts} (hF : Filling.Knows (M := withAnswers p answers) F K) (nb : F.both = false)
+    (hH : HostGoes H H' (to F) F (Filled F) (HR F)) (hk : Lasts (HR F))
     {w x : Config (withAnswers p answers) H} {w' : Config (withAnswers p answers) H'} {f : H.Choice → Option (Config (withAnswers p answers) H)}
     (hn : K.step P H w = .needs x f) (hu : Under (M := withAnswers p answers) F (Filled F) (HR F) w w') :
     ∃ f', step P H' w' = .needs w' f' ∧ ∀ ch y, to F w.host w'.host ch y → (f y = none ∧ f' ch = none) ∨
       ∃ c d, f y = some c ∧ f' ch = some d ∧ Under (M := withAnswers p answers) F (Filled F) (HR F) c d := by
-  obtain ⟨y, f', hd, hc⟩ := (step_goes P (fills p answers F) hF hH hk hu).needs _ _ hn
+  obtain ⟨y, f', hd, -, hc⟩ := (step_goes P (fills p answers F) hF hH (Lasts.goesOn hk) hu fun both => Bool.noConfusion (both.symm.trans nb)).needs _ _ hn
   obtain rfl := needs_config hd
   obtain rfl := needs_same hn
   exact ⟨f', hd, hc⟩

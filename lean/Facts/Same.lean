@@ -35,10 +35,26 @@ theorem visit_eq {v : Value M} {o : Option (Value M × Value M)} (h : v.visit = 
   | interval a n d => cases n <;> cases h <;> rfl
   | _ => cases h
 
+theorem visit_none {v : Value M} (both : F.both = true) (h : v.visit = none) : (F.val v).visit = none := by
+  cases v with
+  | rest vs => cases vs <;> cases h
+  | interval a n d => cases n <;> cases h
+  | sym r => rw [F.both_sym both]; rfl
+  | real x => rw [F.both_real both]; rfl
+  | _ => rfl
+
 /-- A value of the language stays one. What is none can be a mark that stands for one. -/
 theorem Filling.language? {S : Sorts} (F : Filling S) {v : Val S} {w : LanguageValue S} (h : v.language? = some w) : (F.val v).language? = some (F.lang w) := by
   obtain rfl := Val.language?_eq_some.1 h
   exact Val.language?_eq_some.2 rfl
+
+theorem Filling.language?_both {S : Sorts} (F : Filling S) (both : F.both = true) (v : Val S) : (F.val v).language? = v.language?.map F.lang := by
+  cases hv : v.language? with
+  | some w => exact F.language? hv
+  | none => cases v <;> first
+    | rfl
+    | (cases hv; done)
+    | (rw [F.both_real both]; rfl)
 
 variable {R : M.Store → M.Store → Prop} {σ τ : M.Store}
 
@@ -285,12 +301,14 @@ def itself (check : Check M) (p : Env M → List (Value M) → M.Store → Res M
   | true => p E args σ
   | false => .fail unknownFault σ
 
-theorem CarriesIf.stands {check : Check M} {p : Env M → List (Value M) → M.Store → Res M (Value M)} (h : CarriesIf check p) : StandsFor (itself check p) p := by
+/-- The check says yes where nothing is unknown, as it must: then nothing is refused. -/
+theorem CarriesIf.stands {check : Check M} {p : Env M → List (Value M) → M.Store → Res M (Value M)} (h : CarriesIf check p) (always : ∀ E args σ, check .nothing E args σ = true) :
+    StandsFor (itself check p) p := by
   intro F K R hs hF E σ τ hR args
   unfold itself
   split
   · next hc => rw [Bool.and_eq_true] at hc; exact h hs hF hR args hc.1 hc.2
-  · exact .fail
+  · next hc => exact .fail fun both => by rw [hF.both both, clears_none, always] at hc; cases hc
 
 theorem propertyOf_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (o : Ref) {k : Value M} (hk : K.clear k = true) :
     Prim.propertyOf τ (F.addr o) (F.val k) = (Prim.propertyOf σ o k).map F.property := by

@@ -174,7 +174,7 @@ theorem isOfThePage_sound (h : Fills M F R) {task : Value M} (hp : Web.isOfThePa
     | _ => cases hp
   | _ => cases hp
 
-theorem appendToTaskQueue_alike (h : Fills M F R) (source : Name) (task : Value M) :
+theorem appendToTaskQueue_alike (nb : F.both = false) (h : Fills M F R) (source : Name) (task : Value M) :
     AnswersAlike to F R (PageFilled F O) (Web.appendToTaskQueue source task k σ s) (Web.appendToTaskQueue source (F.val task) k' τ t) := by
   unfold Web.appendToTaskQueue
   cases Web.State.isSource source with
@@ -351,7 +351,7 @@ def Knowledge.nextWork (K : Knowledge M.toSorts) : Host.Op M (Web.State M) := fu
 
 /-- `NextWork` asks for the same choices in the real page, and each of them does the same there, when the scenario allows the same events and has the same answers. It can allow
 an event more often than the run with unknowns does: `hO` says what becomes of what is left. -/
-theorem nextWork_alike (hF : F.Knows K) (he : ∀ ch, ch ∈ Web.State.happening t.events ↔ ch ∈ Web.State.happening s.events) (hv : t.server = s.server) (k k' : Nat) :
+theorem nextWork_alike (nb : F.both = false) (hF : F.Knows K) (he : ∀ ch, ch ∈ Web.State.happening t.events ↔ ch ∈ Web.State.happening s.events) (hv : t.server = s.server) (k k' : Nat) :
     AnswersAlike Eq F R (PageFilled F O) (K.nextWork k σ s) (Web.nextWork k' τ t) := by
   unfold Knowledge.nextWork
   split
@@ -439,7 +439,7 @@ def garbageToTake (garbage : Value M) : Host.Op M (Web.State M) := fun step σ s
   | true => Host.garbageToTake garbage step σ s
   | false => .stop (.unsupported n%"#unknown")
 
-theorem garbageToTake_alike {O : Outside → Outside → Prop} {s t : Web.State M} (h : Fills M F R) (hR : R σ τ) (hh : PageFilled F O s t) (k k' : Nat) (garbage : Value M) :
+theorem garbageToTake_alike (nb : F.both = false) {O : Outside → Outside → Prop} {s t : Web.State M} (h : Fills M F R) (hR : R σ τ) (hh : PageFilled F O s t) (k k' : Nat) (garbage : Value M) :
     AnswersAlike Eq F R (PageFilled F O) (garbageToTake garbage k σ s) (Host.garbageToTake (F.val garbage) k' τ t) := by
   unfold garbageToTake
   cases garbage with

@@ -155,6 +155,8 @@ def Filling.later (F : Filling S) (n m : Nat) (h : ∀ r : Nat, r < n → (F.add
   addr_inj := laterAddr_inj (fun _ _ e => F.addr_inj e) h
   unknown := F.unknown
   marks := F.marks
+  both := F.both
+  pure := F.pure
 
 end
 
@@ -208,7 +210,7 @@ theorem Filled.addr_lt (h : Filled F σ τ) {r : Nat} (hr : r < σ.size) : (F.ad
 /-- spec 025 FR5: when the real store got more that nothing of ours leads to, the cells that come next are elsewhere, and nothing else changes. -/
 theorem Filled.later (h : Filled F σ τ) (hg : Grows τ τ') (hw : withinStore K σ.size σ = true)
     (hs : ∀ r : Nat, (K.shape r).isSome = true → F.unknown r ≠ none) :
-    ∃ G : Filling sorts, (G.unknown = F.unknown ∧ G.marks = F.marks) ∧ Agree K σ.size F G ∧ Filled G σ τ' := by
+    ∃ G : Filling sorts, (G.unknown = F.unknown ∧ G.marks = F.marks ∧ G.both = F.both) ∧ Agree K σ.size F G ∧ Filled G σ τ' := by
   have lt : ∀ r : Nat, r < σ.size → (F.addr r : Nat) < τ'.size := fun r hr => Nat.lt_of_lt_of_le (h.addr_lt hr) hg.size
   have below (r : Nat) (hr : r < σ.size) : (F.later σ.size τ'.size lt).addr r = F.addr r := laterAddr_below F.addr hr
   have above (k : Nat) : (F.later σ.size τ'.size lt).addr (σ.size + k) = τ'.size + k := laterAddr_above F.addr σ.size τ'.size k
@@ -220,7 +222,7 @@ theorem Filled.later (h : Filled F σ τ) (hg : Grows τ τ') (hw : withinStore 
       rcases hr with hr | hr
       · exact absurd hu (hs r hr)
       · rw [F.val_sym hu, (F.later σ.size τ'.size lt).val_sym (r := r) hu, below r hr]
-  refine ⟨F.later σ.size τ'.size lt, ⟨rfl, rfl⟩, hA, above, fun (r : Nat) => ?_⟩
+  refine ⟨F.later σ.size τ'.size lt, ⟨rfl, rfl, rfl⟩, hA, above, fun (r : Nat) => ?_⟩
   by_cases hr : r < σ.size
   · rw [below r hr, hg.same _ (h.addr_lt hr)]
     have hc := h.cells r

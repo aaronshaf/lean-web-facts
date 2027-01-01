@@ -30,6 +30,20 @@ theorem charSetOf_sound (h : Fills M F R) (hR : R σ τ) : ∀ {vs : List (Value
     · next hv hs => simp only [List.map_cons, Prim.charSetOf, charSetElement_sound h hR hv, charSetOf_sound h hR hs]; exact hA
     · cases hA
 
+theorem charSetElement_both (h : Fills M F R) (hR : R σ τ) (both : F.both = true) (v : Value M) : Prim.charSetElement τ (F.val v) = Prim.charSetElement σ v := by
+  cases v with
+  | list r => simp only [Filling.val, Prim.charSetElement, h.elems r hR, natsOf_both both]
+  | sym r => rw [F.both_sym both]; rfl
+  | real x => rw [F.both_real both]; rfl
+  | math x => cases x with
+    | int n => cases n <;> rfl
+    | _ => rfl
+  | _ => rfl
+
+theorem charSetOf_both (h : Fills M F R) (hR : R σ τ) (both : F.both = true) : ∀ vs : List (Value M), Prim.charSetOf τ (vs.map F.val) = Prim.charSetOf σ vs
+  | [] => rfl
+  | v :: vs => by simp only [List.map_cons, Prim.charSetOf, charSetElement_both h hR both v, charSetOf_both h hR both vs]
+
 /-- Lists of natural numbers, each a new one. -/
 theorem newLists_alike (h : Fills M F R) : ∀ (ss : List (List Nat)) {σ τ : M.Store}, R σ τ →
     (Prim.newLists ss τ).1 = (Prim.newLists ss σ).1.map F.val ∧ R (Prim.newLists ss σ).2 (Prim.newLists ss τ).2
@@ -57,6 +71,13 @@ theorem nameOf_sound (h : Fills M F R) (hR : R σ τ) {v : Value M} {n : Name} (
   · next hc => rw [codePointsVal_sound h hR hc]; exact hn
   · cases hn
 
+theorem nameOf_both (h : Fills M F R) (hR : R σ τ) (both : F.both = true) (v : Value M) : Prim.nameOf τ (F.val v) = Prim.nameOf σ v := by
+  unfold Prim.nameOf; rw [codePointsVal_both h hR both]
+
+theorem canonicalValue_both (h : Fills M F R) (hR : R σ τ) (both : F.both = true) (p v : Value M) :
+    Prim.canonicalValue τ (F.val p) (F.val v) = Prim.canonicalValue σ p v := by
+  unfold Prim.canonicalValue; rw [nameOf_both h hR both, nameOf_both h hR both]
+
 theorem canonicalValue_sound (h : Fills M F R) (hR : R σ τ) {p v : Value M} {c : Name} (hc : Prim.canonicalValue σ p v = some c) :
     Prim.canonicalValue τ (F.val p) (F.val v) = some c := by
   unfold Prim.canonicalValue at hc ⊢
@@ -74,7 +95,7 @@ theorem charSet : Follows (M := M) Prim.charSet := by
     simp only [List.map_cons, List.map_nil, Filling.val, h.elems r hR]
     split
     · next hA => rw [charSetOf_sound h hR hA]; exact .ok hR
-    · exact .fail
+    · next hn => exact .fail fun both => by rw [charSetOf_both h hR both, hn]; failed
   · exact .fail
 
 theorem onlyElement : Follows (M := M) Prim.onlyElement := by
@@ -119,7 +140,7 @@ theorem canonicalPropertyValue : Follows (M := M) Prim.canonicalPropertyValue :=
   · simp only [List.map_cons, List.map_nil]
     split
     · next hc => rw [canonicalValue_sound h hR hc]; exact .ok hR
-    · exact .fail
+    · next hn => exact .fail fun both => by rw [canonicalValue_both h hR both, hn]; failed
   · exact .fail
 
 theorem charactersWithProperty : Follows (M := M) Prim.charactersWithProperty := by
@@ -134,7 +155,12 @@ theorem charactersWithProperty : Follows (M := M) Prim.charactersWithProperty :=
       split
       · exact .ok hR
       · exact .fail
-    · exact .fail
+    · next hn =>
+      refine .fail fun both => ?_
+      rw [nameOf_both h hR both, canonicalValue_both h hR both]
+      split
+      · next h₁ h₂ => exact absurd h₂ (hn _ _ h₁)
+      · failed
   · exact .fail
 
 theorem elementsWithProperty : Follows (M := M) Prim.elementsWithProperty := by
@@ -149,7 +175,7 @@ theorem elementsWithProperty : Follows (M := M) Prim.elementsWithProperty := by
       split
       · exact .ok hR
       · exact .fail
-    · exact .fail
+    · next hn => exact .fail fun both => by rw [nameOf_both h hR both, hn]; failed
   · exact .fail
 
 theorem characterIndex : Follows (M := M) Prim.characterIndex := by
@@ -159,7 +185,7 @@ theorem characterIndex : Follows (M := M) Prim.characterIndex := by
   · next r unit =>
     simp only [List.map_cons, List.map_nil, Filling.val, Prim.indexIn, charactersOf, h.elems r hR]
     cases hn : natsOf (M.elems σ r) with
-    | none => exact .fail
+    | none => exact .fail fun both => by rw [natsOf_both both, hn]; failed
     | some cs => rw [natsOf_sound hn]; exact .ok hR
   · exact .fail
 
@@ -169,7 +195,7 @@ theorem closest : Follows (M := M) Prim.closest := by
   split
   · next r t n =>
     simp only [List.map_cons, List.map_nil, Filling.val, h.elems r hR]
-    rcases names_or (F := F) (M.elems σ r) with e | e <;> rw [e]
+    rcases names_or (F := F) (M.elems σ r) with e | ⟨nb, e⟩ <;> rw [e]
     · split
       · exact closestOf_alike h hR _ t n
       · exact .fail
