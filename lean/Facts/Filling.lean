@@ -66,6 +66,16 @@ structure Thing (S : Sorts) where
 /-- A value as such a one, if it is one. -/
 def thing? (v : Val S) : Option (Thing S) := if h : isThing v = true then some ⟨v, h⟩ else none
 
+/-- Whether a property key is one of some names. No Symbol is. -/
+def isNamed {S : Sorts} (names : S.Str → Bool) : Key S → Bool
+  | .str s => names s
+  | .sym _ => false
+
+theorem isNamed_none {S : Sorts} {names : S.Str → Bool} (h : ∀ s, names s = false) (k : Key S) : isNamed names k = false := by
+  cases k with
+  | str s => exact h s
+  | sym => rfl
+
 /-- What the unknowns are, and where the cells are. A Symbol is an unknown when `unknown` says what it is: a value of the language, since that is all
 that a program can get from outside, and what a property or a variable can have. `marks` says it of the marks, which can be anything that is there. -/
 structure Filling (S : Sorts) where
@@ -73,13 +83,24 @@ structure Filling (S : Sorts) where
   addr_inj : ∀ {a b}, addr a = addr b → a = b
   unknown : Ref → Option (LanguageValue S)
   marks : Nat → Option (Thing S) := fun _ => none
+  /-- The names of which the store with unknowns says nothing, for the cell at each address: the real one can have a property or a binding with such a name, or none, whatever the store
+  with unknowns has there. So the global objects of two programs with other variables are one object, as long as no step asks for these. -/
+  unsaid : Ref → S.Str → Bool := fun _ _ => false
   /-- Whether both runs have to fail alike, too, whatever the reason is. That can only be asked where nothing is an unknown, and then it holds (`Facts.Relate.step_related`). -/
   both : Bool := false
-  pure : both = true → (∀ r, unknown r = none) ∧ ∀ r, marks r = none := by exact nofun
+  pure : both = true → (∀ r, unknown r = none) ∧ (∀ r, marks r = none) ∧ ∀ r s, unsaid r s = false := by exact nofun
 
 namespace Filling
 
 variable (F : Filling S)
+
+/-- The same filling, where nothing is said of some more names. -/
+def silent (names : Ref → S.Str → Bool) : Filling S where
+  addr := F.addr
+  addr_inj := F.addr_inj
+  unknown := F.unknown
+  marks := F.marks
+  unsaid r s := F.unsaid r s || names r s
 
 /-- What a real number stands for, when it is the mark of an unknown. -/
 def behind (x : RealTerm) : Option (Thing S) := (marked x).bind F.marks
@@ -90,10 +111,11 @@ def isUnknown : Val S → Bool
   | .real x => (F.behind x).isSome
   | _ => false
 
-/-- Nothing is an unknown: the cells are at other addresses, and that is all. -/
+/-- Nothing is an unknown, and the store says everything: the cells are at other addresses, and that is all. -/
 structure Pure : Prop where
   unknown : ∀ r, F.unknown r = none
   marks : ∀ r, F.marks r = none
+  unsaid : ∀ r s, F.unsaid r s = false
 
 mutual
 /-- A value with its unknowns filled in. -/
@@ -134,6 +156,18 @@ end
 theorem vals_eq : ∀ vs : List (Val S), F.vals vs = vs.map F.val
   | [] => rfl
   | v :: vs => by rw [vals, vals_eq vs, List.map_cons]
+
+mutual
+theorem silent_val (names : Ref → S.Str → Bool) : ∀ v : Val S, (F.silent names).val v = F.val v
+  | .completion _ v w => by simp only [val, silent_val names v, silent_val names w]
+  | .closure _ vs | .rest vs => by simp only [val, silent_vals names vs]
+  | .prop _ k => by simp only [val, silent_val names k]; rfl
+  | .sym _ | .real _ | .undefined | .null | .bool _ | .str _ | .num _ | .big _ | .obj _ | .math _ | .enum _ | .list _ | .record _ | .alg _ | .node _ _ | .text _
+  | .charSet _ | .interval _ _ _ | .absent => rfl
+theorem silent_vals (names : Ref → S.Str → Bool) : ∀ vs : List (Val S), (F.silent names).vals vs = F.vals vs
+  | [] => rfl
+  | v :: vs => by simp only [vals, silent_val names v, silent_vals names vs]
+end
 
 theorem isUnknown_sym {r : Ref} : F.isUnknown (.sym r) = false ↔ F.unknown r = none := by
   simp only [isUnknown, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none]
@@ -180,7 +214,7 @@ theorem both_behind (h : F.both = true) (x : RealTerm) : F.behind x = none := by
   unfold behind
   cases marked x with
   | none => rfl
-  | some r => exact (F.pure h).2 r
+  | some r => exact (F.pure h).2.1 r
 
 theorem both_real (h : F.both = true) (x : RealTerm) : F.val (.real x) = .real x := F.val_real (F.both_behind h x)
 

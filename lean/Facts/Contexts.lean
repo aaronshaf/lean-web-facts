@@ -169,14 +169,32 @@ theorem emptyCell_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : ∀ {cs
       rcases hF.real_cases (x := x) (by simpa only [Bool.not_eq_true'] using hc) with e | ⟨_, e⟩ <;> rw [List.map_cons, e] <;> exact ih
     | _ => exact ih
 
+/-- Whether the store says something of the binding. -/
+def saysBinding : Check M := fun K _ args _ => match args with
+  | [.record env, .str n] => K.saysOf env n
+  | _ => true
+
 namespace Prims
 
-theorem indirection : Follows (M := M) Prim.indirection := by
-  intro F R h E σ τ hR args hk
+theorem boundValue : CarriesIf (M := M) saysBinding Prim.boundValue := by
+  intro F K R h hF E σ τ hR args hc hs
+  unfold Prim.boundValue
+  split
+  · next env n =>
+    simp only [List.map_cons, List.map_nil, Filling.val, h.binding env n hR (hF.saysOf hs)]
+    cases M.binding σ env n with
+    | none => exact .fail
+    | some b => cases b with
+      | direct v m s d => exact .ok (to := F.val) (a := v.val) hR
+      | _ => exact .fail
+  · exact .fail
+
+theorem indirection : CarriesIf (M := M) saysBinding Prim.indirection := by
+  intro F K R h hF E σ τ hR args hc hs
   unfold Prim.indirection
   split
   · next env n =>
-    simp only [List.map_cons, List.map_nil, Filling.val, h.binding env n hR]
+    simp only [List.map_cons, List.map_nil, Filling.val, h.binding env n hR (hF.saysOf hs)]
     cases M.binding σ env n with
     | none => exact .fail
     | some b => cases b with

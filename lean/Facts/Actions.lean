@@ -22,10 +22,12 @@ def Knowledge.knowsAttributes (K : Knowledge M.toSorts) (σ : M.Store) : Value M
   | .record d => [n%"Writable", n%"Enumerable", n%"Configurable"].all fun f => K.hasKind (M.field σ d f)
   | _ => true
 
-/-- Whether what an action looks at is known: the key of a property, its attributes, and each element of a List in which it looks for a value, up to the one that is the same; how many
+/-- Whether what an action looks at is known: the key of a property, its attributes, whether there is such a property or binding, and each element of a List in which it looks for a value, up to the one that is the same; how many
 execution contexts there are; and where an event of the memory has its place, and which bytes it touches. -/
 def Knowledge.clearFor (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) (cx : List Ref) : Action → List (Value M) → Bool
-  | .createDataProperty, k :: more | .createAccessorProperty, k :: more | .replaceWithData, k :: more | .setAttributes, k :: more => K.clear k && more.all (K.knowsAttributes σ)
+  | .createDataProperty, k :: more | .createAccessorProperty, k :: more | .replaceWithData, k :: more => K.clear k && more.all (K.knowsAttributes σ)
+  | .setAttributes, [k, .obj o, .record d] => K.clear k && K.saysKey o k && K.knowsAttributes σ (.record d)
+  | .setBoundValue, .record env :: .str n :: _ | .recordInitialized, .record env :: .str n :: _ => K.saysOf env n
   | .replaceWithAccessor, k :: _ | .removeOwnProperty, k :: _ => K.clear k
   | .remove, v :: .list r :: more | .replace, v :: .list r :: _ :: more => (K.amongIn (!more.isEmpty) v (M.elems σ r)).isSome
   | .pushContext, _ | .restoreContext, _ | .removeContext, _ | .discardResources, _ => K.clearDepth σ cx
@@ -59,6 +61,7 @@ theorem clearFor_nothing (E : Env M) (σ : M.Store) (cx : List Ref) (a : Action)
     | exact depth
     | exact amongIn_nothing _ _ _
     | (rw [clear_none, List.all_eq_true.2 fun v _ => attributes v]; rfl)
+    | (rw [clear_none, saysKey_nothing, attributes]; rfl)
     | (split <;> first | rfl | exact clearAdd_nothing _ _ _ _ | (rw [clear_none, clearEvent_nothing]; rfl))
 
 /-! ## Property Descriptors -/
@@ -470,13 +473,13 @@ theorem setAttributes : ActsAlike (M := M) .setAttributes := by
   intro F K R h hF E σ τ hR vs cx hk
   act_cases 6
   next k o d =>
-  obtain ⟨hk, ha⟩ := Bool.and_eq_true_iff.1 (show (K.clear k && [.obj o, .record d].all (K.knowsAttributes σ)) = true from hk)
-  have ha := List.all_eq_true.1 ha (.record d) (.tail _ (.head _))
+  obtain ⟨hk, ha⟩ := Bool.and_eq_true_iff.1 (show (K.clear k && K.saysKey o k && K.knowsAttributes σ (.record d)) = true from hk)
+  obtain ⟨hk, hs⟩ := Bool.and_eq_true_iff.1 hk
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.setAttributes, hF.key? (v := k) hk]
-  cases k.key? with
+  cases hk' : k.key? with
   | none => exact .fail
   | some k =>
-    simp only [Option.map_some, h.prop o k hR]
+    simp only [Option.map_some, h.prop o k hR (hF.saysKey hs hk')]
     cases M.prop σ o k with
     | none => exact .fail
     | some p =>
@@ -531,10 +534,10 @@ theorem createImmutable : ActsAlike (M := M) .createImmutable := by
   next env n b => exact .ok (h.setBinding env n (.uninitialized false b false) hR)
 
 theorem setBoundValue : ActsAlike (M := M) .setBoundValue := by
-  rintro F K R h hF E σ τ hR vs cx -
+  intro F K R h hF E σ τ hR vs cx hk
   act_cases 6
   next env n x =>
-  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.setBoundValue, h.binding env n hR]
+  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.setBoundValue, h.binding env n hR (hF.saysOf hk)]
   cases hx : x.language? with
   | none => cases M.binding σ env n with
     | none => exact .fail
@@ -547,10 +550,10 @@ theorem setBoundValue : ActsAlike (M := M) .setBoundValue := by
       | indirect a b => exact .fail
 
 theorem recordInitialized : ActsAlike (M := M) .recordInitialized := by
-  rintro F K R h hF E σ τ hR vs cx -
+  intro F K R h hF E σ τ hR vs cx hk
   act_cases
   next env n =>
-  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.recordInitialized, h.binding env n hR]
+  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.recordInitialized, h.binding env n hR (hF.saysOf hk)]
   cases M.binding σ env n with
   | none => exact .fail
   | some b => cases b <;> first | exact .fail | exact .ok hR

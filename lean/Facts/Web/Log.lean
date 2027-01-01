@@ -22,10 +22,11 @@ def Outside.reported (o : Outside) (step : Nat) (kind : Host.ErrorKind) (name me
 
 /-! ## What is read of something that was thrown -/
 
-/-- Whether the value of a property is no unknown, wherever it stands in the prototype chain, and it is known of each [[Prototype]] what kind of value it is (`Web.read`). -/
+/-- Whether the value of a property is no unknown, wherever it stands in the prototype chain, and it is known of each object on the way if it has the property, and of each [[Prototype]]
+what kind of value it is (`Web.read`). -/
 def Knowledge.knowsRead (K : Knowledge M.toSorts) (σ : M.Store) (key : Utf16) : (fuel : Nat) → Ref → Bool
   | 0, _ => true
-  | fuel + 1, o => match M.prop σ o (.str (M.strLit key)) with
+  | fuel + 1, o => K.saysOf o (M.strLit key) && match M.prop σ o (.str (M.strLit key)) with
     | some (.data v _ _ _) => (K.of v.val).isNone
     | some (.accessor ..) => true
     | none => match M.field σ o n%"Prototype" with
@@ -54,9 +55,10 @@ theorem read_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (key : Utf16) 
     Web.read τ key fuel (F.addr o) = Web.read σ key fuel o
   | 0, _, _ => rfl
   | fuel + 1, o, hk => by
-    have hp : M.prop τ (F.addr o) (.str (M.strLit key)) = (M.prop σ o (.str (M.strLit key))).map F.property := h.prop o (.str (M.strLit key)) hR
     have ih := read_eq h hF hR key fuel
     unfold Knowledge.knowsRead at hk
+    obtain ⟨says, hk⟩ := Bool.and_eq_true_iff.1 hk
+    have hp : M.prop τ (F.addr o) (.str (M.strLit key)) = (M.prop σ o (.str (M.strLit key))).map F.property := h.prop o (.str (M.strLit key)) hR (hF.saysOf says)
     show readAt (Web.read τ key fuel) _ _ _ = readAt (Web.read σ key fuel) _ _ _
     rw [hp, h.field o _ hR, h.field o _ hR]
     by_cases ha : M.field σ o n%"ProxyTarget" = .absent

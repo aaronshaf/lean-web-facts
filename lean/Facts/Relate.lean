@@ -36,21 +36,21 @@ theorem fills_same : Fills M Filling.same Eq where
   field r f h := by rw [h, Filling.same_val]; rfl
   fields r h := by rw [h, fields_same]; rfl
   elems r h := by rw [h, Filling.same_map]; rfl
-  prop r k h := by
+  prop r k h _ := by
     rw [h, Filling.same_key]
     show M.prop _ r k = _
     cases M.prop _ r k with
     | none => rfl
     | some p => exact congrArg some (Filling.same_property p).symm
-  propKeys r h := by rw [h, map_same Filling.same_key]; rfl
-  props r h := by rw [h, map_same fun p => by rw [Filling.same_key, Filling.same_property]]; rfl
-  binding r n h := by
+  propKeys r h _ := by rw [h, map_same Filling.same_key]; rfl
+  props r h _ := by rw [h, map_same fun p => by rw [Filling.same_key, Filling.same_property]]; rfl
+  binding r n h _ := by
     rw [h]
     show M.binding _ r n = _
     cases M.binding _ r n with
     | none => rfl
     | some b => exact congrArg some (Filling.same_binding b).symm
-  bindings r h := by rw [h, map_same fun p => by rw [Filling.same_binding]]; rfl
+  bindings r h _ := by rw [h, map_same fun p => by rw [Filling.same_binding]]; rfl
   suspended r h := by rw [h, map_same Filling.same_frame]; rfl
   alloc_ref k fs h := by rw [h, fields_same]; rfl
   alloc k fs h := by rw [h, fields_same]
@@ -157,7 +157,7 @@ def elsewhere (addr : Ref → Ref) (inj : ∀ {a b}, addr a = addr b → a = b) 
   addr_inj := inj
   unknown _ := none
   both := true
-  pure _ := ⟨fun _ => rfl, fun _ => rfl⟩
+  pure _ := ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl⟩
 
 /-- Of two lists of choices, each one stands for the other. -/
 inductive Paired {A B : Type} (to : A → B → Prop) : List A → List B → Prop where

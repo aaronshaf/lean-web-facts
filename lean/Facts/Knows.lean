@@ -41,12 +41,14 @@ theorem OfMark.isIn_mono {n m r : Nat} (hn : n ≤ m) {o : OfMark} (h : o.isIn n
   | integer => rfl
 
 /-- What is known of the unknowns: the shape of each, and which of them is the value that an operation gives for some others. `marks` says it of the marks: of one that
-nobody speaks of, nothing is known. The last three only help to find things again, so nobody has to trust them: `origin` says which operation an unknown is the value of, for which arguments,
+nobody speaks of, nothing is known. `unsaid` has the names of the properties and bindings of which the store says nothing, for the cell at each address that has any: a step that looks for
+one of these is refused. The last three only help to find things again, so nobody has to trust them: `origin` says which operation an unknown is the value of, for which arguments,
 `is` which Number or String it is, where the answer to a question said so, and `near` which integers it was compared with last: one that is not greater, and one that is greater. -/
 structure Knowledge (S : Sorts) where
   shape : Ref → Option Shape
   make : Op → List (Val S) → Option (Val S)
   marks : Nat → OfMark := fun _ => .anything
+  unsaid : Ref → Option (S.Str → Bool) := fun _ => none
   origin : Ref → Option (Op × List (Val S)) := fun _ => none
   is : Ref → Option (Val S) := fun _ => none
   near : Val S → Option Int × Option Int := fun _ => (none, none)
@@ -59,6 +61,20 @@ def Knowledge.ofReal {S : Sorts} (K : Knowledge S) (x : RealTerm) : OfMark :=
   match marked x with
   | some r => K.marks r
   | none => .unused
+
+/-- Whether the store says if the cell at an address has a property or a binding with this name, and which. -/
+def Knowledge.saysOf {S : Sorts} (K : Knowledge S) (r : Ref) (s : S.Str) : Bool :=
+  match K.unsaid r with
+  | some names => !names s
+  | none => true
+
+/-- The same of a property key. -/
+def Knowledge.saysKey {S : Sorts} (K : Knowledge S) (r : Ref) : Val S → Bool
+  | .str s => K.saysOf r s
+  | _ => true
+
+/-- Whether the store says it of every name. -/
+def Knowledge.saysAll {S : Sorts} (K : Knowledge S) (r : Ref) : Bool := (K.unsaid r).isNone
 
 mutual
 /-- Whether no unknown is in a value. -/
@@ -182,14 +198,31 @@ structure Filling.Knows (F : Filling M.toSorts) (K : Knowledge M.toSorts) : Prop
   has : ∀ r s, K.shape r = some s → ∃ w, F.unknown r = some w ∧ s.Has (M := M) w.val
   made : ∀ op vs v w, K.make op vs = some v → op.value (vs.map F.val) = some w → F.val v = w
   marks : ∀ r, (K.marks r).Says (F.marks r) := by exact fun _ => trivial
+  unsaid : ∀ r s, F.unsaid r s = true → K.saysOf r s = false := by exact nofun
   both : F.both = true → K = .nothing := by exact nofun
 
 variable {F : Filling M.toSorts} {K : Knowledge M.toSorts}
 
-theorem Filling.Pure.knows (hF : F.Pure) : F.Knows Knowledge.nothing := ⟨fun r _ => hF.unknown r, fun _ _ h => (by cases h), fun _ _ _ _ h => (by cases h), hF.marks, fun _ => rfl⟩
+theorem Filling.Pure.knows (hF : F.Pure) : F.Knows Knowledge.nothing := ⟨fun r _ => hF.unknown r, fun _ _ h => (by cases h), fun _ _ _ _ h => (by cases h), hF.marks,
+  fun r s h => (by rw [hF.unsaid] at h; cases h), fun _ => rfl⟩
 
 /-- Where both runs have to fail alike, nothing is unknown. -/
-theorem Filling.both_knows (h : F.both = true) : F.Knows Knowledge.nothing := Filling.Pure.knows ⟨(F.pure h).1, (F.pure h).2⟩
+theorem Filling.both_knows (h : F.both = true) : F.Knows Knowledge.nothing := Filling.Pure.knows ⟨(F.pure h).1, (F.pure h).2.1, (F.pure h).2.2⟩
+
+/-! ## What the store says -/
+
+theorem Filling.Knows.saysOf (hF : F.Knows K) {r : Ref} {s : M.Str} (h : K.saysOf r s = true) : F.unsaid r s = false := by
+  cases hb : F.unsaid r s with
+  | false => rfl
+  | true => rw [hF.unsaid r s hb] at h; cases h
+
+theorem Filling.Knows.saysKey (hF : F.Knows K) {r : Ref} {v : Value M} (h : K.saysKey r v = true) {k : Key M.toSorts} (hk : v.key? = some k) : isNamed (F.unsaid r) k = false := by
+  cases v <;> cases hk <;> first | rfl | exact hF.saysOf h
+
+theorem Filling.Knows.saysAll (hF : F.Knows K) {r : Ref} (h : K.saysAll r = true) (s : M.Str) : F.unsaid r s = false :=
+  hF.saysOf (by rw [Knowledge.saysOf, Option.isNone_iff_eq_none.1 h])
+
+theorem saysKey_nothing {S : Sorts} (r : Ref) (v : Val S) : (Knowledge.nothing : Knowledge S).saysKey r v = true := by cases v <;> rfl
 
 mutual
 theorem clear_none {S : Sorts} : ∀ v : Val S, (Knowledge.nothing : Knowledge S).clear v = true

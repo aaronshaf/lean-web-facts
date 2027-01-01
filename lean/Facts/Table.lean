@@ -59,44 +59,46 @@ theorem addr_inj {t : Table} {size : Nat} (h : t.goesBack size = true) {a b : Na
     | some s' => have hs' := (goesBack_spec h hb).1; rw [addr_of hb] at e; omega
     | none => obtain ⟨hb', eb⟩ := addr_after (size := size) hb; rw [eb] at e; omega
 
-/-- The filling of a table, with what the unknowns are, and what the marks hide. -/
-def filling (t : Table) (size : Nat) (h : t.goesBack size = true) (unknown : Ref → Option (LanguageValue sorts)) (marks : Nat → Option (Thing sorts) := fun _ => none) :
-    Filling sorts where
+/-- The filling of a table, with what the unknowns are, what the marks hide, and the names of which nothing is said. -/
+def filling (t : Table) (size : Nat) (h : t.goesBack size = true) (unknown : Ref → Option (LanguageValue sorts)) (marks : Nat → Option (Thing sorts) := fun _ => none)
+    (unsaid : Ref → Text → Bool := fun _ _ => false) : Filling sorts where
   addr := t.addr size
   addr_inj := addr_inj h
   unknown := unknown
   marks := marks
+  unsaid := unsaid
 
 end Table
 
-def cellFits (F : Filling sorts) (c d : Cell) : Bool :=
+/-- Whether a cell is the one at `r` with its unknowns filled in. -/
+def cellFits (F : Filling sorts) (r : Ref) (c d : Cell) : Bool :=
   decide (d.kind = c.kind) && decide (d.fields = F.fields c.fields) && decide (d.elems.toList = c.elems.toList.map F.val) &&
-    decide (d.props.toList = c.props.toList.map fun p => (F.key p.1, F.property p.2)) &&
-    decide (d.bindings.toList = c.bindings.toList.map fun p => (p.1, F.binding p.2)) && decide (d.suspended = c.suspended.map F.frame)
+    decide (others (isNamed (F.unsaid r)) d.props.toList = (others (isNamed (F.unsaid r)) c.props.toList).map fun p => (F.key p.1, F.property p.2)) &&
+    decide (others (F.unsaid r) d.bindings.toList = (others (F.unsaid r) c.bindings.toList).map fun p => (p.1, F.binding p.2)) && decide (d.suspended = c.suspended.map F.frame)
 
-theorem cellFits_spec {F : Filling sorts} {c d : Cell} (h : cellFits F c d = true) : CellFilled F c d := by
+theorem cellFits_spec {F : Filling sorts} {r : Ref} {c d : Cell} (h : cellFits F r c d = true) : CellFilled F r c d := by
   simp only [cellFits, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨hk, hf⟩, he⟩, hp⟩, hb⟩, hs⟩ := h
   exact ⟨hk, hf, he, hp, hb, hs⟩
 
 /-- Whether what is at an address fits. -/
-def atFits (F : Filling sorts) : Option Cell → Option Cell → Bool
+def atFits (F : Filling sorts) (r : Ref) : Option Cell → Option Cell → Bool
   | none, none => true
-  | some c, some d => cellFits F c d
+  | some c, some d => cellFits F r c d
   | _, _ => false
 
-theorem atFits_spec {F : Filling sorts} : ∀ {c d : Option Cell}, atFits F c d = true → AtFilled F c d
+theorem atFits_spec {F : Filling sorts} {r : Ref} : ∀ {c d : Option Cell}, atFits F r c d = true → AtFilled F r c d
   | none, none, _ => .none
   | some _, some _, h => .some (cellFits_spec h)
   | none, some _, h => by cases h
   | some _, none, h => by cases h
 
 /-- Whether each cell of `σ` is in `τ` where `F` says. -/
-def storeFits (F : Filling sorts) (σ τ : Store) : Bool := (List.range σ.size).all fun r => atFits F (σ.cell? r) (τ.cell? (F.addr r))
+def storeFits (F : Filling sorts) (σ τ : Store) : Bool := (List.range σ.size).all fun r => atFits F r (σ.cell? r) (τ.cell? (F.addr r))
 
 theorem storeFits_spec {t : Table} {σ τ : Store} (hs : t.to.size = σ.size) (h : t.goesBack τ.size = true) {u : Ref → Option (LanguageValue sorts)}
-    {m : Nat → Option (Thing sorts)} (hf : storeFits (t.filling τ.size h u m) σ τ = true) : Filled (t.filling τ.size h u m) σ τ := by
-  have next (k : Nat) : (t.filling τ.size h u m).addr (σ.size + k) = τ.size + k := by
+    {m : Nat → Option (Thing sorts)} {n : Ref → Text → Bool} (hf : storeFits (t.filling τ.size h u m n) σ τ = true) : Filled (t.filling τ.size h u m n) σ τ := by
+  have next (k : Nat) : (t.filling τ.size h u m n).addr (σ.size + k) = τ.size + k := by
     have e := (Table.addr_after (t := t) (size := τ.size) (r := σ.size + k) (Array.getElem?_eq_none_iff.2 (by omega))).2
     show t.addr τ.size (σ.size + k) = τ.size + k
     rw [e]; omega

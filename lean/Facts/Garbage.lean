@@ -170,9 +170,9 @@ def Knowledge.seesFrame (K : Knowledge M.toSorts) : Frame M.toSorts → Bool
   | .alg _ _ L _ => K.seesAll L.toList
   | .resumed .. => true
 
-/-- Whether all addresses that something at an address keeps alive are known, and whether it is another agent's. -/
+/-- Whether all addresses that something at an address keeps alive are known, and whether it is another agent's. They aren't where the store doesn't say which properties there are. -/
 def Knowledge.seesKept (K : Knowledge M.toSorts) (home : Name) (σ : M.Store) (r : Ref) : Bool :=
-  K.sees (M.field σ r n%"AgentSignifier") && (Garbage.isForeign home σ r || (M.fields σ r).all K.seesField && K.seesElems σ r (M.length σ r) &&
+  K.sees (M.field σ r n%"AgentSignifier") && (Garbage.isForeign home σ r || K.saysAll r && (M.fields σ r).all K.seesField && K.seesElems σ r (M.length σ r) &&
     (M.props σ r).all (fun p => K.seesProperty p.2) && (M.bindings σ r).all (fun p => K.seesBinding p.2) && (M.suspended σ r).all K.seesFrame)
 
 theorem addFields_val (hF : F.Knows K) : ∀ {fs : List (Name × Value M)}, fs.all K.seesField = true → ∀ acc : List Ref,
@@ -264,8 +264,8 @@ theorem kept_val (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : Name)
   | false =>
     rw [hf, Bool.false_or] at hs
     simp only [Bool.and_eq_true] at hs
-    obtain ⟨⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩, h₅⟩ := hs
-    simp only [h.suspended r hR, addFrames_val hF h₅, h.bindings r hR, addBindings_val hF h₄, h.props r hR, addProps_val hF h₃, h.length r hR, addElems_val h hF hR r h₂,
+    obtain ⟨⟨⟨⟨⟨h₀, h₁⟩, h₂⟩, h₃⟩, h₄⟩, h₅⟩ := hs
+    simp only [h.suspended r hR, addFrames_val hF h₅, h.bindings r hR (hF.saysAll h₀), addBindings_val hF h₄, h.props r hR (hF.saysAll h₀), addProps_val hF h₃, h.length r hR, addElems_val h hF hR r h₂,
       h.fields r hR, addFields_val hF h₁]
 
 /-! ## Sets of addresses -/
@@ -514,7 +514,7 @@ theorem seesKept_nothing (home : Name) (r : Ref) : (Knowledge.nothing : Knowledg
   have bindings : ((M.bindings σ r).all fun p => (Knowledge.nothing : Knowledge M.toSorts).seesBinding p.2) = true :=
     List.all_eq_true.2 fun p _ => by cases p.2 <;> simp only [Knowledge.seesBinding, sees_nothing]
   have frames : (M.suspended σ r).all (Knowledge.nothing : Knowledge M.toSorts).seesFrame = true := List.all_eq_true.2 fun f _ => seesFrame_nothing f
-  simp only [Knowledge.seesKept, sees_nothing, fields, seesElems_nothing, props, bindings, frames, Bool.and_self, Bool.or_true]
+  simp only [Knowledge.seesKept, sees_nothing, show (Knowledge.nothing : Knowledge M.toSorts).saysAll r = true from rfl, fields, seesElems_nothing, props, bindings, frames, Bool.and_self, Bool.or_true]
 
 theorem seesEntries_nothing (r : Ref) : (Knowledge.nothing : Knowledge M.toSorts).seesEntries σ r = true := by
   unfold Knowledge.seesEntries

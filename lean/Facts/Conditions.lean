@@ -112,23 +112,33 @@ macro "by_arguments" : tactic => `(tactic| by_arguments 12)
 
 /-! ## Questions about bindings, properties and fields -/
 
-theorem bindingIs_same (h : Fills M F R) (hR : R σ τ) {f : Binding M.toSorts → Bool} (hf : ∀ b, f (F.binding b) = f b) (vs : List (Value M)) :
-    SameAnswer F (bindingIs f vs σ) (bindingIs f (vs.map F.val) τ) := by
-  have there (env : Ref) (n : M.Str) : SameAnswer F (match M.binding σ env n with | some b => .ok (f b) | none => .error (.stuck n%"no such binding"))
+/-- Whether the store says something of a binding, for an Environment Record and a name. -/
+def Knowledge.saysBinding (K : Knowledge M.toSorts) : List (Value M) → Bool
+  | [.str n, .record env] | [.record env, .str n] => K.saysOf env n
+  | _ => true
+
+theorem bindingIs_same (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {f : Binding M.toSorts → Bool} (hf : ∀ b, f (F.binding b) = f b) (vs : List (Value M))
+    (hs : K.saysBinding vs = true) : SameAnswer F (bindingIs f vs σ) (bindingIs f (vs.map F.val) τ) := by
+  have there (env : Ref) (n : M.Str) (hs : K.saysOf env n = true) : SameAnswer F (match M.binding σ env n with | some b => .ok (f b) | none => .error (.stuck n%"no such binding"))
       (match M.binding τ (F.addr env) n with | some b => .ok (f b) | none => .error (.stuck n%"no such binding")) := by
-    rw [h.binding env n hR]
+    rw [h.binding env n hR (hF.saysOf hs)]
     cases M.binding σ env n with
     | none => exact .of_eq rfl
     | some b => exact .of_eq (congrArg Except.ok (hf b))
   by_arguments
-  all_goals exact there _ _
+  all_goals exact there _ _ hs
+
+/-- Whether the store says something of a property. -/
+def Knowledge.saysProperties (K : Knowledge M.toSorts) : List (Value M) → Bool
+  | [.prop o k] => K.saysKey o k
+  | _ => true
 
 theorem propertyIs_same (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {f : Property M.toSorts → Bool} (hf : ∀ p, f (F.property p) = f p) {vs : List (Value M)}
-    (hc : K.clears vs = true) : SameAnswer F (propertyIs f vs σ) (propertyIs f (vs.map F.val) τ) := by
+    (hc : K.clears vs = true) (hs : K.saysProperties vs = true) : SameAnswer F (propertyIs f vs σ) (propertyIs f (vs.map F.val) τ) := by
   by_arguments 3
   next o k =>
   show SameAnswer F _ (match Prim.propertyOf τ (F.addr o) (F.val k) with | some p => .ok (f p) | none => .error (.stuck n%"no such property"))
-  rw [propertyOf_eq h hF hR o (show K.clear k = true from (K.clears_cons hc).1)]
+  rw [propertyOf_eq h hF hR o (show K.clear k = true from (K.clears_cons hc).1) hs]
   show SameAnswer F (match Prim.propertyOf σ o k with | some p => .ok (f p) | none => .error (.stuck n%"no such property")) _
   cases Prim.propertyOf σ o k with
   | none => exact .of_eq rfl
@@ -166,13 +176,13 @@ theorem hasField_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {r : Ref} 
 theorem isFullyPopulated_eq (h : Fills M F R) (hR : R σ τ) (d : Ref) : isFullyPopulated τ (F.addr d) = isFullyPopulated σ d := by
   simp only [isFullyPopulated, h.field d _ hR, isThere_eq]
 
-theorem allConfigurable_eq (h : Fills M F R) (hR : R σ τ) (o : Ref) : ∀ ks : List (Key M.toSorts), allConfigurable τ (F.addr o) (ks.map F.key) = allConfigurable σ o ks
+theorem allConfigurable_eq (h : Fills M F R) (hR : R σ τ) (o : Ref) (hs : ∀ s, F.unsaid o s = false) : ∀ ks : List (Key M.toSorts), allConfigurable τ (F.addr o) (ks.map F.key) = allConfigurable σ o ks
   | [] => rfl
   | k :: ks => by
-    simp only [List.map_cons, allConfigurable, h.prop o k hR]
+    simp only [List.map_cons, allConfigurable, h.prop o k hR (isNamed_none hs k)]
     cases M.prop σ o k with
     | none => rfl
-    | some p => simp only [Option.map_some, allConfigurable_eq h hR o ks]; cases p <;> rfl
+    | some p => simp only [Option.map_some, allConfigurable_eq h hR o hs ks]; cases p <;> rfl
 
 theorem fieldName_eq (hF : F.Knows K) {n : Value M} (hn : K.clear n = true) : Prim.fieldName (F.val n) = Prim.fieldName n := by
   cases n with
@@ -524,13 +534,17 @@ def Knowledge.clearBehind (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) :
   | .isForCatchClause, [.record _] => E.callers.all fun f => !K.isHidden (aliasOf E.prog n%"catchEnv" f)
   | .isIntrinsicName, [.str _] => K.knowsIntrinsics E σ
   | .keepsPrefix, [.obj f] => !K.isHidden (M.field σ f n%"Behaviour")
+  | .isUninitialized, vs | .isMutable, vs | .isStrictBinding, vs | .isDeletable, vs | .isIndirect, vs | .hasBinding, vs => K.saysBinding vs
+  | .isDataProperty, vs | .isAccessorProperty, vs => K.saysProperties vs
+  | .hasOwnProperty, [.obj o, k] => K.saysKey o k
+  | .hasNoOwnProperties, [.obj o] | .allConfigurable, [.obj o] => K.saysAll o
   | _, _ => true
 
 /-- What a predicate says of an unknown, when that is known: whether an object has a property with that name, whether a Number is finite, how a String begins, and that the text of a
 Number has no other characters than such texts have. -/
 def Knowledge.asksUnknown (K : Knowledge M.toSorts) (σ : M.Store) (p : Pred) (vs : List (Value M)) : Told M.toSorts Bool :=
   match p, vs with
-  | .hasOwnProperty, [.obj o, v] => match K.isText v with
+  | .hasOwnProperty, [.obj o, v] => match K.isText v && K.saysAll o with
     | true => K.isKey v (M.propKeys σ o)
     | false => .error none
   | .isFinite, [v] => match K.isNumber v with
@@ -647,10 +661,6 @@ theorem isForCatchClause (hF : F.Knows K) (hs : K.clearBehind E σ .isForCatchCl
 variable (h : Fills M F R) (hR : R σ τ)
 include h hR
 
-theorem hasBinding : AsksAlike F E σ τ .hasBinding vs := by
-  by_arguments
-  next env n => exact .of_eq (congrArg Except.ok (show (M.binding τ (F.addr env) n).isSome = (M.binding σ env n).isSome by rw [h.binding env n hR, Option.isSome_map]))
-
 theorem isFullyPopulated : AsksAlike F E σ τ .isFullyPopulated vs := by
   by_arguments
   exact .of_eq (congrArg Except.ok (isFullyPopulated_eq h hR _))
@@ -747,20 +757,26 @@ theorem hasSlotsOf : AsksAlike F E σ τ .hasSlotsOf vs := by
   simp only [h.field r _ hR, isThere_eq]
   exact .of_eq rfl
 
-theorem hasNoOwnProperties : AsksAlike F E σ τ .hasNoOwnProperties vs := by
-  by_arguments
-  next r => exact .of_eq (congrArg Except.ok (show (M.propKeys τ (F.addr r)).isEmpty = (M.propKeys σ r).isEmpty by rw [h.propKeys r hR, List.isEmpty_map]))
+variable (hF : F.Knows K)
+include hF
 
-theorem allConfigurable : AsksAlike F E σ τ .allConfigurable vs := by
+theorem hasBinding (hs : K.clearBehind E σ .hasBinding vs = true) : AsksAlike F E σ τ .hasBinding vs := by
+  by_arguments
+  next env n =>
+    exact .of_eq (congrArg Except.ok (show (M.binding τ (F.addr env) n).isSome = (M.binding σ env n).isSome by rw [h.binding env n hR (hF.saysOf hs), Option.isSome_map]))
+
+theorem hasNoOwnProperties (hs : K.clearBehind E σ .hasNoOwnProperties vs = true) : AsksAlike F E σ τ .hasNoOwnProperties vs := by
+  by_arguments
+  next r =>
+    exact .of_eq (congrArg Except.ok (show (M.propKeys τ (F.addr r)).isEmpty = (M.propKeys σ r).isEmpty by rw [h.propKeys r hR (hF.saysAll hs), List.isEmpty_map]))
+
+theorem allConfigurable (hs : K.clearBehind E σ .allConfigurable vs = true) : AsksAlike F E σ τ .allConfigurable vs := by
   by_arguments
   next r =>
   refine .of_eq (congrArg Except.ok ?_)
   show Machine.allConfigurable τ (F.addr r) (M.propKeys τ (F.addr r)) = _
-  rw [h.propKeys r hR]
-  exact allConfigurable_eq h hR r _
-
-variable (hF : F.Knows K)
-include hF
+  rw [h.propKeys r hR (hF.saysAll hs)]
+  exact allConfigurable_eq h hR r (hF.saysAll hs) _
 
 theorem hasDuplicates (hc : K.clearBehind E σ .hasDuplicates vs = true) : AsksAlike F E σ τ .hasDuplicates vs := by
   by_arguments
@@ -783,16 +799,16 @@ theorem hasNoFields (hs : K.clearBehind E σ .hasNoFields vs = true) : AsksAlike
   | error e => rfl
   | ok fs => exact congrArg Except.ok List.isEmpty_map
 
-theorem hasOwnProperty (hc : K.clears vs = true) : AsksAlike F E σ τ .hasOwnProperty vs := by
+theorem hasOwnProperty (hc : K.clears vs = true) (hs : K.clearBehind E σ .hasOwnProperty vs = true) : AsksAlike F E σ τ .hasOwnProperty vs := by
   by_arguments 4
   next o k =>
   refine .of_eq ?_
   show (match (F.val k).key? with | some k => .ok (M.prop τ (F.addr o) k).isSome | none => badTest : Except Fault Bool) =
     match k.key? with | some k => .ok (M.prop σ o k).isSome | none => badTest
   rw [hF.key? (K.clears_cons (K.clears_cons hc).2).1]
-  cases k.key? with
+  cases hk : k.key? with
   | none => rfl
-  | some k => exact congrArg Except.ok (show (M.prop τ (F.addr o) (F.key k)).isSome = (M.prop σ o k).isSome by rw [h.prop o k hR, Option.isSome_map])
+  | some k => exact congrArg Except.ok (show (M.prop τ (F.addr o) (F.key k)).isSome = (M.prop σ o k).isSome by rw [h.prop o k hR (hF.saysKey hs hk), Option.isSome_map])
 
 theorem hasFieldNamed (hc : K.clears vs = true) (hs : K.clearBehind E σ .hasFieldNamed vs = true) : AsksAlike F E σ τ .hasFieldNamed vs := by
   by_arguments 4
@@ -894,10 +910,11 @@ theorem asksUnknown_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {p :
   · next o v =>
     split at hb
     · next ht =>
+      obtain ⟨ht, says⟩ := Bool.and_eq_true_iff.1 ht
       obtain ⟨s, hs⟩ := isText_sound hF ht
       rw [List.map_cons, List.map_cons, List.map_nil, hs]
       show Except.ok (M.prop τ (F.addr o) (.str s)).isSome = _
-      rw [M.laws.prop_isSome, h.propKeys o hR, isKey_sound hF hs hb]
+      rw [M.laws.prop_isSome, h.propKeys o hR (hF.saysAll says), isKey_sound hF hs hb]
     · cases hb
   · next v =>
     split at hb
@@ -999,7 +1016,11 @@ theorem clearBehind_nothing (p : Pred) (vs : List (Value M)) : (Knowledge.nothin
   · exact List.all_eq_true.2 fun _ _ => by rw [isHidden_none]; rfl
   · exact knowsIntrinsics_nothing E σ
   · rw [isHidden_none]; rfl
-  · rfl
+  all_goals first
+    | rfl
+    | exact saysKey_nothing _ _
+    | (unfold Knowledge.saysBinding; split <;> rfl)
+    | (unfold Knowledge.saysProperties; split <;> first | exact saysKey_nothing _ _ | rfl)
 
 end
 
@@ -1033,9 +1054,9 @@ theorem Knowledge.asks_same (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (p
   | isDirectEval => exact Preds.isDirectEval vs hF hs
   | isBeingJoined => exact Preds.isBeingJoined vs hF hs
   | isForCatchClause => exact Preds.isForCatchClause vs hF hs
-  | isDataProperty | isAccessorProperty => exact propertyIs_same h hF hR (fun p => by cases p <;> rfl) hc
-  | isUninitialized | isMutable | isStrictBinding | isDeletable | isIndirect => exact bindingIs_same h hR (fun b => by cases b <;> rfl) vs
-  | hasBinding => exact Preds.hasBinding vs h hR
+  | isDataProperty | isAccessorProperty => exact propertyIs_same h hF hR (fun p => by cases p <;> rfl) hc hs
+  | isUninitialized | isMutable | isStrictBinding | isDeletable | isIndirect => exact bindingIs_same h hF hR (fun b => by cases b <;> rfl) vs hs
+  | hasBinding => exact Preds.hasBinding vs h hR hF hs
   | isFullyPopulated => exact Preds.isFullyPopulated vs h hR
   | isEmpty => exact Preds.isEmpty vs h hR
   | hasUseStrictDirective => exact Preds.hasUseStrictDirective vs h hR
@@ -1050,11 +1071,11 @@ theorem Knowledge.asks_same (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (p
   | isBodyOf => exact Preds.isBodyOf vs h hR
   | hasSlotNamed => exact Preds.hasSlotNamed vs h hR
   | hasSlotsOf => exact Preds.hasSlotsOf vs h hR
-  | hasNoOwnProperties => exact Preds.hasNoOwnProperties vs h hR
-  | allConfigurable => exact Preds.allConfigurable vs h hR
+  | hasNoOwnProperties => exact Preds.hasNoOwnProperties vs h hR hF hs
+  | allConfigurable => exact Preds.allConfigurable vs h hR hF hs
   | hasDuplicates => exact Preds.hasDuplicates vs h hR hF hs
   | hasNoFields => exact Preds.hasNoFields vs h hR hF hs
-  | hasOwnProperty => exact Preds.hasOwnProperty vs h hR hF hc
+  | hasOwnProperty => exact Preds.hasOwnProperty vs h hR hF hc hs
   | hasFieldNamed => exact Preds.hasFieldNamed vs h hR hF hc hs
   | hasOnlyUtc => exact Preds.hasOnlyUtc vs h hR hF hs
   | isPrimaryTimeZone => exact Preds.isPrimaryTimeZone vs h hR hF hs

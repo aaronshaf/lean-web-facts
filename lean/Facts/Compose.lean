@@ -26,7 +26,7 @@ def same : Filling S where
   addr_inj h := h
   unknown _ := none
   both := true
-  pure _ := ⟨fun _ => rfl, fun _ => rfl⟩
+  pure _ := ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl⟩
 
 mutual
 theorem same_val : ∀ v : Val S, same.val v = v
@@ -68,10 +68,12 @@ def comp (G F : Filling S) : Filling S where
   marks r := match F.marks r with
     | some w => some (G.thing w)
     | none => G.marks r
+  unsaid r s := F.unsaid r s || G.unsaid (F.addr r) s
   both := F.both && G.both
   pure h := by
     obtain ⟨hF, hG⟩ := Bool.and_eq_true_iff.1 h
-    exact ⟨fun r => by simp only [(F.pure hF).1, (G.pure hG).1], fun r => by simp only [(F.pure hF).2, (G.pure hG).2]⟩
+    exact ⟨fun r => by simp only [(F.pure hF).1, (G.pure hG).1], fun r => by simp only [(F.pure hF).2.1, (G.pure hG).2.1],
+      fun r s => by rw [(F.pure hF).2.2, (G.pure hG).2.2]; rfl⟩
 
 variable (G F : Filling S)
 
@@ -145,16 +147,32 @@ open EcmaEngine
 
 variable {F G : Filling sorts} {σ τ υ : Store}
 
-theorem CellFilled.comp {c d e : Cell} (h : CellFilled F c d) (h' : CellFilled G d e) : CellFilled (G.comp F) c e where
+/-- What is under none of the names of two kinds. -/
+theorem others_or {κ α : Type} (p q : κ → Bool) (ps : List (κ × α)) : others (fun k => p k || q k) ps = others q (others p ps) := by
+  unfold others
+  rw [List.filter_filter]
+  exact List.filter_congr fun _ _ => by rw [Bool.not_or, Bool.and_comm]
+
+theorem others_comm {κ α : Type} (p q : κ → Bool) (ps : List (κ × α)) : others p (others q ps) = others q (others p ps) := by
+  rw [← others_or, ← others_or]; exact congrArg (others · ps) (funext fun k => Bool.or_comm _ _)
+
+/-- Of what two fillings say one after the other, both have to say something. -/
+theorem others_filled {κ α β γ : Type} {p q : κ → Bool} {g g' : κ → κ} {f : α → β} {f' : β → γ} (hg : ∀ k, q (g k) = q k) (hg' : ∀ k, p (g' k) = p k) {xs : List (κ × α)}
+    {ys : List (κ × β)} {zs : List (κ × γ)} (h : others p ys = (others p xs).map fun x => (g x.1, f x.2)) (h' : others q zs = (others q ys).map fun y => (g' y.1, f' y.2)) :
+    others (fun k => p k || q k) zs = (others (fun k => p k || q k) xs).map fun x => (g' (g x.1), f' (f x.2)) := by
+  rw [others_or, others_comm, h', others_map hg', others_comm, h, others_map hg, others_or, List.map_map]; rfl
+
+theorem CellFilled.comp {r : Ref} {c d e : Cell} (h : CellFilled F r c d) (h' : CellFilled G (F.addr r) d e) : CellFilled (G.comp F) r c e where
   kind := h'.kind.trans h.kind
   fields := by rw [h'.fields, h.fields, Filling.comp_fields]
   elems := by rw [h'.elems, h.elems, Filling.comp_map]
   props := by
-    rw [h'.props, h.props, List.map_map]
-    exact List.map_congr_left fun p _ => by simp only [Function.comp, Filling.comp_key, Filling.comp_property]
+    rw [show isNamed (S := sorts) ((G.comp F).unsaid r) = fun k => isNamed (F.unsaid r) k || isNamed (G.unsaid (F.addr r)) k from
+      funext fun k => by cases k <;> rfl, others_filled (isNamed_key _) (isNamed_key _) h.props h'.props]
+    exact List.map_congr_left fun p _ => by simp only [Filling.comp_key, Filling.comp_property]
   bindings := by
-    rw [h'.bindings, h.bindings, List.map_map]
-    exact List.map_congr_left fun p _ => by simp only [Function.comp, Filling.comp_binding]
+    rw [show (G.comp F).unsaid r = fun k => F.unsaid r k || G.unsaid (F.addr r) k from rfl, others_filled (g := id) (g' := id) (fun _ => rfl) (fun _ => rfl) h.bindings h'.bindings]
+    exact List.map_congr_left fun p _ => by simp only [id, Filling.comp_binding]
   suspended := by
     rw [h'.suspended, h.suspended, List.map_map]
     exact List.map_congr_left fun f _ => by simp only [Function.comp, Filling.comp_frame]
@@ -164,7 +182,7 @@ theorem Filled.comp (h : Filled F σ τ) (h' : Filled G τ υ) : Filled (G.comp 
   cells r := by
     have h₁ := h.cells r
     have h₂ := h'.cells (F.addr r)
-    show AtFilled (G.comp F) (σ.cell? r) (υ.cell? (G.addr (F.addr r)))
+    show AtFilled (G.comp F) r (σ.cell? r) (υ.cell? (G.addr (F.addr r)))
     revert h₁ h₂
     generalize σ.cell? r = c, τ.cell? (F.addr r) = d, υ.cell? (G.addr (F.addr r)) = e
     intro h₁ h₂

@@ -60,9 +60,14 @@ def makesSymbol : Check M := fun K _ args σ => match args with
 
 /-! ## Keys -/
 
-/-- Whether no key of an object is an unknown. -/
+/-- Whether the store says of every name if an object has a property with it. -/
+def saysKeys : Check M := fun K _ args _ => match args with
+  | [.obj o] => K.saysAll o
+  | _ => true
+
+/-- The same, and whether no key of an object is an unknown. -/
 def hasClearKeys : Check M := fun K _ args σ => match args with
-  | [.obj o] => K.clears (Prim.symbolKeys (M.propKeys σ o))
+  | [.obj o] => K.saysAll o && K.clears (Prim.symbolKeys (M.propKeys σ o))
   | _ => true
 
 /-- A key beside its index. -/
@@ -257,24 +262,24 @@ theorem newSymbol : CarriesIf (M := M) makesSymbol Prim.newSymbol := by
     exact .ok (h.alloc n%"Symbol" _ hR)
   · exact .fail
 
-theorem ownArrayIndexKeys : Follows (M := M) Prim.ownArrayIndexKeys := by
-  intro F R h E σ τ hR args hk
+theorem ownArrayIndexKeys : CarriesIf (M := M) saysKeys Prim.ownArrayIndexKeys := by
+  intro F K R h hF E σ τ hR args hc hs
   unfold Prim.ownArrayIndexKeys
   split
   · next o =>
     have hi := indexKeys_map (F := F) (M.propKeys σ o) []
     have hr := reverseKeys_map (F := F) (Prim.indexKeys (M.propKeys σ o) []) []
     simp only [List.map_nil] at hi hr
-    simp only [List.map_cons, List.map_nil, Filling.val, h.propKeys o hR, hi, hr]
+    simp only [List.map_cons, List.map_nil, Filling.val, h.propKeys o hR (hF.saysAll hs), hi, hr]
     exact newList_alike h hR _
   · exact .fail
 
-theorem ownStringKeys : Follows (M := M) Prim.ownStringKeys := by
-  intro F R h E σ τ hR args hk
+theorem ownStringKeys : CarriesIf (M := M) saysKeys Prim.ownStringKeys := by
+  intro F K R h hF E σ τ hR args hc hs
   unfold Prim.ownStringKeys
   split
   · next o =>
-    simp only [List.map_cons, List.map_nil, Filling.val, h.propKeys o hR, stringKeys_map]
+    simp only [List.map_cons, List.map_nil, Filling.val, h.propKeys o hR (hF.saysAll hs), stringKeys_map]
     exact newList_alike h hR _
   · exact .fail
 
@@ -283,7 +288,8 @@ theorem ownSymbolKeys : CarriesIf (M := M) hasClearKeys Prim.ownSymbolKeys := by
   unfold Prim.ownSymbolKeys
   split
   · next o =>
-    simp only [List.map_cons, List.map_nil, Filling.val, h.propKeys o hR, symbolKeys_map hF hs]
+    obtain ⟨hs, hk⟩ := Bool.and_eq_true_iff.1 hs
+    simp only [List.map_cons, List.map_nil, Filling.val, h.propKeys o hR (hF.saysAll hs), symbolKeys_map hF hk]
     exact newList_alike h hR _
   · exact .fail
 

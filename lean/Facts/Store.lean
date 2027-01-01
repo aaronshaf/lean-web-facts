@@ -26,17 +26,17 @@ def KnownRecord {S : Sorts} (F : Filling S) (field : Ref → Name → Val S) (v 
   ∀ r, v = .record r → ∀ f, F.isUnknown (field r f) = false ∧ ∀ s, field r f = .record s → ∀ g, F.isUnknown (field s g) = false
 
 /-- What the operations of a model do with unknowns: `R σ τ` when `τ` is `σ` with its unknowns filled in, each cell at the
-address where it really is. What the implementation is asked goes along, too, when no argument is an unknown, and none is in the Records that it reads. -/
+address where it really is. Of a property and a binding something is said only where the store with unknowns says it. What the implementation is asked goes along, too, when no argument is an unknown, and none is in the Records that it reads. -/
 structure Fills (M : Model) (F : Filling M.toSorts) (R : M.Store → M.Store → Prop) : Prop where
   kind : ∀ {σ τ} r, R σ τ → M.kind τ (F.addr r) = M.kind σ r
   field : ∀ {σ τ} r f, R σ τ → M.field τ (F.addr r) f = F.val (M.field σ r f)
   fields : ∀ {σ τ} r, R σ τ → M.fields τ (F.addr r) = F.fields (M.fields σ r)
   elems : ∀ {σ τ} r, R σ τ → M.elems τ (F.addr r) = (M.elems σ r).map F.val
-  prop : ∀ {σ τ} r k, R σ τ → M.prop τ (F.addr r) (F.key k) = (M.prop σ r k).map F.property
-  propKeys : ∀ {σ τ} r, R σ τ → M.propKeys τ (F.addr r) = (M.propKeys σ r).map F.key
-  props : ∀ {σ τ} r, R σ τ → M.props τ (F.addr r) = (M.props σ r).map fun p => (F.key p.1, F.property p.2)
-  binding : ∀ {σ τ} r n, R σ τ → M.binding τ (F.addr r) n = (M.binding σ r n).map F.binding
-  bindings : ∀ {σ τ} r, R σ τ → M.bindings τ (F.addr r) = (M.bindings σ r).map fun p => (p.1, F.binding p.2)
+  prop : ∀ {σ τ} r k, R σ τ → isNamed (F.unsaid r) k = false → M.prop τ (F.addr r) (F.key k) = (M.prop σ r k).map F.property
+  propKeys : ∀ {σ τ} r, R σ τ → (∀ s, F.unsaid r s = false) → M.propKeys τ (F.addr r) = (M.propKeys σ r).map F.key
+  props : ∀ {σ τ} r, R σ τ → (∀ s, F.unsaid r s = false) → M.props τ (F.addr r) = (M.props σ r).map fun p => (F.key p.1, F.property p.2)
+  binding : ∀ {σ τ} r n, R σ τ → F.unsaid r n = false → M.binding τ (F.addr r) n = (M.binding σ r n).map F.binding
+  bindings : ∀ {σ τ} r, R σ τ → (∀ s, F.unsaid r s = false) → M.bindings τ (F.addr r) = (M.bindings σ r).map fun p => (p.1, F.binding p.2)
   suspended : ∀ {σ τ} r, R σ τ → M.suspended τ (F.addr r) = (M.suspended σ r).map F.frame
   alloc_ref : ∀ {σ τ} k fs, R σ τ → (M.alloc τ k (F.fields fs)).1 = F.addr (M.alloc σ k fs).1
   alloc : ∀ {σ τ} k fs, R σ τ → R (M.alloc σ k fs).2 (M.alloc τ k (F.fields fs)).2
@@ -88,25 +88,28 @@ namespace Exact
 
 open EcmaEngine
 
-/-- A cell with its unknowns filled in. -/
-structure CellFilled (F : Filling sorts) (c d : Cell) : Prop where
+/-- What there is under other names than these. -/
+def others {κ α : Type} (names : κ → Bool) (ps : List (κ × α)) : List (κ × α) := ps.filter fun p => !names p.1
+
+/-- The cell that is at `r`, with its unknowns filled in. Of the names in `F.unsaid r` nothing is said. -/
+structure CellFilled (F : Filling sorts) (r : Ref) (c d : Cell) : Prop where
   kind : d.kind = c.kind
   fields : d.fields = F.fields c.fields
   elems : d.elems.toList = c.elems.toList.map F.val
-  props : d.props.toList = c.props.toList.map fun p => (F.key p.1, F.property p.2)
-  bindings : d.bindings.toList = c.bindings.toList.map fun p => (p.1, F.binding p.2)
+  props : others (isNamed (F.unsaid r)) d.props.toList = (others (isNamed (F.unsaid r)) c.props.toList).map fun p => (F.key p.1, F.property p.2)
+  bindings : others (F.unsaid r) d.bindings.toList = (others (F.unsaid r) c.bindings.toList).map fun p => (p.1, F.binding p.2)
   suspended : d.suspended = c.suspended.map F.frame
 
 /-- The same of what there is at an address. -/
-inductive AtFilled (F : Filling sorts) : Option Cell → Option Cell → Prop where
-  | none : AtFilled F .none .none
-  | some {c d} (h : CellFilled F c d) : AtFilled F (.some c) (.some d)
+inductive AtFilled (F : Filling sorts) (r : Ref) : Option Cell → Option Cell → Prop where
+  | none : AtFilled F r .none .none
+  | some {c d} (h : CellFilled F r c d) : AtFilled F r (.some c) (.some d)
 
 /-- `τ` is the store `σ` with its unknowns filled in. New cells come at addresses that go together: both stores number them
 in their order. -/
 structure Filled (F : Filling sorts) (σ τ : Store) : Prop where
   next : ∀ k, F.addr (σ.size + k) = τ.size + k
-  cells : ∀ r, AtFilled F (σ.cell? r) (τ.cell? (F.addr r))
+  cells : ∀ r, AtFilled F r (σ.cell? r) (τ.cell? (F.addr r))
 
 variable {F : Filling sorts} {σ τ : Store}
 
@@ -141,7 +144,90 @@ theorem same_key (a b : Key sorts) : Hashed.same (F.key a) (F.key b) = Hashed.sa
   rw [Bool.eq_iff_iff]
   exact (keySame_iff _ _).trans (Iff.trans ⟨F.key_inj, congrArg _⟩ (keySame_iff _ _).symm)
 
-theorem Filled.change {f g : Cell → Cell} (h : Filled F σ τ) (r : Ref) (hf : ∀ c d, CellFilled F c d → CellFilled F (f c) (g d)) :
+/-! ### Names of which nothing is said -/
+
+section
+variable {κ α : Type} {names : κ → Bool}
+
+theorem others_all (h : ∀ k, names k = false) (ps : List (κ × α)) : others names ps = ps := List.filter_eq_self.2 fun p _ => by rw [h]; rfl
+
+theorem others_map {β : Type} {g : κ → κ} {f : α → β} (hg : ∀ k, names (g k) = names k) (ps : List (κ × α)) :
+    others names (ps.map fun p => (g p.1, f p.2)) = (others names ps).map fun p => (g p.1, f p.2) := by
+  unfold others
+  rw [List.filter_map]
+  exact congrArg (List.map _) (List.filter_congr fun p _ => by simp only [Function.comp, hg])
+
+/-- Where nothing is said of more names, no more is said. -/
+theorem others_of_less {names' : κ → Bool} (h : ∀ k, names k = true → names' k = true) (ps : List (κ × α)) : others names' (others names ps) = others names' ps := by
+  unfold others
+  rw [List.filter_filter]
+  refine List.filter_congr fun p _ => ?_
+  cases hp : names p.1 with
+  | false => rw [Bool.not_false, Bool.and_true]
+  | true => rw [h _ hp]; rfl
+
+variable [Hashed κ]
+
+theorem same_eq {a b : κ} (h : Hashed.same a b = true) : a = b := (Hashed.same_iff a b).1 h
+
+theorem lookup_others {k : κ} (hk : names k = false) : ∀ ps : List (κ × α), lookup Hashed.same k (others names ps) = lookup Hashed.same k ps
+  | [] => rfl
+  | (k', a) :: ps => by
+    have ih := lookup_others hk ps
+    unfold others at ih ⊢
+    rw [List.filter_cons]
+    cases hn : names k' with
+    | false => simp only [Bool.not_false, ite_true, lookup, ih]
+    | true =>
+      have other : Hashed.same k k' = false := by
+        cases hs : Hashed.same k k' with
+        | false => rfl
+        | true => rw [same_eq hs, hn] at hk; cases hk
+      simp only [Bool.not_true, Bool.false_eq_true, ite_false, ih, lookup, other]
+
+/-- What is written under one of the names changes nothing of the others. -/
+theorem others_write (k : κ) (a : α) : ∀ ps : List (κ × α), others names (write Hashed.same k a ps) =
+    match names k with | true => others names ps | false => write Hashed.same k a (others names ps)
+  | [] => by unfold others; simp only [write, List.filter_cons, List.filter_nil]; cases names k <;> rfl
+  | (k', b) :: ps => by
+    have ih := others_write k a ps
+    unfold others at ih ⊢
+    simp only [write]
+    cases hs : Hashed.same k k' with
+    | true =>
+      obtain rfl := same_eq hs
+      simp only [List.filter_cons]
+      cases names k with
+      | true => rfl
+      | false => simp only [Bool.not_false, ite_true, write, hs]
+    | false =>
+      simp only [List.filter_cons, ih]
+      cases names k <;> cases names k' <;> simp only [Bool.not_false, Bool.not_true, ite_true, Bool.false_eq_true, ite_false, write, hs]
+
+/-- Nor does it when one of the names is taken away. -/
+theorem others_erase (k : κ) : ∀ ps : List (κ × α), others names (erase Hashed.same k ps) =
+    match names k with | true => others names ps | false => erase Hashed.same k (others names ps)
+  | [] => by cases names k <;> rfl
+  | (k', b) :: ps => by
+    have ih := others_erase k ps
+    unfold others at ih ⊢
+    simp only [erase]
+    cases hs : Hashed.same k' k with
+    | true =>
+      obtain rfl := same_eq hs
+      simp only [ih, List.filter_cons]
+      cases names k' with
+      | true => rfl
+      | false => simp only [Bool.not_false, ite_true, erase, hs]
+    | false =>
+      simp only [List.filter_cons, ih]
+      cases names k <;> cases names k' <;> simp only [Bool.not_false, Bool.not_true, ite_true, Bool.false_eq_true, ite_false, erase, hs]
+
+end
+
+theorem isNamed_key (names : Text → Bool) (k : Key sorts) : isNamed (S := sorts) names (F.key k) = isNamed (S := sorts) names k := by cases k <;> rfl
+
+theorem Filled.change {f g : Cell → Cell} (h : Filled F σ τ) (r : Ref) (hf : ∀ c d, CellFilled F r c d → CellFilled F r (f c) (g d)) :
     Filled F (σ.change f r) (τ.change g (F.addr r)) where
   next := h.next
   cells r' := by
@@ -159,7 +245,7 @@ theorem Filled.change {f g : Cell → Cell} (h : Filled F σ τ) (r : Ref) (hf :
     · rw [ite_eq_right hr, ite_eq_right (fun e => hr (F.addr_inj e))]
       exact hc
 
-theorem Filled.add {c d : Cell} (h : Filled F σ τ) (hc : CellFilled F c d) : Filled F (σ.add c).2 (τ.add d).2 where
+theorem Filled.add {c d : Cell} (h : Filled F σ τ) (hc : ∀ r, CellFilled F r c d) : Filled F (σ.add c).2 (τ.add d).2 where
   next k := by
     show F.addr (σ.size + 1 + k) = τ.size + 1 + k
     rw [Nat.add_assoc, h.next, Nat.add_assoc]
@@ -167,12 +253,12 @@ theorem Filled.add {c d : Cell} (h : Filled F σ τ) (hc : CellFilled F c d) : F
     rw [Store.cell?_add, Store.cell?_add]
     have hs : F.addr σ.size = τ.size := h.next 0
     by_cases hr : r = σ.size
-    · rw [ite_eq_left hr, ite_eq_left (by rw [hr, hs])]; exact .some hc
+    · rw [ite_eq_left hr, ite_eq_left (by rw [hr, hs])]; exact .some (hc r)
     · rw [ite_eq_right hr, ite_eq_right (fun e => hr (F.addr_inj (e.trans hs.symm)))]; exact h.cells r
 
 /-- A question about a cell, where both have the same answer when there is none. -/
 theorem Filled.ask {α β : Type} (h : Filled F σ τ) (r : Ref) (to : α → β) (q : Option Cell → α) (q' : Option Cell → β) (hn : q' none = to (q none))
-    (hs : ∀ c d, CellFilled F c d → q' (some d) = to (q (some c))) : q' (τ.cell? (F.addr r)) = to (q (σ.cell? r)) := by
+    (hs : ∀ c d, CellFilled F r c d → q' (some d) = to (q (some c))) : q' (τ.cell? (F.addr r)) = to (q (σ.cell? r)) := by
   have hc := h.cells r
   revert hc
   generalize σ.cell? r = c, τ.cell? (F.addr r) = d
@@ -186,26 +272,36 @@ theorem withElems_toList (c : Cell) (r : Row (Val sorts)) : (c.withElems r).elem
 namespace Filled
 
 /-- What a question about the pairs of a cell gives. -/
-theorem prop (h : Filled F σ τ) (r : Ref) (k : Key sorts) : (Store.props τ (F.addr r)).get? (F.key k) = ((Store.props σ r).get? k).map F.property := by
-  have hp : (Store.props τ (F.addr r)).toList = (Store.props σ r).toList.map fun p => (F.key p.1, F.property p.2) :=
-    h.ask r (List.map fun p => (F.key p.1, F.property p.2))
-      (fun c => (match c with | some c => c.props | none => .empty : Pairs (Key sorts) (Property sorts)).toList)
-      (fun c => (match c with | some c => c.props | none => .empty : Pairs (Key sorts) (Property sorts)).toList) rfl fun _ _ hc => hc.props
-  rw [Pairs.get?_eq, Pairs.get?_eq, hp]
+theorem otherProps (h : Filled F σ τ) (r : Ref) : others (isNamed (F.unsaid r)) (Store.props τ (F.addr r)).toList =
+    (others (isNamed (F.unsaid r)) (Store.props σ r).toList).map fun p => (F.key p.1, F.property p.2) :=
+  h.ask r (List.map fun p => (F.key p.1, F.property p.2))
+    (fun c => others (isNamed (F.unsaid r)) (match c with | some c => c.props | none => .empty : Pairs (Key sorts) (Property sorts)).toList)
+    (fun c => others (isNamed (F.unsaid r)) (match c with | some c => c.props | none => .empty : Pairs (Key sorts) (Property sorts)).toList) rfl fun _ _ hc => hc.props
+
+theorem prop (h : Filled F σ τ) (r : Ref) (k : Key sorts) (hk : isNamed (F.unsaid r) k = false) :
+    (Store.props τ (F.addr r)).get? (F.key k) = ((Store.props σ r).get? k).map F.property := by
+  rw [Pairs.get?_eq, Pairs.get?_eq, ← lookup_others hk, ← lookup_others (k := F.key k) ((isNamed_key _ k).trans hk), h.otherProps]
   exact lookup_map same_key k _
 
-theorem props (h : Filled F σ τ) (r : Ref) : (Store.props τ (F.addr r)).toList = (Store.props σ r).toList.map fun p => (F.key p.1, F.property p.2) :=
-  h.ask r (List.map fun p => (F.key p.1, F.property p.2))
-    (fun c => (match c with | some c => c.props | none => .empty : Pairs (Key sorts) (Property sorts)).toList)
-    (fun c => (match c with | some c => c.props | none => .empty : Pairs (Key sorts) (Property sorts)).toList) rfl fun _ _ hc => hc.props
+theorem props (h : Filled F σ τ) (r : Ref) (hr : ∀ s, F.unsaid r s = false) :
+    (Store.props τ (F.addr r)).toList = (Store.props σ r).toList.map fun p => (F.key p.1, F.property p.2) := by
+  have said := h.otherProps r
+  rwa [others_all (isNamed_none hr), others_all (isNamed_none hr)] at said
 
-theorem bindings (h : Filled F σ τ) (r : Ref) : (Store.bindings τ (F.addr r)).toList = (Store.bindings σ r).toList.map fun p => (p.1, F.binding p.2) :=
+theorem otherBindings (h : Filled F σ τ) (r : Ref) : others (F.unsaid r) (Store.bindings τ (F.addr r)).toList =
+    (others (F.unsaid r) (Store.bindings σ r).toList).map fun p => (p.1, F.binding p.2) :=
   h.ask r (List.map fun p => (p.1, F.binding p.2))
-    (fun c => (match c with | some c => c.bindings | none => .empty : Pairs Text (Binding sorts)).toList)
-    (fun c => (match c with | some c => c.bindings | none => .empty : Pairs Text (Binding sorts)).toList) rfl fun _ _ hc => hc.bindings
+    (fun c => others (F.unsaid r) (match c with | some c => c.bindings | none => .empty : Pairs Text (Binding sorts)).toList)
+    (fun c => others (F.unsaid r) (match c with | some c => c.bindings | none => .empty : Pairs Text (Binding sorts)).toList) rfl fun _ _ hc => hc.bindings
 
-theorem binding (h : Filled F σ τ) (r : Ref) (n : Text) : (Store.bindings τ (F.addr r)).get? n = ((Store.bindings σ r).get? n).map F.binding := by
-  rw [Pairs.get?_eq, Pairs.get?_eq, h.bindings]
+theorem bindings (h : Filled F σ τ) (r : Ref) (hr : ∀ s, F.unsaid r s = false) :
+    (Store.bindings τ (F.addr r)).toList = (Store.bindings σ r).toList.map fun p => (p.1, F.binding p.2) := by
+  have said := h.otherBindings r
+  rwa [others_all hr, others_all hr] at said
+
+theorem binding (h : Filled F σ τ) (r : Ref) (n : Text) (hn : F.unsaid r n = false) :
+    (Store.bindings τ (F.addr r)).get? n = ((Store.bindings σ r).get? n).map F.binding := by
+  rw [Pairs.get?_eq, Pairs.get?_eq, ← lookup_others hn, ← lookup_others hn (Store.bindings σ r).toList, h.otherBindings]
   exact lookup_map (g := id) (fun _ _ => rfl) n _
 
 theorem elems (h : Filled F σ τ) (r : Ref) : (Store.elems τ (F.addr r)).toList = (Store.elems σ r).toList.map F.val :=
@@ -228,35 +324,152 @@ theorem setField (h : Filled F σ τ) (r : Ref) (f : Name) (v : Val sorts) : Fil
 
 /-- A change of the elements alone. -/
 theorem changeElems (h : Filled F σ τ) (r : Ref) (f g : Cell → Row (Val sorts))
-    (hf : ∀ c d, CellFilled F c d → (g d).toList = (f c).toList.map F.val) :
+    (hf : ∀ c d, CellFilled F r c d → (g d).toList = (f c).toList.map F.val) :
     Filled F (σ.change (fun c => c.withElems (f c)) r) (τ.change (fun c => c.withElems (g c)) (F.addr r)) :=
   h.change r fun c d hc => { kind := hc.kind, fields := hc.fields, elems := hf c d hc, props := hc.props, bindings := hc.bindings, suspended := hc.suspended }
 
 theorem setProp (h : Filled F σ τ) (r : Ref) (k : Key sorts) (p : Property sorts) :
     Filled F (σ.setProp r k p) (τ.setProp (F.addr r) (F.key k) (F.property p)) := by
   refine h.change r fun c d hc => { hc with props := ?_ }
-  show (d.props.set (F.key k) (F.property p)).toList = _
-  rw [Pairs.toList_set, Pairs.toList_set, hc.props]
-  exact write_map same_key k p _
+  show others _ (d.props.set (F.key k) (F.property p)).toList = (others _ (c.props.set k p).toList).map _
+  rw [Pairs.toList_set, Pairs.toList_set, others_write, others_write, isNamed_key, hc.props]
+  cases isNamed (F.unsaid r) k with
+  | true => rfl
+  | false => exact write_map same_key k p _
 
 theorem removeProp (h : Filled F σ τ) (r : Ref) (k : Key sorts) : Filled F (σ.removeProp r k) (τ.removeProp (F.addr r) (F.key k)) := by
   refine h.change r fun c d hc => { hc with props := ?_ }
-  show (d.props.remove (F.key k)).toList = _
-  rw [Pairs.toList_remove, Pairs.toList_remove, hc.props]
-  exact erase_map same_key k _
+  show others _ (d.props.remove (F.key k)).toList = (others _ (c.props.remove k).toList).map _
+  rw [Pairs.toList_remove, Pairs.toList_remove, others_erase, others_erase, isNamed_key, hc.props]
+  cases isNamed (F.unsaid r) k with
+  | true => rfl
+  | false => exact erase_map same_key k _
 
 theorem setBinding (h : Filled F σ τ) (r : Ref) (n : Text) (b : Binding sorts) :
     Filled F (σ.setBinding r n b) (τ.setBinding (F.addr r) n (F.binding b)) := by
   refine h.change r fun c d hc => { hc with bindings := ?_ }
-  show (d.bindings.set n (F.binding b)).toList = _
-  rw [Pairs.toList_set, Pairs.toList_set, hc.bindings]
-  exact write_map (g := id) (fun _ _ => rfl) n b _
+  show others _ (d.bindings.set n (F.binding b)).toList = (others _ (c.bindings.set n b).toList).map _
+  rw [Pairs.toList_set, Pairs.toList_set, others_write, others_write, hc.bindings]
+  cases F.unsaid r n with
+  | true => rfl
+  | false => exact write_map (g := id) (fun _ _ => rfl) n b _
 
 theorem removeBinding (h : Filled F σ τ) (r : Ref) (n : Text) : Filled F (σ.removeBinding r n) (τ.removeBinding (F.addr r) n) := by
   refine h.change r fun c d hc => { hc with bindings := ?_ }
-  show (d.bindings.remove n).toList = _
-  rw [Pairs.toList_remove, Pairs.toList_remove, hc.bindings]
-  exact erase_map (g := id) (fun _ _ => rfl) n _
+  show others _ (d.bindings.remove n).toList = (others _ (c.bindings.remove n).toList).map _
+  rw [Pairs.toList_remove, Pairs.toList_remove, others_erase, others_erase, hc.bindings]
+  cases F.unsaid r n with
+  | true => rfl
+  | false => exact erase_map (g := id) (fun _ _ => rfl) n _
+
+/-! ### Where nothing is said
+
+A property or a binding that one of the two stores has under a name of which nothing is said makes no difference, whatever it is. So two stores that differ in these are one store with
+its unknowns filled in, and go alike (`step_goes`), until a step asks for such a name. -/
+
+/-- A store where less is said is still filled in by the same one. -/
+theorem silent (h : Filled F σ τ) (names : Ref → Text → Bool) : Filled (F.silent names) σ τ where
+  next := h.next
+  cells r := by
+    have hc := h.cells r
+    revert hc
+    show AtFilled F r (σ.cell? r) (τ.cell? (F.addr r)) → AtFilled (F.silent names) r (σ.cell? r) (τ.cell? (F.addr r))
+    generalize σ.cell? r = c, τ.cell? (F.addr r) = d
+    intro hc
+    have val : ∀ v, (F.silent names).val v = F.val v := fun v => Filling.silent_val F names v
+    have lang : ∀ v, (F.silent names).lang v = F.lang v := fun v => by
+      unfold Filling.lang
+      congr 1
+      exact val v.val
+    have less : ∀ s, F.unsaid r s = true → (F.silent names).unsaid r s = true := fun s hs => by show (F.unsaid r s || names r s) = true; rw [hs]; rfl
+    have lessKey : ∀ k : Key sorts, isNamed (F.unsaid r) k = true → isNamed ((F.silent names).unsaid r) k = true := fun k hk => by
+      cases k with
+      | str s => exact less s hk
+      | sym => cases hk
+    cases hc with
+    | none => exact .none
+    | some hc =>
+      refine .some ⟨hc.kind, ?_, ?_, ?_, ?_, ?_⟩
+      · rw [hc.fields]; exact List.map_congr_left fun p _ => by rw [val]
+      · rw [hc.elems]; exact List.map_congr_left fun v _ => (val v).symm
+      · rw [← others_of_less lessKey, hc.props, others_map (isNamed_key _), others_of_less lessKey]
+        exact List.map_congr_left fun p _ => by
+          have hp : (F.silent names).property p.2 = F.property p.2 := by cases p.2 <;> simp only [Filling.property, lang]
+          have hk : (F.silent names).key p.1 = F.key p.1 := by cases p.1 <;> rfl
+          rw [hp, hk]
+      · rw [← others_of_less less, hc.bindings]
+        refine (others_map (g := id) (f := F.binding) (fun _ => rfl) _).trans ?_
+        rw [others_of_less less]
+        exact List.map_congr_left fun p _ => by
+          have hb : (F.silent names).binding p.2 = F.binding p.2 := by cases p.2 <;> simp only [Filling.binding, lang, val]
+          rw [hb]; rfl
+      · rw [hc.suspended]
+        exact List.map_congr_left fun f _ => by
+          cases f with
+          | alg id pc L d => simp only [Filling.frame, Filling.locals, show (F.silent names).val = F.val from funext val]
+          | resumed => rfl
+
+/-- A change of a cell of the store with unknowns alone. -/
+theorem changeLeft {f : Cell → Cell} (h : Filled F σ τ) (r : Ref) (hf : ∀ c d, CellFilled F r c d → CellFilled F r (f c) d) : Filled F (σ.change f r) τ where
+  next := h.next
+  cells r' := by
+    have hc := (h.change r (g := id) hf).cells r'
+    rw [Store.cell?_change (f := id)] at hc
+    split at hc
+    · rwa [Option.map_id] at hc
+    · exact hc
+
+/-- A change of a cell of the real store alone. -/
+theorem changeRight {g : Cell → Cell} (h : Filled F σ τ) (r : Ref) (hg : ∀ c d, CellFilled F r c d → CellFilled F r c (g d)) : Filled F σ (τ.change g (F.addr r)) where
+  next := h.next
+  cells r' := by
+    have hc := (h.change r (f := id) hg).cells r'
+    rw [Store.cell?_change (f := id)] at hc
+    split at hc
+    · rwa [Option.map_id] at hc
+    · exact hc
+
+section
+variable {r : Ref} {s : Text} (h : Filled F σ τ) (hs : F.unsaid r s = true)
+include h hs
+
+theorem setPropLeft (p : Property sorts) : Filled F (σ.setProp r (.str s) p) τ := by
+  refine h.changeLeft r fun c d hc => { hc with props := ?_ }
+  show _ = (others (isNamed (F.unsaid r)) (c.props.set (.str s) p).toList).map _
+  rw [Pairs.toList_set, others_write, show isNamed (S := sorts) (F.unsaid r) (.str s) = true from hs]
+  exact hc.props
+
+theorem setPropRight (p : Property sorts) : Filled F σ (τ.setProp (F.addr r) (.str s) p) := by
+  refine h.changeRight r fun c d hc => { hc with props := ?_ }
+  show others (isNamed (F.unsaid r)) (d.props.set (.str s) p).toList = _
+  rw [Pairs.toList_set, others_write, show isNamed (S := sorts) (F.unsaid r) (.str s) = true from hs]
+  exact hc.props
+
+theorem removePropRight : Filled F σ (τ.removeProp (F.addr r) (.str s)) := by
+  refine h.changeRight r fun c d hc => { hc with props := ?_ }
+  show others (isNamed (F.unsaid r)) (d.props.remove (.str s)).toList = _
+  rw [Pairs.toList_remove, others_erase, show isNamed (S := sorts) (F.unsaid r) (.str s) = true from hs]
+  exact hc.props
+
+theorem setBindingLeft (b : Binding sorts) : Filled F (σ.setBinding r s b) τ := by
+  refine h.changeLeft r fun c d hc => { hc with bindings := ?_ }
+  show _ = (others (F.unsaid r) (c.bindings.set s b).toList).map _
+  rw [Pairs.toList_set, others_write, hs]
+  exact hc.bindings
+
+theorem setBindingRight (b : Binding sorts) : Filled F σ (τ.setBinding (F.addr r) s b) := by
+  refine h.changeRight r fun c d hc => { hc with bindings := ?_ }
+  show others (F.unsaid r) (d.bindings.set s b).toList = _
+  rw [Pairs.toList_set, others_write, hs]
+  exact hc.bindings
+
+theorem removeBindingRight : Filled F σ (τ.removeBinding (F.addr r) s) := by
+  refine h.changeRight r fun c d hc => { hc with bindings := ?_ }
+  show others (F.unsaid r) (d.bindings.remove s).toList = _
+  rw [Pairs.toList_remove, others_erase, hs]
+  exact hc.bindings
+
+end
 
 theorem setElems (h : Filled F σ τ) (r : Ref) (vs : List (Val sorts)) : Filled F (σ.setElems r vs) (τ.setElems (F.addr r) (vs.map F.val)) :=
   h.changeElems r (fun _ => .ofList vs) (fun _ => .ofList (vs.map F.val)) fun c d hc => by rw [Row.toList_ofList, Row.toList_ofList]
@@ -281,7 +494,7 @@ theorem removeFirst (h : Filled F σ τ) (r : Ref) : Filled F (σ.removeFirst r)
 theorem alloc_ref (h : Filled F σ τ) (k : Name) (fs : List (Name × Val sorts)) : (τ.alloc k (F.fields fs)).1 = F.addr (σ.alloc k fs).1 := (h.next 0).symm
 
 theorem alloc (h : Filled F σ τ) (k : Name) (fs : List (Name × Val sorts)) : Filled F (σ.alloc k fs).2 (τ.alloc k (F.fields fs)).2 :=
-  h.add { kind := rfl, fields := (F.fields_present fs).symm, elems := rfl, props := rfl, bindings := rfl, suspended := rfl }
+  h.add fun _ => { kind := rfl, fields := (F.fields_present fs).symm, elems := rfl, props := rfl, bindings := rfl, suspended := rfl }
 
 end Filled
 
@@ -299,13 +512,13 @@ theorem fills_of (p : Profile) (answers : Answers) (F : Filling sorts) (ha : Ans
   field r f h := h.field r f
   fields r h := h.fields r
   elems r h := h.elems r
-  prop r k h := h.prop r k
-  propKeys {σ τ} r h := by
+  prop r k h hk := h.prop r k hk
+  propKeys {σ τ} r h hr := by
     show (Store.props τ (F.addr r)).toList.map Prod.fst = ((Store.props σ r).toList.map Prod.fst).map F.key
-    rw [h.props, List.map_map, List.map_map]; rfl
-  props r h := h.props r
-  binding r n h := h.binding r n
-  bindings r h := h.bindings r
+    rw [h.props r hr, List.map_map, List.map_map]; rfl
+  props r h hr := h.props r hr
+  binding r n h hn := h.binding r n hn
+  bindings r h hr := h.bindings r hr
   suspended r h := h.ask r (List.map F.frame) (fun c => match c with | some c => c.suspended | none => [])
     (fun c => match c with | some c => c.suspended | none => []) rfl fun c d hc => hc.suspended
   alloc_ref k fs h := h.alloc_ref k fs

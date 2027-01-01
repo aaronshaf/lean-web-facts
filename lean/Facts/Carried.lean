@@ -56,6 +56,12 @@ theorem hasClearKeys_nothing : hasClearKeys .nothing E args σ = true := by
   unfold hasClearKeys
   split <;> first | exact clears_none _ | rfl
 
+theorem saysKeys_nothing : saysKeys .nothing E args σ = true := by unfold saysKeys; split <;> rfl
+
+theorem saysBinding_nothing : saysBinding .nothing E args σ = true := by unfold saysBinding; split <;> rfl
+
+theorem saysProperty_nothing : saysProperty .nothing E args σ = true := by unfold saysProperty; split <;> first | exact saysKey_nothing _ _ | rfl
+
 theorem makesSymbol_nothing : makesSymbol .nothing E args σ = true := by
   unfold makesSymbol
   split <;> rfl
@@ -98,6 +104,9 @@ macro "says_yes" : tactic => `(tactic| first
   | exact tellsElements_nothing
   | exact tellsKeys_nothing
   | exact hasClearKeys_nothing
+  | exact saysKeys_nothing
+  | exact saysBinding_nothing
+  | exact saysProperty_nothing
   | exact makesSymbol_nothing
   | exact hasClearName_nothing
   | exact knowsDiscarded_nothing
@@ -158,6 +167,9 @@ theorem carried_nothing (p : Notation.Prim) (hp : p ≠ .garbage) (args : List (
     | exact itself_nothing (tellsElements_nothing _ _ _)
     | exact itself_nothing (tellsKeys_nothing _ _ _)
     | exact itself_nothing (hasClearKeys_nothing _ _ _)
+    | exact itself_nothing (saysKeys_nothing _ _ _)
+    | exact itself_nothing (saysBinding_nothing _ _ _)
+    | exact itself_nothing (saysProperty_nothing _ _ _)
     | exact itself_nothing (makesSymbol_nothing _ _ _)
     | exact itself_nothing (hasClearName_nothing _ _ _)
     | exact itself_nothing (knowsDiscarded_nothing _ _ _)

@@ -89,7 +89,7 @@ namespace Exact
 
 open EcmaEngine
 
-theorem CellFilled.same (c : Cell) : CellFilled .same c c where
+theorem CellFilled.same (r : Ref) (c : Cell) : CellFilled .same r c c where
   kind := rfl
   fields := ((List.map_congr_left fun p _ => by rw [Filling.same_val]; rfl).trans (List.map_id _)).symm
   elems := (Filling.same_map _).symm
@@ -100,10 +100,41 @@ theorem CellFilled.same (c : Cell) : CellFilled .same c c where
 theorem Filled.same (σ : Store) : Filled .same σ σ where
   next _ := rfl
   cells r := by
-    show AtFilled _ (σ.cell? r) (σ.cell? r)
+    show AtFilled _ r (σ.cell? r) (σ.cell? r)
     cases σ.cell? r with
     | none => exact .none
-    | some c => exact .some (.same c)
+    | some c => exact .some (.same r c)
+
+/-! ## Nothing is unknown but what is under some names -/
+
+/-- What is known where the store says everything but what is under these names, for the cell at each address that has any. -/
+def _root_.Facts.Knowledge.allBut {S : Sorts} (names : Ref → Option (S.Str → Bool)) : Knowledge S := { Knowledge.nothing with unsaid := names }
+
+/-- Whether a name is one of these, for the cell at an address. -/
+def _root_.Facts.isAmongNames {S : Sorts} (names : Ref → Option (S.Str → Bool)) (r : Ref) (s : S.Str) : Bool :=
+  match names r with
+  | some names => names s
+  | none => false
+
+/-- Every cell is where it is, and nothing is said of these names. -/
+def _root_.Facts.Filling.allBut {S : Sorts} (names : Ref → Option (S.Str → Bool)) : Filling S := Filling.same.silent (isAmongNames names)
+
+theorem allBut_knows {M : Model} (names : Ref → Option (M.Str → Bool)) : (Filling.allBut names).Knows (Knowledge.allBut (S := M.toSorts) names) where
+  known _ _ := rfl
+  has _ _ h := by cases h
+  made _ _ _ _ h := by cases h
+  marks _ := rfl
+  unsaid r s h := by
+    have h : isAmongNames names r s = true := h
+    unfold isAmongNames at h
+    unfold Knowledge.saysOf Knowledge.allBut
+    cases hn : names r with
+    | none => rw [hn] at h; cases h
+    | some names => rw [hn] at h; simp only [hn, show names s = true from h, Bool.not_true]
+
+/-- spec 025 FR2: each store is itself but for these names, and with `Filled.setPropRight` and the like it is every store that has something else there. So from two stores that differ
+in such names alone the machine goes on alike, as long as the step with unknowns goes on from one of them (`step_goes`, for each of the two). -/
+theorem Filled.allBut (names : Ref → Option (Text → Bool)) (σ : Store) : Filled (Filling.allBut names) σ σ := (Filled.same σ).silent _
 
 /-! ## Addresses -/
 
@@ -173,7 +204,7 @@ theorem within (G : Ground) (K : Knowledge sorts) : withinStore K G.store.size G
 def itself (G : Ground) : G.Place where
   store := G.store
   filling := .same
-  pure := ⟨fun _ => rfl, fun _ => rfl⟩
+  pure := ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl⟩
   filled := .same G.store
   number r := r
   number_addr _ _ := rfl
@@ -185,7 +216,7 @@ def placed (G : Ground) (t : Table) (τ : Store) : Option G.Place :=
       some {
         store := τ
         filling := t.filling τ.size h fun _ => none
-        pure := ⟨fun _ => rfl, fun _ => rfl⟩
+        pure := ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl⟩
         filled := storeFits_spec h'.1 h h'.2
         number := fun s => t.back[s]?.getD G.store.size
         number_addr := fun r hr => by
@@ -225,40 +256,41 @@ theorem addr_inj {t : Table} {size : Nat} (h : t.goesBack (size - P.store.size) 
     rw [P.addr_own, P.addr_own] at e
     rw [Table.addr_inj h (Nat.add_left_cancel e)]
 
-/-- The filling with these addresses, with what the unknowns are, and what the marks hide. -/
+/-- The filling with these addresses, with what the unknowns are, what the marks hide, and the names of which nothing is said. -/
 def fill (t : Table) (size : Nat) (h : t.goesBack (size - P.store.size) = true) (unknown : Ref → Option (LanguageValue sorts))
-    (marks : Nat → Option (Thing sorts) := fun _ => none) : Filling sorts where
+    (marks : Nat → Option (Thing sorts) := fun _ => none) (unsaid : Ref → Text → Bool := fun _ _ => false) : Filling sorts where
   addr := P.addr t size
   addr_inj := P.addr_inj h
   unknown := unknown
   marks := marks
+  unsaid := unsaid
 
 /-- Whether each cell of a state is in `τ` where the filling says. It looks at a cell of the ground only where the state or `τ` has another one. -/
 def fits (F : Filling sorts) (b τ : Store) : Bool :=
-  let here := fun r => atFits F (b.cell? r) (τ.cell? (F.addr r))
+  let here := fun r => atFits F r (b.cell? r) (τ.cell? (F.addr r))
   changed G.store b here && changed P.store τ fun s => !Nat.blt (P.number s) G.store.size || here (P.number s)
 
 /-- spec 020 FR2: then the store is the state with its unknowns filled in and its cells elsewhere, and garbage beside them. -/
-theorem fits_sound {P : G.Place} {t : Table} {b τ : Store} {u : Ref → Option (LanguageValue sorts)} {m : Nat → Option (Thing sorts)} (hu : ∀ r : Nat, r < G.store.size → u r = none)
-    (hs : b.size = G.store.size + t.to.size) (h : t.goesBack (τ.size - P.store.size) = true) (hf : P.fits (P.fill t τ.size h u m) b τ = true) :
-    Filled (P.fill t τ.size h u m) b τ := by
+theorem fits_sound {P : G.Place} {t : Table} {b τ : Store} {u : Ref → Option (LanguageValue sorts)} {m : Nat → Option (Thing sorts)} {n : Ref → Text → Bool}
+    (hu : ∀ r : Nat, r < G.store.size → u r = none) (hs : b.size = G.store.size + t.to.size) (h : t.goesBack (τ.size - P.store.size) = true)
+    (hf : P.fits (P.fill t τ.size h u m n) b τ = true) : Filled (P.fill t τ.size h u m n) b τ := by
   simp only [fits, Bool.and_eq_true] at hf
   obtain ⟨-, old, new⟩ := changed_spec hf.1
   obtain ⟨hle, there, -⟩ := changed_spec hf.2
-  have next (k : Nat) : (P.fill t τ.size h u m).addr (b.size + k) = τ.size + k := by
+  have next (k : Nat) : (P.fill t τ.size h u m n).addr (b.size + k) = τ.size + k := by
     show P.addr t τ.size (b.size + k) = τ.size + k
     have e := (Table.addr_after (t := t) (size := τ.size - P.store.size) (r := t.to.size + k) (Array.getElem?_eq_none_iff.2 (by omega))).2
     rw [hs, Nat.add_assoc, P.addr_own, e]; omega
-  have same : Agree (Knowledge.nothing (S := sorts)) G.store.size P.filling (P.fill t τ.size h u m) := by
-    have at_ (r : Nat) (hr : r < G.store.size) : P.filling.addr r = (P.fill t τ.size h u m).addr r := (P.addr_ground t τ.size hr).symm
-    refine ⟨at_, fun r hr => ?_, fun r h => by cases h⟩
+  have same : Agree (Knowledge.nothing (S := sorts)) G.store.size P.filling (P.fill t τ.size h u m n) := by
+    have at_ (r : Nat) (hr : r < G.store.size) : P.filling.addr r = (P.fill t τ.size h u m n).addr r := (P.addr_ground t τ.size hr).symm
+    refine ⟨at_, fun r hr => ?_, fun r h => (by cases h), fun r s h => (by rw [P.pure.unsaid] at h; cases h)⟩
     have hr : r < G.store.size := hr.resolve_left Bool.noConfusion
-    rw [P.filling.val_sym (P.pure.unknown r), (P.fill t τ.size h u m).val_sym (r := r) (hu r hr), at_ r hr]
+    rw [P.filling.val_sym (P.pure.unknown r), (P.fill t τ.size h u m n).val_sym (r := r) (hu r hr), at_ r hr]
   refine ⟨next, fun (r : Nat) => ?_⟩
   by_cases hr : r < b.size
   · by_cases hg : r < G.store.size
     · rcases old r hg with e | h'
-      · have addr : (P.fill t τ.size h u m).addr r = P.filling.addr r := P.addr_ground t τ.size hg
+      · have addr : (P.fill t τ.size h u m n).addr r = P.filling.addr r := P.addr_ground t τ.size hg
         rcases there _ (P.filled.addr_lt hg) with e' | h'
         · rw [e, addr, e']
           have hc := P.filled.cells r

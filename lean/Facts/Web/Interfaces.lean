@@ -628,10 +628,10 @@ theorem stringKeys_eq : ∀ ks : List (Key M.toSorts), (Web.Bindings.stringKeys 
   | .str _ :: ks => congrArg (List.cons _) (stringKeys_eq ks)
   | .sym _ :: ks => stringKeys_eq ks
 
-theorem ownStringKeysInOrder_alike (h : Fills M F R) (hR : R σ τ) (O : Ref) :
+theorem ownStringKeysInOrder_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {O : Ref} (says : K.saysAll O = true) :
     StoreAlike F R (Web.Bindings.ownStringKeysInOrder O σ) (Web.Bindings.ownStringKeysInOrder (F.addr O) τ) := by
   unfold Web.Bindings.ownStringKeysInOrder
-  rw [h.propKeys O hR, stringKeys_eq]
+  rw [h.propKeys O hR (hF.saysAll says), stringKeys_eq]
   exact made_alike (list_makes h _) hR
 
 theorem theAlgorithmsOfAllTexts_alike (h : Fills M F R) (hR : R σ τ) (S : Source) (purpose : Web.Idl.Text) :
@@ -666,7 +666,7 @@ def Knowledge.bindings (K : Knowledge M.toSorts) (S : Source) (agent : Ref) (alg
   | [.record operation, this, .list values] => Web.Bindings.bindings.called alg [
       (n%"PerformTheMethodSteps", whenever (fun σ => K.knowsMethod operation (M.elems σ values) σ) fun σ => Web.Bindings.runTheMethodSteps S operation this (M.elems σ values) σ)]
   | [.obj O] => Web.Bindings.bindings.called alg [
-      (n%"OwnStringKeysInOrder", Web.Bindings.ownStringKeysInOrder O)]
+      (n%"OwnStringKeysInOrder", whenever (fun _ => K.saysAll O) (Web.Bindings.ownStringKeysInOrder O))]
   | [.record _] => Web.Bindings.bindings.called alg [
       (n%"StartRecordingTaskTime", Web.Bindings.pure .null)]
   | _ => none
@@ -710,7 +710,7 @@ theorem bindings_go (nb : F.both = false) (h : Fills M F R) (hF : F.Knows K) (S 
   · have hm := called_mem hf
     simp only [List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
     obtain ⟨rfl, rfl⟩ := hm
-    exact ⟨_, rfl, fun hR => ownStringKeysInOrder_alike h hR _⟩
+    exact ⟨_, rfl, fun hR => whenever_alike nb fun says => ownStringKeysInOrder_alike h hF hR says⟩
   · have hm := called_mem hf
     simp only [List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
     obtain ⟨rfl, rfl⟩ := hm

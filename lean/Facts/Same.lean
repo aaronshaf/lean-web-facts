@@ -310,13 +310,13 @@ theorem CarriesIf.stands {check : Check M} {p : Env M → List (Value M) → M.S
   · next hc => rw [Bool.and_eq_true] at hc; exact h hs hF hR args hc.1 hc.2
   · next hc => exact .fail fun both => by rw [hF.both both, clears_none, always] at hc; cases hc
 
-theorem propertyOf_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (o : Ref) {k : Value M} (hk : K.clear k = true) :
+theorem propertyOf_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (o : Ref) {k : Value M} (hk : K.clear k = true) (hs : K.saysKey o k = true) :
     Prim.propertyOf τ (F.addr o) (F.val k) = (Prim.propertyOf σ o k).map F.property := by
   unfold Prim.propertyOf
   rw [hF.key? hk]
-  cases k.key? with
+  cases hk' : k.key? with
   | none => rfl
-  | some k => exact h.prop o k hR
+  | some k => exact h.prop o k hR (hF.saysKey hs hk')
 
 theorem attributeOf_eq (p : Property M.toSorts) (a : Name) : Prim.attributeOf (F.property p) a = (Prim.attributeOf p a).map F.val := by
   cases p <;>
@@ -326,18 +326,23 @@ theorem attributeOf_eq (p : Property M.toSorts) (a : Name) : Prim.attributeOf (F
 
 end
 
+/-- Whether the store says something of the property. -/
+def saysProperty {M : Model} : Check M := fun K _ args _ => match args with
+  | .prop o k :: _ => K.saysKey o k
+  | _ => true
+
 namespace Prims
 variable {M : Model}
 
-theorem attributeValue : Carries (M := M) Prim.attributeValue := by
-  intro F K R h hF E σ τ hR args hc
+theorem attributeValue : CarriesIf (M := M) saysProperty Prim.attributeValue := by
+  intro F K R h hF E σ τ hR args hc hs
   rcases args with _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩
   · exact .fail
   · cases v <;> exact .fail
   · cases v with
     | prop o k => cases w with
       | enum a =>
-        simp only [List.map_cons, List.map_nil, Filling.val, Prim.attributeValue, propertyOf_eq h hF hR o (show K.clear k = true from (K.clears_cons hc).1)]
+        simp only [List.map_cons, List.map_nil, Filling.val, Prim.attributeValue, propertyOf_eq h hF hR o (show K.clear k = true from (K.clears_cons hc).1) hs]
         cases Prim.propertyOf σ o k with
         | none => exact .fail
         | some p =>
