@@ -552,25 +552,29 @@ structure Certificate where
   tableTwo : Exact.Table
   values : Values
 
-variable (W) in
-/-- Where a page first waits for its visitor. Here every step counts, also one without a proof. -/
-def comesTo : (budget : Nat) → W.Conf → Option W.Conf
-  | 0, _ => none
-  | n + 1, c => match step W.page.P W.page.H c with
-    | .next c' => comesTo n c'
-    | .needs _ _ => some c
-    | .done _ _ => none
-    | .stop _ _ => none
-
-theorem comesTo_sound : ∀ {n : Nat} {c w : W.Conf}, W.comesTo n c = some w → Comes W.page.P W.page.H c w
+/-- A run that needs a choice and has none has come to where it waits. -/
+theorem comes_of_needs {M : Model} {P : Machine.Program} {H : HostOps M} : ∀ {k : Nat} {c w : Config M H}, run k P H c [] = .needsChoice w → Comes P H c w
   | 0, _, _, h => by cases h
-  | n + 1, c, w, h => by
-    unfold comesTo at h
+  | k + 1, c, w, h => by
+    unfold run at h
     split at h
-    · next hc => exact .next hc (comesTo_sound h)
-    · cases h; exact .here
+    · next hc => exact .next hc (comes_of_needs h)
+    · next hc => cases h; rw [needs_config hc]; exact .here
     · cases h
     · cases h
+
+variable (W) in
+/-- Where a page first waits for its visitor. Here every step counts, also one without a proof. Nearly all steps of a large script look for mistakes in its text before it runs, and lean-web's `run` takes each walk over the
+tree of the text in one go (`Machine.run_eq`). -/
+def comesTo (budget : Nat) (c : W.Conf) : Option W.Conf := match run budget W.page.P W.page.H c [] with
+  | .needsChoice w => some w
+  | _ => none
+
+theorem comesTo_sound {n : Nat} {c w : W.Conf} (h : W.comesTo n c = some w) : Comes W.page.P W.page.H c w := by
+  unfold comesTo at h
+  split at h
+  · next h' => cases h; exact comes_of_needs h'
+  · cases h
 
 variable (W) in
 /-- Whether two pages that wait are in the first state and have logged the same, and each event leads from a state to a state. `P` says where the cells are that all states have. -/
