@@ -193,8 +193,10 @@ theorem newError : Carries (M := M) Prim.newError := by
     | some proto => exact created_alike h hR [(n%"Prototype", proto), (n%"Extensible", .bool true), (n%"ErrorData", .undefined)]
   · exact .fail
 
-theorem newWrapper : Carries (M := M) Prim.newWrapper := by
-  intro F K R h hF E σ τ hR args hc
+/-- The value of a Number object can be unknown: it is only kept in the object. -/
+theorem newWrapper : StandsFor (M := M) (fun _ => Prim.newWrapper) Prim.newWrapper := by
+  intro F K R h hF E σ τ hR args
+  show Alike F R F.val (Prim.newWrapper E args σ) _
   unfold Prim.newWrapper
   split
   · next ctor slot v =>

@@ -28,9 +28,9 @@ def Knowledge.lacksFor (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) (σ 
   | .list es | .record _ _ es | .childNodes es | .byValue _ es => K.lacksForOne E L σ es
   | .field e _ | .elements e | .asCompletion e => K.lacksFor E L σ e
   | .index e i => K.lacksFor E L σ e <|> K.lacksFor E L σ i
-  | .prim p es => K.lacksForOne E L σ es <|> match p, K.evalArgs E L es σ with
-    | .stringConcat, .ok vs σ => (K.parts σ vs).bind fun (ps, _) => (K.join ps).lacks
-    | _, _ => none
+  | .prim p es => K.lacksForOne E L σ es <|> match K.evalArgs E L es σ with
+    | .ok vs σ => if K.clears vs then none else (K.ofTexts σ p vs).lacks
+    | .fail _ _ => none
   | .same how a b => K.lacksFor E L σ a <|> K.lacksFor E L σ b <|> match K.evalAll E L [a, b] σ with
     | .ok [v, w] _ => (K.compared how v w).lacks
     | _ => none

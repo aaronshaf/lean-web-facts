@@ -181,26 +181,28 @@ theorem gathered_spells : ∀ {vs : List (Value M)} {us : List Nat}, Spells (vs.
         rw [List.map_cons, hv]
         exact .cons s ih
 
-/-- spec 025 FR4: a concatenation in its normal form is the same String. -/
-theorem join_sound (hF : F.Knows K) {vs : List (Value M)} {v : Value M} {ss : List M.Str} (h : K.join vs = .ok v) (hs : strings (vs.map F.val) = some ss) :
-    F.val v = .str (Prim.concatAll 64 ss) := by
-  have is {s : M.Str} (hu : M.strUnits s = unitsOfAll ss) : (.str s : Value M) = .str (Prim.concatAll 64 ss) :=
-    congrArg Val.str (M.laws.strUnits_inj _ _ (hu.trans (concatAll_units 64 ss).symm))
-  have spelled := gathered_spells (flat_spells hF (spells_of_strings hs))
+/-- A concatenation in its normal form has the code units of its parts. -/
+theorem join_spells (hF : F.Knows K) {vs : List (Value M)} {v : Value M} {us : List Nat} (h : K.join vs = .ok v) (hs : Spells (vs.map F.val) us) :
+    ∃ s, F.val v = .str s ∧ M.strUnits s = us := by
+  have spelled := gathered_spells (flat_spells hF hs)
   unfold Knowledge.join at h
   split at h
   · next e =>
     rw [e] at spelled
     cases h
-    generalize unitsOfAll ss = us at spelled is
     cases spelled
-    exact is strUnits_empty
+    exact ⟨_, rfl, strUnits_empty⟩
   · next w e =>
     rw [e] at spelled
     cases h
-    obtain ⟨s, hv, hu⟩ := spells_one spelled
-    exact hv.trans (is hu)
+    exact spells_one spelled
   · obtain ⟨s, hv, hu⟩ := spelled.value
-    exact (hF.valueOf h hv).trans (is hu)
+    exact ⟨s, hF.valueOf h hv, hu⟩
+
+/-- spec 025 FR4: a concatenation in its normal form is the same String. -/
+theorem join_sound (hF : F.Knows K) {vs : List (Value M)} {v : Value M} {ss : List M.Str} (h : K.join vs = .ok v) (hs : strings (vs.map F.val) = some ss) :
+    F.val v = .str (Prim.concatAll 64 ss) := by
+  obtain ⟨s, hv, hu⟩ := join_spells hF h (spells_of_strings hs)
+  exact hv.trans (congrArg Val.str (M.laws.strUnits_inj _ _ (hu.trans (concatAll_units 64 ss).symm)))
 
 end Facts

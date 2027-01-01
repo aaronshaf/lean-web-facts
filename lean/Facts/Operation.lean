@@ -37,6 +37,10 @@ inductive Op where
   | text
   /-- the concatenation of some Strings (§6.1.4) -/
   | concat
+  /-- how many code units a String has, as a Number -/
+  | length
+  /-- what is in a String from one place up to another one (§6.1.4, substring) -/
+  | part
   /-- whether a Number is *NaN* -/
   | isNaN
   /-- whether a Number is less than another one (§6.1.6.1.12), and not when one of them is *NaN*; or whether a String comes before another one (§7.2.12) -/
@@ -49,7 +53,7 @@ deriving DecidableEq, Repr
 
 /-- All of them, for whoever looks for one. -/
 def Op.all : List Op :=
-  [.sum, .minus, .product, .quotient, .remainder, .bits .and, .bits .xor, .bits .or, .bits .left, .bits .right, .bits .rightZero, .bitNot, .text, .concat, .isNaN, .less,
+  [.sum, .minus, .product, .quotient, .remainder, .bits .and, .bits .xor, .bits .or, .bits .left, .bits .right, .bits .rightZero, .bitNot, .text, .concat, .length, .part, .isNaN, .less,
     .same .type, .same .value, .same .valueZero, .same .strict, .truth]
 
 theorem Op.mem_all (op : Op) : op ∈ Op.all := by cases op <;> first | (rename_i k; cases k <;> decide) | decide
@@ -136,6 +140,12 @@ def Bits.value (op : Bits) (x y : M.Number) : Int :=
   | .right => Int.fdiv (int32 x) (2 ^ (bits32 y % 32) : Nat)
   | .rightZero => (bits32 x / 2 ^ (bits32 y % 32) : Nat)
 
+/-- The natural number that a Number is, and 0 for one that is none. -/
+def naturalOf (x : M.Number) : Nat :=
+  match Prim.intOfNum x with
+  | some (.ofNat n) => n
+  | _ => 0
+
 /-- What an operation gives. -/
 def Op.value : Op → List (Value M) → Option (Value M)
   | .sum, [.num x, .num y] => some (.num (M.numAdd x y))
@@ -147,6 +157,8 @@ def Op.value : Op → List (Value M) → Option (Value M)
   | .bitNot, [.num x] => some (.num (M.numOf (.int (-int32 x - 1))))
   | .text, [.num x] => some (.str (M.strOfUnits (numberUnits x)))
   | .concat, vs => (strings vs).map fun ss => .str (Prim.concatAll 64 ss)
+  | .length, [.str s] => some (.num (M.numOf (.int (M.strLength s))))
+  | .part, [.str s, .num x, .num y] => some (.str (M.strSub s (naturalOf x) (naturalOf y)))
   | .isNaN, [.num x] => some (.bool (M.numIs x M.numNaN))
   | .less, [.num x, .num y] => some (.bool (M.numLt x y))
   | .less, [.str s, .str t] => some (.bool (unitsLess (M.strUnits s) (M.strUnits t)))

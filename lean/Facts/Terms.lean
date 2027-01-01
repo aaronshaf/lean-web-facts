@@ -30,6 +30,8 @@ def Op.shape : Op → List Shape → Option Shape
   | .minus, [.number] | .bitNot, [.number] => some .number
   | .text, [.number] => some (.string 100)
   | .concat, ss => (mostTogether ss).map .string
+  | .length, [.string _] => some .number
+  | .part, [.string most, .number, .number] => some (.string most)
   | _, _ => none
 
 /-- Each value has the shape at its place. -/
@@ -90,6 +92,27 @@ theorem Op.shape_sound {op : Op} {ss : List Shape} {vs : List (Value M)} {s : Sh
     refine ⟨.str (Prim.concatAll 64 ts), by simp only [Op.value, hts, Option.map_some], .string _ ?_⟩
     rw [M.laws.strLength_eq, EcmaEngine.StringCorrect.concatAll_units]
     exact hl
+  | length =>
+    cases h with
+    | nil => cases hs
+    | cons h₁ h => cases h with
+      | nil => cases h₁ <;> cases hs; exact ⟨_, rfl, .number _⟩
+      | cons h₂ h => cases h₁ <;> cases hs
+  | part =>
+    cases h with
+    | nil => cases hs
+    | cons h₁ h => cases h with
+      | nil => cases h₁ <;> cases hs
+      | cons h₂ h => cases h with
+        | nil => cases h₁ <;> cases h₂ <;> cases hs
+        | cons h₃ h => cases h with
+          | nil =>
+            cases h₁ <;> cases h₂ <;> cases h₃ <;> cases hs
+            next most s hl x y =>
+            refine ⟨_, rfl, .string _ ?_⟩
+            rw [M.laws.strLength_eq] at hl ⊢
+            rw [M.laws.strUnits_sub, List.length_drop, List.length_take]; omega
+          | cons h₄ h => cases h₁ <;> cases h₂ <;> cases h₃ <;> cases hs
   | isNaN | less | same | truth => cases hs
 
 theorem Shape.Has.isLanguageValue {s : Shape} {v : Value M} (h : s.Has v) : v.isLanguageValue = true := by cases h <;> rfl

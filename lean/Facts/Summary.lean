@@ -157,6 +157,29 @@ theorem Summary.text_right {P : Machine.Program} (has : HasNumbers P) (room : 10
     · cases h
   · cases h
 
+/-- Number::toString (§6.1.6.1.20) of an unknown Number with the radix 10, for whoever calls it without ToString. -/
+def Summary.numberText : Summary M where
+  alg := n%"Number::toString"
+  answer K vs := match vs with
+    | [.sym r, .math (.int (.ofNat 10))] => match K.shape r with
+      | some .number => K.valueOf .text [.sym r]
+      | _ => .error none
+    | _ => .error none
+
+theorem Summary.numberText_right {P : Machine.Program} (has : HasNumbers P) (room : 100 ≤ M.limits.stringLength) : (Summary.numberText (M := M)).Right P := by
+  intro F K hF vs v h H cx ag σ
+  simp only [Summary.numberText] at h
+  split at h
+  · next r =>
+    split at h
+    · next hr =>
+      obtain ⟨x, hx⟩ := isNumber_sound (v := .sym r) hF (by simp only [Knowledge.isNumber, hr])
+      have made := hF.valueOf h (w := .str (M.strOfUnits (numberUnits x))) (by rw [List.map_cons, List.map_nil, hx]; rfl)
+      rw [List.map_cons, List.map_cons, List.map_nil, hx, made]
+      exact number_text has.keys room x
+    · cases h
+  · cases h
+
 /-! ## Comparisons -/
 
 /-- Whether a Number is less than another one, or a String comes before another one, when not both are known. Of *NaN* it is *undefined*. -/
@@ -283,7 +306,7 @@ theorem Summary.truth_right {P : Machine.Program} (has : HasSteps P) : (Summary.
 
 /-- All summaries. -/
 def Summary.all : List (Summary M) :=
-  [.ofTwo n%"Number::add" .sum, .text, .less, .lessThan, .truth, .ofOne n%"Number::unaryMinus" .minus, .ofTwo n%"Number::multiply" .product, .ofTwo n%"Number::divide" .quotient,
+  [.ofTwo n%"Number::add" .sum, .text, .numberText, .less, .lessThan, .truth, .ofOne n%"Number::unaryMinus" .minus, .ofTwo n%"Number::multiply" .product, .ofTwo n%"Number::divide" .quotient,
     .ofTwo n%"Number::remainder" .remainder, .ofOne n%"Number::bitwiseNOT" .bitNot, .ofTwo n%"Number::bitwiseAND" (.bits .and), .ofTwo n%"Number::bitwiseXOR" (.bits .xor),
     .ofTwo n%"Number::bitwiseOR" (.bits .or), .ofTwo n%"Number::leftShift" (.bits .left), .ofTwo n%"Number::signedRightShift" (.bits .right),
     .ofTwo n%"Number::unsignedRightShift" (.bits .rightZero)]
@@ -292,9 +315,10 @@ def Summary.all : List (Summary M) :=
 theorem Summary.all_right {P : Machine.Program} (has : HasSteps P) (room : 100 ≤ M.limits.stringLength) (bits : 64 ≤ M.limits.bigIntBits) : ∀ s ∈ Summary.all (M := M), s.Right P := by
   intro s hs
   simp only [Summary.all, List.mem_cons, List.not_mem_nil, or_false] at hs
-  rcases hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact Summary.ofTwo_right (fun _ _ => rfl) (EcmaEngine.ShortcutCorrect.Numbers.sum has.numbers)
   · exact Summary.text_right has.numbers room
+  · exact Summary.numberText_right has.numbers room
   · exact Summary.less_right has.numbers
   · exact Summary.lessThan_right has.numbers
   · exact Summary.truth_right has

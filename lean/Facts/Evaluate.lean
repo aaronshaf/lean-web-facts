@@ -1,8 +1,8 @@
 import Facts.Carried
 import Facts.Concat
 import Facts.Conditions
+import Facts.Lengths
 import Facts.Parsing
-import Facts.Questions
 
 /-!
 # Expressions with unknowns
@@ -41,18 +41,30 @@ def Knowledge.parts (K : Knowledge M.toSorts) (σ : M.Store) : List (Value M) �
     | some (p, n), some (ps, m) => some (p :: ps, n + m)
     | _, _ => none
 
-/-- A string-concatenation in which some parts are unknown. -/
-def Knowledge.concat (K : Knowledge M.toSorts) (vs : List (Value M)) (σ : M.Store) : Res M (Value M) :=
-  match K.parts σ vs with
-  | some (ps, n) => match Nat.ble n M.limits.stringLength, K.join ps with
-    | true, .ok v => .ok v σ
-    | _, _ => .fail unknownFault σ
-  | none => .fail unknownFault σ
+/-- What a primitive about Strings gives when some are unknown: how they are put together, how long one is, and what is cut out of one. -/
+def Knowledge.ofTexts (K : Knowledge M.toSorts) (σ : M.Store) (p : Notation.Prim) (vs : List (Value M)) : Told M.toSorts (Value M) :=
+  match p, vs with
+  | .stringConcat, vs => match K.parts σ vs with
+    | some (ps, n) => match Nat.ble n M.limits.stringLength with
+      | true => K.join ps
+      | false => .error none
+    | none => .error none
+  | .stringLength, [v] => match K.isText v with
+    | true => (K.lengthOf v).map Prim.nat
+    | false => .error none
+  | .substring, [v, .math (.int (.ofNat a)), .math (.int (.ofNat b))] => match K.isText v with
+    | true => K.substring v a b
+    | false => .error none
+  | .substringFrom, [v, .math (.int (.ofNat a))] => match K.isText v, K.lengthOf v with
+    | true, .ok n => K.substring v a n
+    | true, .error q => .error q
+    | false, _ => .error none
+  | _, _ => .error none
 
-/-- A primitive of evaluated arguments: what stands for it in a run with unknowns (`carried`). Texts that aren't all known still have a string-concatenation. -/
+/-- A primitive of evaluated arguments: what is known of Strings, and otherwise what stands for it in a run with unknowns (`carried`). -/
 def Knowledge.runPrim (K : Knowledge M.toSorts) (p : Notation.Prim) (E : Env M) : Res M (List (Value M)) → Res M (Value M)
-  | .ok vs σ => match p, K.clears vs with
-    | .stringConcat, false => K.concat vs σ
+  | .ok vs σ => match K.clears vs, K.ofTexts σ p vs with
+    | false, .ok v => .ok v σ
     | _, _ => (carried M p).run K E vs σ
   | .fail why σ => .fail why σ
 
@@ -417,26 +429,59 @@ theorem parts_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : ∀ {vs 
       · simp only [List.map_cons, Prim.strsOfParts, ho, hos]
     · cases hp
 
-/-- spec 025 FR4: a concatenation with unknown parts is the value that stands for it. -/
-theorem concat_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (vs : List (Value M)) (E' : Env M) :
-    Alike F R F.val (K.concat vs σ) (Machine.Prim.stringConcat E' (vs.map F.val) τ) := by
-  unfold Knowledge.concat
-  split
-  · next ps n hp =>
-    obtain ⟨ss, hs, ho, hl⟩ := parts_sound h hF hR hp
-    split
-    · next v hn hv =>
-      have made := join_sound hF hv hs
-      have few : Prim.tooLong M (Prim.partsLength τ (vs.map F.val)) = none := by
-        unfold Prim.tooLong
-        rw [Nat.ble_eq] at hn
-        rw [show Nat.ble (Prim.partsLength τ (vs.map F.val)) M.limits.stringLength = true by rw [Nat.ble_eq]; exact Nat.le_trans hl hn]
-      unfold Machine.Prim.stringConcat
-      rw [few, ho]
-      show Alike F R F.val (.ok v σ) (.ok (.str (Prim.concatAll 64 ss)) τ)
-      rw [← made]; exact .ok hR
-    · exact .fail
-  · exact .fail
+/-- spec 025 FR4, FR6: what is said of Strings that are unknown is what the primitive gives for the values that they have. -/
+theorem ofTexts_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {p : Notation.Prim} {vs : List (Value M)} {v : Value M} (hv : K.ofTexts σ p vs = .ok v) (E' : Env M) :
+    Prim.run p E' (vs.map F.val) τ = .ok (F.val v) τ := by
+  have within {a b n : Nat} (h₁ : a ≤ b) (h₂ : b ≤ n) : (Nat.ble a b && Nat.ble b n) = true := by rw [Bool.and_eq_true, Nat.ble_eq, Nat.ble_eq]; exact ⟨h₁, h₂⟩
+  unfold Knowledge.ofTexts at hv
+  split at hv
+  · split at hv
+    · next ps n hp =>
+      obtain ⟨ss, hs, ho, hl⟩ := parts_sound h hF hR hp
+      split at hv
+      · next hn =>
+        have few : Prim.tooLong M (Prim.partsLength τ (vs.map F.val)) = none := by
+          unfold Prim.tooLong
+          rw [Nat.ble_eq] at hn
+          rw [show Nat.ble (Prim.partsLength τ (vs.map F.val)) M.limits.stringLength = true by rw [Nat.ble_eq]; exact Nat.le_trans hl hn]
+        show Machine.Prim.stringConcat E' (vs.map F.val) τ = _
+        unfold Machine.Prim.stringConcat
+        rw [few, ho, join_sound hF hv hs]; rfl
+      · cases hv
+    · cases hv
+  · next w =>
+    split at hv
+    · next ht =>
+      obtain ⟨s, hs⟩ := isText_sound hF ht
+      cases hn : K.lengthOf w with
+      | error => rw [hn] at hv; cases hv
+      | ok n =>
+        rw [hn] at hv; cases hv
+        rw [List.map_cons, hs]
+        show Res.ok (Prim.nat (M.strLength s)) τ = Res.ok (Prim.nat n) τ
+        rw [M.laws.strLength_eq, lengthOf_sound hF hn hs]
+    · cases hv
+  · next w a b =>
+    split at hv
+    · next ht =>
+      obtain ⟨s, hs⟩ := isText_sound hF ht
+      obtain ⟨h₁, h₂, hw⟩ := substring_sound hF hv hs
+      rw [List.map_cons, hs, hw]
+      show (match Nat.ble a b && Nat.ble b (M.strLength s) with | true => Prim.pure (.str (M.strSub s a b)) τ | false => _) = _
+      rw [within h₁ h₂]; rfl
+    · cases hv
+  · next w a =>
+    split at hv
+    · next n ht hn =>
+      obtain ⟨s, hs⟩ := isText_sound hF ht
+      obtain rfl := (M.laws.strLength_eq s).trans (lengthOf_sound hF hn hs)
+      obtain ⟨h₁, _, hw⟩ := substring_sound hF hv hs
+      rw [List.map_cons, hs, hw]
+      show (match Nat.ble a (M.strLength s) with | true => Prim.pure (.str (M.strSub s a (M.strLength s))) τ | false => _) = _
+      rw [show Nat.ble a (M.strLength s) = true by rw [Nat.ble_eq]; exact h₁]; rfl
+    · cases hv
+    · cases hv
+  · cases hv
 
 theorem runPrim_alike (h : Fills M F R) (hF : F.Knows K) {p : Notation.Prim} {x y : Res M (List (Value M))} (hx : Alike F R (List.map F.val) x y) :
     Alike F R F.val (K.runPrim p E x) (Machine.runPrim p (F.env E) y) := by
@@ -445,7 +490,9 @@ theorem runPrim_alike (h : Fills M F R) (hF : F.Knows K) {p : Notation.Prim} {x 
   | @ok vs σ τ hR =>
     simp only [Knowledge.runPrim]
     split
-    · exact concat_alike h hF hR vs (F.env E)
+    · next hv =>
+      show Alike F R F.val _ (Prim.run _ (F.env E) (vs.map F.val) τ)
+      rw [ofTexts_sound h hF hR hv]; exact .ok hR
     · exact (carried M _).proof h hF hR vs
 
 theorem countsByValue_eq (hF : F.Knows K) (p : Notation.Prim) (vs : List (Value M)) : countsByValue p (vs.map F.val) = countsByValue p vs := by
