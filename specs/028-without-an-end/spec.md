@@ -1,0 +1,28 @@
+**ID**: `028-without-an-end` · **Created**: 2027-01-01 · **Status**: Draft · **Decider**: vjeux · **Owner**: facts · **Builds on**: spec 025, spec 026
+
+# States without an end
+
+> The key words **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT** and **MAY** are to be interpreted as described in RFC 2119 and RFC 8174 when, and only when, they appear in capitals.
+
+## Intent
+
+A check of two pages lists the states in which they can wait. A count that goes up with each click is one state with an unknown Number. A list that gets one element more with each click is another state each time, so the list of states never closes. Every real page has such lists: messages, rows, the items of a basket. And an answer of a server has a list of any length to begin with.
+
+vjeux, Jan 1 2027, asked for "facts and proofs for all these", growing lists among them.
+
+## Requirements
+
+- **FR1 — A list of unknown length.** In a state of a page an Array MUST be able to have a length that is an unknown, and elements of which one shape is known: each is a value of this shape, or an object of this form with its own unknowns. The same MUST hold of lean-web's Lists, and of Maps and Sets. What is known of single elements, such as the first ones, or one whose index is an unknown, MAY be said beside that.
+- **FR2 — What is done with one element.** Reading the element at an unknown index, writing it, `push`, `pop`, `length`, and a question for the next element MUST each lead to a list of this kind again, or to a case for each answer.
+- **FR3 — Once for all elements.** A loop over such a list MUST be run once, for an element that stands for any: with what holds before each round, which whoever makes the certificate proposes and the check verifies. `theorem Facts.Exact.later_call` says it for a call that changes nothing of what was there. For `map`, `filter`, `forEach`, `reduce`, `join`, `for…of` and a `for` with an index it is an induction over the elements.
+- **FR4 — Sorting.** ECMA-262 says what `sort` comes to and leaves open which pairs it compares. What is proved MUST hold for every way to sort that asks one question after the other, each about two elements. So the comparison has to end with a Number, change nothing, and be consistent for every two elements. Where one of this isn't so, the run stops.
+- **FR5 — Objects that stand for many.** A cell of a state MAY stand for any number of cells of the real store. A step that only reads one of them goes on, and a write to one of many keeps what the others have.
+- **FR6 — The same on both sides.** Two lists of unknown length are the same when both have the same unknown as their length and the same terms for the element at any index. A page that keeps a list as an Array, and one that keeps it in the document, MUST be comparable.
+
+## Verification plan
+
+| Req | Verification | Level |
+|---|---|---|
+| FR1, FR2, FR5, FR6 | TODO a page that adds a row with each click, written in two ways, and one that forgets a row at the hundredth click | proof, conformance |
+| FR3 | `theorem Facts.Exact.later_call`, `lean/Example/Calls.lean` (an operation that is run once for all later calls, and one that is refused since it changes what was there); TODO the induction over the elements | proof |
+| FR4 | TODO `theorem Facts.Summary.sort_right` | proof |

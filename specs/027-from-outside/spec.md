@@ -1,0 +1,39 @@
+**ID**: `027-from-outside` · **Created**: 2027-01-01 · **Status**: Draft · **Decider**: vjeux · **Owner**: pages · **Builds on**: spec 020, spec 025; lean-web specs 014, 020
+
+# What comes from outside
+
+> The key words **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT** and **MAY** are to be interpreted as described in RFC 2119 and RFC 8174 when, and only when, they appear in capitals.
+
+## Intent
+
+vjeux, Jan 1 2027: "Did you only do clicks or also all the wiring for any event like http requests, timers, mutation observer". Until then it was clicks. A page waits for many things: a visitor, a timer, an answer, the next frame. They come in an order that nobody knows, and bring values that nobody knows.
+
+And of the answers of a server: "This is the exciting part, parsing bugs is the #1 source of errors in practice, we could make it safe with this". An answer can be anything. A page that takes a field for granted breaks at the first answer that doesn't have it. So there are two questions about a page, and one run with unknowns is behind both: do two pages show the same whatever comes, and can anything that comes break this one?
+
+## Terms
+
+- **Choice**: what happens next, and with which values. lean-web's host asks for it, and a run has a list of them.
+- **Event**: a choice that is possible where the page waits.
+- **Answer**: what a server sends: a status, headers, and a body that can be any sequence of bytes.
+- **JSON value**: what `JSON.parse` can return: *null*, a Boolean, a Number, a String, an Array of these, or an ordinary object whose own properties have these, all of it new, without an accessor and without a function.
+
+## Requirements
+
+- **FR1 — The page is lean-web's.** vjeux, Jan 1 2027: "Can we use lean-web instead of your standalone page with the browser." A page MUST be what lean-web makes of an HTML text: its parser, its DOM, its scripts in their order, its event loop. Nothing of a browser MAY be written by hand here but what lean-web doesn't have yet. Each such piece MUST be in a list with the text that it stands for, and MUST go when lean-web has that.
+- **FR2 — Every event that is possible.** Where a page waits, the check MUST know all events: what the visitor can do to each element, the timers that are set, the tasks that are queued, the answers that are awaited, the next frame, and that time passes. It MUST try each of them, and MUST say no when one is possible that it doesn't know. An event that can't happen SHOULD NOT be tried, and that it can't MUST be proved: a button that isn't shown can't be clicked with a mouse.
+- **FR3 — Every order.** The theorem MUST speak of every list of choices. Where a standard says which of two things comes first, such as two timers with the same delay, the check MAY use that.
+- **FR4 — Values that nobody knows.** The time, a random number, a typed text, and an answer are unknowns. The time never goes back. What a page computes of them is the same term on both sides.
+- **FR5 — JSON as it is asked.** What `JSON.parse` returns for an unknown text MUST be an unknown that gets a form only where a step asks: first the kind of value, then for an object whether it has the property of this name, and what is there is such an unknown again. So a page that reads `user.address.city` is run with an object that has no `address`, with one where it is *null*, and with one where it is a text. What nobody asks for MUST NOT cost a case. Lists are spec 028's. That the text is no JSON at all is one more case.
+- **FR6 — A page that no answer breaks.** `facts-check answers <page>` MUST say one of two things: that no list of choices leads to an exception that nobody catches, with a theorem, or a list of choices that does, with each answer written out as JSON and as small as the cases that led there. Such an example MUST be run on lean-web's machine without unknowns before it is shown. Which exceptions count SHOULD be an option: also those that are caught and logged, or a text on the page such as `undefined` or `NaN`.
+- **FR7 — What is taken for granted of an answer is said.** Whoever knows more of a server than "anything" MAY give a type for an answer. It is then a hypothesis of the theorem, and MUST be in what the tool says.
+
+## Verification plan
+
+| Req | Verification | Level |
+|---|---|---|
+| FR1 | TODO a page in `tests/` that is an HTML text; TODO the list of what is written by hand | conformance |
+| FR2, FR3 | `theorem Facts.needs_calls` (what can happen where a run waits); TODO a page with a timer and a button, where each comes first | proof, conformance |
+| FR4 | TODO a page that shows how long something took | conformance |
+| FR5 | TODO `theorem Facts.Json.parse_has`; TODO a page with an answer, and one that reads a field of a field | proof, conformance |
+| FR6 | TODO `theorem Facts.Answers.never_throws`; TODO pages with a mistake, each with the answer that shows it | proof, conformance |
+| FR7 | TODO | proof |

@@ -41,13 +41,20 @@ All of it is in [lean/Facts](lean/Facts).
 - **Calls that are run alone** (`Alone`, `Pieces`, `Calls`): a sort calls its comparison many times. When one run of that call changes nothing that was there, it says what every later call gives, in any run of the page ([lean/Example/Calls.lean](lean/Example/Calls.lean)).
 - **What has changed** (`Changed`, `Ground`): a page has 23,000 cells before its first script, and a click changes a few. A check looks only at these.
 - **lean-web's page** (`Web/`): the operations that the web's standards ask of a host, with microtasks, tasks and timers.
+- **Calls that are run once** (`Alone`, `Pieces`, `Calls`): a call that changes nothing of what was there gives the same value whenever it comes, so one run stands for all later ones ([lean/Example/Calls.lean](lean/Example/Calls.lean)).
 - **Syntax** (`Syntax/`): a typed syntax tree for all of ES2026 with Annex B, read from lean-web's parse, and printed as the shortest text that means the same. It has no theorems: what was printed can be parsed again and compared.
 
 Every theorem rests on `propext`, `Quot.sound` and `Classical.choice` alone, and on lean-web's model of JavaScript being right.
 
 ## What is missing
 
-Nothing can be said yet of an unknown that is a BigInt or an object, so a run stops where a step looks at one. There are no Lists of unknown length. Many built-in functions stop a run when they get an unknown. The [issues](https://github.com/vjeux/lean-web-facts/issues) say what would help next, and [CONTRIBUTING.md](CONTRIBUTING.md) how to go about it.
+Nothing can be said yet of an unknown that is a BigInt or an object, so a run stops where a step looks at one. Many built-in functions stop a run when they get an unknown. Three larger things are begun or planned:
+
+- **What comes from outside** ([spec 027](specs/027-from-outside/spec.md)): timers, answers of a server and typed text beside clicks, in every order, on a page that lean-web loads itself. With that a page can be proved to break for no answer, or an answer is shown that breaks it.
+- **States without an end** ([spec 028](specs/028-without-an-end/spec.md)): lists of any length, and loops over them that are run once for all elements.
+- **Types that hold in every run** ([spec 029](specs/029-types/spec.md)): found by a search, checked by a theorem, for every variable and property of a program.
+
+ The [issues](https://github.com/vjeux/lean-web-facts/issues) say what would help next, and [CONTRIBUTING.md](CONTRIBUTING.md) how to go about it.
 
 ## Use it from Lean
 
