@@ -1,17 +1,19 @@
 import EcmaEngine.ComparisonCorrect
-import Facts.Apart
+import Facts.Quantities
 import Facts.Same
 
 /-!
 # Questions about unknowns
 
 Whether the count is less than 10, or the same as 3, depends on the count. A run is done once for each answer (`Facts.Cases`), and there the answer is known. Here is which question a
-condition asks, so that two programs that want to know the same ask the same, and when nothing has to be asked (spec 025 FR6).
+condition asks, so that two programs that want to know the same ask the same, and when nothing has to be asked (spec 025 FR6). Two Numbers that are integers are compared as these
+(`Facts.Integers`).
 -/
 
 namespace Facts
 
 open Ecma Ecma.Machine
+open EcmaEngine.ShortcutCorrect.Numbers (numIs_of_view)
 
 variable {M : Model} {F : Filling M.toSorts} {K : Knowledge M.toSorts}
 
@@ -159,35 +161,59 @@ theorem compared_self (how : Sameness) {v : Value M} (h : areOfOneType v v = tru
         | exact (M.laws.bigIs_iff _ _).2 rfl
         | (rename_i b; cases b <;> rfl))
 
+theorem numIs_integers {x y : M.Number} {n m : Int} (hx : M.numView x = .real n) (hy : M.numView y = .real m) : M.numIs x y = decide (n = m) := by
+  rw [numIs_of_view hx hy]
+  exact decide_eq_decide.2 ⟨fun h => Rat.intCast_inj.1 (NumberView.real.inj h), congrArg fun n : Int => NumberView.real n⟩
+
+theorem numIs_nan {x : M.Number} {n : Int} (hx : M.numView x = .real n) : M.numIs x M.numNaN = false := by rw [numIs_of_view hx M.laws.numView_nan]; rfl
+
+theorem isZero_integer {x : M.Number} {n : Int} (hx : M.numView x = .real n) : isZero x = decide (n = 0) := by
+  unfold isZero
+  rw [numIs_integers hx (EcmaEngine.ShortcutCorrect.Dates.view_int (n := 0) (by decide)), numIs_of_view hx M.laws.numView_negZero]
+  exact Bool.or_false _
+
+/-- Two Numbers that are integers are the same for all comparisons when the integers are. -/
+theorem compared_integers {how : Sameness} (hh : how ≠ .type) {x y : M.Number} {n m : Int} (hx : M.numView x = .real n) (hy : M.numView y = .real m) :
+    compared how (.num x : Value M) (.num y) = decide (n = m) := by
+  have both : (decide (n = m) || decide (n = 0) && decide (m = 0)) = decide (n = m) := by
+    rw [Bool.eq_iff_iff, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, decide_eq_true_eq, decide_eq_true_eq]; omega
+  cases how with
+  | type => exact absurd rfl hh
+  | value => exact numIs_integers hx hy
+  | valueZero => show (M.numIs x y || isZero x && isZero y) = _; rw [numIs_integers hx hy, isZero_integer hx, isZero_integer hy, both]
+  | strict =>
+    show (!M.numIs x M.numNaN && !M.numIs y M.numNaN && (M.numIs x y || isZero x && isZero y)) = _
+    rw [numIs_nan hx, numIs_nan hy, numIs_integers hx hy, isZero_integer hx, isZero_integer hy, both]; rfl
+
 /-! ### With unknowns -/
 
-/-- Two values in an order that doesn't depend on how they come: a known one second, and of two unknowns the one with the higher address. -/
-def inOrder (v w : Value M) : List (Value M) :=
-  match v, w with
-  | .sym r, .sym s => match Nat.ble r s with
-    | true => [v, w]
-    | false => [w, v]
-  | _, .sym _ => [w, v]
-  | _, _ => [v, w]
+/-- What is known, or what somebody else says where there is neither an answer nor a question. -/
+def otherwise {S : Sorts} {α : Type} (x y : Told S α) : Told S α :=
+  match x with
+  | .error none => y
+  | x => x
 
-theorem inOrder_or (v w : Value M) : inOrder v w = [v, w] ∨ inOrder v w = [w, v] := by
-  unfold inOrder
-  split
-  · split
-    · exact .inl rfl
-    · exact .inr rfl
-  · exact .inr rfl
-  · exact .inl rfl
+theorem otherwise_ok {S : Sorts} {α : Type} {x y : Told S α} {a : α} (h : otherwise x y = .ok a) : x = .ok a ∨ y = .ok a := by
+  unfold otherwise at h
+  split at h
+  · exact .inr h
+  · exact .inl h
 
-/-- Whether two values are one Symbol, so that they are the same unknown if they are one. -/
-def areOneSymbol : Value M → Value M → Bool
-  | .sym r, .sym s => Nat.beq r s
-  | _, _ => false
+/-- What is said of two integers, when two values are known to be some. -/
+def Knowledge.ofIntegers {α : Type} (K : Knowledge M.toSorts) (v w : Value M) (x : Told M.toSorts α) : Told M.toSorts α :=
+  match K.limits v, K.limits w with
+  | some _, some _ => x
+  | _, _ => .error none
 
-theorem areOneSymbol_eq {v w : Value M} (h : areOneSymbol v w = true) : v = w := by
-  cases v <;> cases w <;> first
-    | (cases h; done)
-    | rw [Nat.eq_of_beq_eq_true h]
+theorem ofIntegers_ok {α : Type} (hF : F.Knows K) {v w : Value M} {x : Told M.toSorts α} {a : α} (h : K.ofIntegers v w x = .ok a) :
+    x = .ok a ∧ ∃ n m, integerOf (F.val v) = some n ∧ integerOf (F.val w) = some m := by
+  unfold Knowledge.ofIntegers at h
+  split at h
+  · next b c hb hc =>
+    obtain ⟨n, hn, _⟩ := limits_sound hF hb
+    obtain ⟨m, hm, _⟩ := limits_sound hF hc
+    exact ⟨h, n, m, hn, hm⟩
+  · cases h
 
 /-- Whether a value is plain, as far as that is known without a question. -/
 def Knowledge.isPlain (K : Knowledge M.toSorts) (v : Value M) : Bool := K.isText v || Facts.isPlain v
@@ -199,9 +225,9 @@ def Knowledge.askSame (K : Knowledge M.toSorts) (how : Sameness) (v w : Value M)
   | true, false => K.answer (.same .value) (inOrder v w)
   | false, _ => K.answer (.same how) (inOrder v w)
 
-/-- What an operation of §7.2 says of two values of one type, not both of them known, when that is known. -/
-def Knowledge.comparedUnknown (K : Knowledge M.toSorts) (how : Sameness) (v w : Value M) : Told M.toSorts Bool :=
-  match how, areOneSymbol v w with
+/-- The same of two Strings, or of two Numbers that need not be integers. -/
+def Knowledge.comparedOthers (K : Knowledge M.toSorts) (how : Sameness) (v w : Value M) : Told M.toSorts Bool :=
+  match how, areOne v w with
   | .type, _ => .ok true
   | .strict, true => (K.isNaN v).map not
   | .strict, false => match K.isNaN v, K.isNaN w with
@@ -212,6 +238,12 @@ def Knowledge.comparedUnknown (K : Knowledge M.toSorts) (how : Sameness) (v w : 
     | .ok true, _ => K.isNaN w
     | _, .ok true => K.isNaN v
     | _, _ => K.askSame how v w
+
+/-- What an operation of §7.2 says of two values of one type, not both of them known, when that is known. -/
+def Knowledge.comparedUnknown (K : Knowledge M.toSorts) (how : Sameness) (v w : Value M) : Told M.toSorts Bool :=
+  match how with
+  | .type => .ok true
+  | how => otherwise (K.ofIntegers v w (K.isEqual v w)) (K.comparedOthers how v w)
 
 theorem isPlain_sound (hF : F.Knows K) {v : Value M} (h : K.isPlain v = true) : Facts.isPlain (F.val v) = true := by
   cases v <;> first
@@ -247,14 +279,14 @@ theorem askSame_sound (hF : F.Knows K) {how : Sameness} (hh : how ≠ .type) {v 
   · next hp _ => rw [plain hp]; exact asked h
   · exact asked h
 
-theorem comparedUnknown_sound (hF : F.Knows K) {how : Sameness} {v w : Value M} {b : Bool} (ht : areOfOneType (F.val v) (F.val w) = true)
-    (h : K.comparedUnknown how v w = .ok b) : compared how (F.val v) (F.val w) = b := by
+theorem comparedOthers_sound (hF : F.Knows K) {how : Sameness} {v w : Value M} {b : Bool} (ht : areOfOneType (F.val v) (F.val w) = true)
+    (h : K.comparedOthers how v w = .ok b) : compared how (F.val v) (F.val w) = b := by
   have ht' : areOfOneType (F.val w) (F.val v) = true := by
     have := compared_comm .type (F.val v) (F.val w)
     simp only [compared, Bool.and_true] at this
     rw [← this]; exact ht
   -- SameValue and SameValueZero
-  have other {how : Sameness} (hh : how = .value ∨ how = .valueZero) (hs : areOneSymbol v w = false) (h : (match K.isNaN v, K.isNaN w with
+  have other {how : Sameness} (hh : how = .value ∨ how = .valueZero) (hs : areOne v w = false) (h : (match K.isNaN v, K.isNaN w with
       | .ok true, _ => K.isNaN w
       | _, .ok true => K.isNaN v
       | _, _ => K.askSame how v w) = .ok b) : compared how (F.val v) (F.val w) = b := by
@@ -266,17 +298,17 @@ theorem comparedUnknown_sound (hF : F.Knows K) {how : Sameness} {v w : Value M} 
       rw [compared_nan ht (isNaN_sound hF hn)]
       rcases hh with rfl | rfl <;> exact isNaN_sound hF h
     · exact askSame_sound hF (by rcases hh with rfl | rfl <;> exact nofun) h
-  cases hs : areOneSymbol v w with
+  cases hs : areOne v w with
   | true =>
-    obtain rfl := areOneSymbol_eq hs
+    obtain rfl := areOne_eq hs
     rw [compared_self _ ht]
-    cases how <;> simp only [Knowledge.comparedUnknown, hs] at h <;> first
+    cases how <;> simp only [Knowledge.comparedOthers, hs] at h <;> first
       | (cases h; rfl)
       | (cases hc : K.isNaN v with
          | error => rw [hc] at h; cases h
          | ok c => rw [hc] at h; cases h; rw [← isNaN_sound hF hc])
   | false =>
-    cases how <;> simp only [Knowledge.comparedUnknown, hs] at h
+    cases how <;> simp only [Knowledge.comparedOthers, hs] at h
     · cases h; simp only [compared, ht, Bool.and_self]
     · exact other (.inl rfl) hs h
     · exact other (.inr rfl) hs h
@@ -285,15 +317,33 @@ theorem comparedUnknown_sound (hF : F.Knows K) {how : Sameness} {v w : Value M} 
       · next hn _ => cases h; rw [compared_nan ht (isNaN_sound hF hn)]
       · exact askSame_sound (how := .strict) hF nofun h
 
+theorem comparedUnknown_sound (hF : F.Knows K) {how : Sameness} {v w : Value M} {b : Bool} (ht : areOfOneType (F.val v) (F.val w) = true)
+    (h : K.comparedUnknown how v w = .ok b) : compared how (F.val v) (F.val w) = b := by
+  have others {how : Sameness} (hh : how ≠ .type) (h : otherwise (K.ofIntegers v w (K.isEqual v w)) (K.comparedOthers how v w) = .ok b) :
+      compared how (F.val v) (F.val w) = b := by
+    rcases otherwise_ok h with h | h
+    · obtain ⟨h, n, m, hn, hm⟩ := ofIntegers_ok hF h
+      rw [← isEqual_sound hF hn hm h]
+      rcases integerOf_cases hn with e | ⟨x, e, hx⟩ <;> rw [e] at ht ⊢
+      · cases ht
+      · rcases integerOf_cases hm with e' | ⟨y, e', hy⟩ <;> rw [e'] at ht ⊢
+        · cases ht
+        · exact compared_integers hh hx hy
+    · exact comparedOthers_sound hF ht h
+  cases how with
+  | type => cases h; simp only [compared, ht, Bool.and_self]
+  | _ => exact others nofun h
+
 /-! ## Whether a value is another one (§5.2.8) -/
 
-/-- Whether a value is another one, when that is known. Of two Numbers or two Strings SameValue says it. -/
+/-- Whether a value is another one, when that is known. Of two Numbers or two Strings SameValue says it, and of two mathematical values whether they are equal. -/
 def Knowledge.isIt (K : Knowledge M.toSorts) (v w : Value M) : Told M.toSorts Bool :=
   match K.same v w with
   | some b => .ok b
-  | none => match K.isNumber v && K.isNumber w || K.isText v && K.isText w with
-    | true => K.comparedUnknown .value v w
-    | false => .error none
+  | none => match K.isNumber v && K.isNumber w || K.isText v && K.isText w, K.isQuantity v && K.isQuantity w with
+    | true, _ => K.comparedUnknown .value v w
+    | false, true => K.coincide v w
+    | false, false => .error none
 
 theorem isIt_sound (hF : F.Knows K) {v w : Value M} {b : Bool} (h : K.isIt v w = .ok b) : isSame (F.val v) (F.val w) = b := by
   unfold Knowledge.isIt at h
@@ -311,6 +361,11 @@ theorem isIt_sound (hF : F.Knows K) {v w : Value M} {b : Bool} (h : K.isIt v w =
         obtain ⟨t, ht⟩ := isText_sound hF hw
         rw [hs, ht]; rfl
     rw [← compared_value ht]; exact comparedUnknown_sound hF ht h
+  · next hq =>
+    rw [Bool.and_eq_true] at hq
+    obtain ⟨a, ha⟩ := isQuantity_sound hF hq.1
+    obtain ⟨b, hb⟩ := isQuantity_sound hF hq.2
+    rw [ha, hb]; exact coincide_sound hF ha hb h
   · cases h
 
 /-- Whether a value is one of some, when that is known. -/
@@ -361,9 +416,9 @@ theorem isKey_sound (hF : F.Knows K) {v : Value M} {s : M.Str} (hv : F.val v = .
 
 /-- Whether a Number is less than another one, when that is known. It is not when one of them is *NaN*. -/
 def Knowledge.isLess (K : Knowledge M.toSorts) (v w : Value M) : Told M.toSorts Bool :=
-  match K.isNaN v, K.isNaN w with
-  | .ok true, _ | _, .ok true => .ok false
-  | _, _ => K.answer .less [v, w]
+  otherwise (K.ofIntegers v w (K.isBefore v w)) <| match K.isNaN v, K.isNaN w with
+    | .ok true, _ | _, .ok true => .ok false
+    | _, _ => K.answer .less [v, w]
 
 /-- "`v` < `w`" and the like (§5.2.6) of two Numbers, not both of them known, when that is known. -/
 def Knowledge.isOrdered (K : Knowledge M.toSorts) (op : Notation.Compare) (v w : Value M) : Told M.toSorts Bool :=
@@ -378,7 +433,7 @@ where
   atMost (v w : Value M) : Told M.toSorts Bool := match K.isNaN v, K.isNaN w with
     | .ok true, _ | _, .ok true => .ok false
     | .error e, _ | _, .error e => .error e
-    | .ok false, .ok false => (K.answer .less [w, v]).map not
+    | .ok false, .ok false => (K.isLess w v).map not
 
 theorem numLt_nan {x y : M.Number} (h : M.numIs x M.numNaN = true ∨ M.numIs y M.numNaN = true) : M.numLt x y = false := by
   rw [Bool.eq_false_iff]
@@ -388,19 +443,24 @@ theorem numLt_nan {x y : M.Number} (h : M.numIs x M.numNaN = true ∨ M.numIs y 
   · rw [numIs_eq h, M.laws.numView_nan] at hl; exact hl
   · rw [numIs_eq h, M.laws.numView_nan] at hl; revert hl; cases M.numView x <;> exact id
 
+theorem isLess_sound (hF : F.Knows K) {v w : Value M} {x y : M.Number} {b : Bool} (hv : F.val v = .num x) (hw : F.val w = .num y) (h : K.isLess v w = .ok b) : M.numLt x y = b := by
+  have nan {v : Value M} {x : M.Number} {b : Bool} (e : F.val v = .num x) (h : K.isNaN v = .ok b) : M.numIs x M.numNaN = b := by
+    have := isNaN_sound hF h; rw [e] at this; exact this
+  rcases otherwise_ok h with h | h
+  · obtain ⟨h, n, m, hn, hm⟩ := ofIntegers_ok hF h
+    rw [← isBefore_sound hF hn hm (by rw [hv, hw]; exact .numbers _ _) h]
+    rw [hv] at hn; rw [hw] at hm
+    exact Val.bool.inj (Option.some.inj (less_value hn hm (.numbers _ _)))
+  · split at h
+    · next hn => cases h; exact numLt_nan (.inl (nan hv hn))
+    · next hn _ => cases h; exact numLt_nan (.inr (nan hw hn))
+    · exact hF.answer h (by rw [List.map_cons, List.map_cons, hv, hw]; rfl)
+
 theorem isOrdered_sound (hF : F.Knows K) {op : Notation.Compare} {v w : Value M} {x y : M.Number} (hv : F.val v = .num x) (hw : F.val w = .num y) {b : Bool}
     (h : K.isOrdered op v w = .ok b) : compareValues op (F.val v) (F.val w) = .ok b := by
   rw [hv, hw]
   have nan {v : Value M} {x : M.Number} {b : Bool} (e : F.val v = .num x) (h : K.isNaN v = .ok b) : M.numIs x M.numNaN = b := by
     have := isNaN_sound hF h; rw [e] at this; exact this
-  have less {v w : Value M} {x y : M.Number} {b : Bool} (hv : F.val v = .num x) (hw : F.val w = .num y) (h : K.answer .less [v, w] = .ok b) : M.numLt x y = b :=
-    hF.answer h (by rw [List.map_cons, List.map_cons, hv, hw]; rfl)
-  have isLess {v w : Value M} {x y : M.Number} {b : Bool} (hv : F.val v = .num x) (hw : F.val w = .num y) (h : K.isLess v w = .ok b) : M.numLt x y = b := by
-    unfold Knowledge.isLess at h
-    split at h
-    · next hn => cases h; exact numLt_nan (.inl (nan hv hn))
-    · next hn _ => cases h; exact numLt_nan (.inr (nan hw hn))
-    · exact less hv hw h
   have atMost {v w : Value M} {x y : M.Number} {b : Bool} (hv : F.val v = .num x) (hw : F.val w = .num y) (h : Knowledge.isOrdered.atMost K v w = .ok b) :
       (!(M.numIs x M.numNaN || M.numIs y M.numNaN) && !M.numLt y x) = b := by
     unfold Knowledge.isOrdered.atMost at h
@@ -410,12 +470,11 @@ theorem isOrdered_sound (hF : F.Knows K) {op : Notation.Compare} {v w : Value M}
     · cases h
     · cases h
     · next h₁ h₂ =>
-      cases hc : K.answer .less [w, v] with
-      | error => rw [hc] at h; cases h
-      | ok c => rw [hc] at h; cases h; rw [nan hv h₁, nan hw h₂, less hw hv hc]; rfl
+      obtain ⟨c, hc, rfl⟩ := map_ok h
+      rw [nan hv h₁, nan hw h₂, isLess_sound hF hw hv hc]; rfl
   cases op with
-  | lt => exact congrArg Except.ok (isLess hv hw h)
-  | gt => exact congrArg Except.ok (isLess hw hv h)
+  | lt => exact congrArg Except.ok (isLess_sound hF hv hw h)
+  | gt => exact congrArg Except.ok (isLess_sound hF hw hv h)
   | le => exact congrArg Except.ok (atMost hv hw h)
   | ge =>
     have := atMost hw hv h

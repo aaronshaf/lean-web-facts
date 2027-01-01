@@ -29,14 +29,15 @@ def OfMark.known : OfMark → Option Shape
 def OfMark.isKnown (o : OfMark) : Bool := o.known.isSome
 
 /-- What is known of the unknowns: the shape of each, and which of them is the value that an operation gives for some others. `math` says it of the marks of mathematical values: of one that
-nobody speaks of, nothing is known. The last two only help to find things again, so nobody has to trust them: `origin` says which operation an unknown is the value of, for which arguments,
-and `is` which Number or String it is, where the answer to a question said so. -/
+nobody speaks of, nothing is known. The last three only help to find things again, so nobody has to trust them: `origin` says which operation an unknown is the value of, for which arguments,
+`is` which Number or String it is, where the answer to a question said so, and `near` which integers it was compared with last: one that is not greater, and one that is greater. -/
 structure Knowledge (S : Sorts) where
   shape : Ref → Option Shape
   make : Op → List (Val S) → Option (Val S)
   math : Nat → OfMark := fun _ => .anything
   origin : Ref → Option (Op × List (Val S)) := fun _ => none
   is : Ref → Option (Val S) := fun _ => none
+  near : Val S → Option Int × Option Int := fun _ => (none, none)
 
 /-- Nothing is unknown. -/
 def Knowledge.nothing {S : Sorts} : Knowledge S := { shape := fun _ => none, make := fun _ _ => none, math := fun _ => .unused }
@@ -101,6 +102,35 @@ def Knowledge.answer {S : Sorts} (K : Knowledge S) (op : Op) (vs : List (Val S))
   match K.make op vs with
   | some (.bool b) => .ok b
   | _ => .error (some (op, vs))
+
+/-- Whether two values are one Symbol or one mark, so that they are the same unknown if they are one. -/
+def areOne {S : Sorts} : Val S → Val S → Bool
+  | .sym r, .sym s => Nat.beq r s
+  | .real x, .real y => match marked x, marked y with
+    | some r, some s => Nat.beq r s
+    | _, _ => false
+  | _, _ => false
+
+theorem areOne_eq {S : Sorts} {v w : Val S} (h : areOne v w = true) : v = w := by
+  cases v <;> cases w <;> first
+    | (cases h; done)
+    | exact congrArg Val.sym (Nat.eq_of_beq_eq_true h)
+    | skip
+  next x y =>
+  simp only [areOne] at h
+  cases hx : marked x <;> cases hy : marked y <;> simp only [hx, hy] at h <;> first
+    | (cases h; done)
+    | rw [marked_some hx, marked_some hy, Nat.eq_of_beq_eq_true h]
+
+/-- The operation that an unknown is the value of, and its arguments. -/
+def Knowledge.madeOf {S : Sorts} (K : Knowledge S) (v : Val S) : Option (Op × List (Val S)) :=
+  match (match v with | .sym r => K.origin r | .real x => (marked x).bind K.origin | _ => none) with
+  | some (op, vs) => match K.make op vs with
+    | some w => match areOne v w with
+      | true => some (op, vs)
+      | false => none
+    | none => none
+  | none => none
 
 theorem toOption_ok {ε α : Type} {x : Except ε α} {a : α} (h : x.toOption = some a) : x = .ok a := by
   cases x with
@@ -218,6 +248,21 @@ theorem answer (hF : F.Knows K) {op : Op} {vs : List (Value M)} {b c : Bool} (h 
   split at h
   · next hm => cases h; cases (hF.made _ _ _ _ hm hv).symm; rfl
   · cases h
+
+/-- An unknown that an operation made has the value that the operation gives. -/
+theorem madeOf (hF : F.Knows K) {v w : Value M} {op : Op} {vs : List (Value M)} (h : K.madeOf v = some (op, vs)) (hw : op.value (vs.map F.val) = some w) : F.val v = w := by
+  unfold Knowledge.madeOf at h
+  split at h
+  case h_2 => cases h
+  next op' vs' _ =>
+  split at h
+  case h_2 => cases h
+  next u hm =>
+  split at h
+  case h_2 => cases h
+  next hu =>
+  cases h
+  rw [areOne_eq hu]; exact hF.made _ _ _ _ hm hw
 
 theorem isUnknown (hF : F.Knows K) {v : Value M} (h : K.clear v = true) : F.isUnknown v = false := by
   cases v with

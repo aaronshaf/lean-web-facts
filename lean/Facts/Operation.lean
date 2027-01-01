@@ -28,13 +28,13 @@ inductive Side where
   | start | stop | both
 deriving DecidableEq, Repr
 
-/-- An operation on values of the language. -/
+/-- An operation on values of the language, or on integers that are mathematical values. -/
 inductive Op where
-  /-- Number::add (§6.1.6.1.7) -/
+  /-- Number::add (§6.1.6.1.7), or the sum of two integers -/
   | sum
-  /-- a Number with the other sign (§6.1.6.1.1) -/
+  /-- a Number (§6.1.6.1.1) or an integer with the other sign -/
   | minus
-  /-- the product of two Numbers (§6.1.6.1.4) -/
+  /-- the product of two Numbers (§6.1.6.1.4) or of two integers -/
   | product
   /-- the quotient of two Numbers (§6.1.6.1.5) -/
   | quotient
@@ -54,17 +54,22 @@ inductive Op where
   | text
   /-- the concatenation of some Strings (§6.1.4) -/
   | concat
-  /-- how many code units a String has, as a Number -/
+  /-- how many code units a String has, which is an integer -/
   | length
-  /-- what is in a String from one place up to another one (§6.1.4, substring) -/
+  /-- what is in a String from one place up to another one (§6.1.4, substring). The places are integers -/
   | part
+  /-- 𝔽(_x_) of an integer (§6.1.6.1) -/
+  | toNumber
+  /-- ℝ(_x_) of a Number (§5.2.6) -/
+  | toMath
   /-- a String without the white space at an end, or at both -/
   | trim (side : Side)
   /-- whether a Number is *NaN* -/
   | isNaN
   /-- whether a Number is an integral one (§6.1.6.1) -/
   | isWhole
-  /-- whether a Number is less than another one (§6.1.6.1.12), and not when one of them is *NaN*; or whether a String comes before another one (§7.2.12) -/
+  /-- whether a Number is less than another one (§6.1.6.1.12), and not when one of them is *NaN*; whether an integer is less than another one; or whether a String comes before another
+  one (§7.2.12) -/
   | less
   /-- whether two Numbers or two Strings are the same, for one of the operations of §7.2 that say it -/
   | same (how : Sameness)
@@ -75,7 +80,7 @@ deriving DecidableEq, Repr
 /-- All of them, for whoever looks for one. -/
 def Op.all : List Op :=
   [.sum, .minus, .product, .quotient, .remainder, .bits .and, .bits .xor, .bits .or, .bits .left, .bits .right, .bits .rightZero, .bitNot, .rounded .ceil, .rounded .floor, .rounded .round,
-    .rounded .trunc, .magnitude, .root, .text, .concat, .length, .part, .trim .start, .trim .stop, .trim .both, .isNaN, .isWhole, .less,
+    .rounded .trunc, .magnitude, .root, .text, .concat, .length, .part, .toNumber, .toMath, .trim .start, .trim .stop, .trim .both, .isNaN, .isWhole, .less,
     .same .type, .same .value, .same .valueZero, .same .strict, .truth]
 
 theorem Op.mem_all (op : Op) : op ∈ Op.all := by cases op <;> first | (rename_i k; cases k <;> decide) | decide
@@ -206,17 +211,14 @@ def rootOf (x : M.Number) : M.Number :=
   | .negInf => M.numNaN
   | _ => x
 
-/-- The natural number that a Number is, and 0 for one that is none. -/
-def naturalOf (x : M.Number) : Nat :=
-  match Prim.intOfNum x with
-  | some (.ofNat n) => n
-  | _ => 0
-
 /-- What an operation gives. -/
 def Op.value : Op → List (Value M) → Option (Value M)
   | .sum, [.num x, .num y] => some (.num (M.numAdd x y))
+  | .sum, [.math (.int m), .math (.int n)] => some (.math (.int (m + n)))
   | .minus, [.num x] => some (.num (M.numNeg x))
+  | .minus, [.math (.int n)] => some (.math (.int (-n)))
   | .product, [.num x, .num y] => some (.num (M.numMul x y))
+  | .product, [.math (.int m), .math (.int n)] => some (.math (.int (m * n)))
   | .quotient, [.num x, .num y] => some (.num (M.numDiv x y))
   | .remainder, [.num x, .num y] => some (.num (remainderOf x y))
   | .bits op, [.num x, .num y] => some (.num (M.numOf (.int (op.value x y))))
@@ -226,12 +228,15 @@ def Op.value : Op → List (Value M) → Option (Value M)
   | .root, [.num x] => some (.num (rootOf x))
   | .text, [.num x] => some (.str (M.strOfUnits (numberUnits x)))
   | .concat, vs => (strings vs).map fun ss => .str (Prim.concatAll 64 ss)
-  | .length, [.str s] => some (.num (M.numOf (.int (M.strLength s))))
-  | .part, [.str s, .num x, .num y] => some (.str (M.strSub s (naturalOf x) (naturalOf y)))
+  | .length, [.str s] => some (.math (.int (M.strLength s)))
+  | .part, [.str s, .math (.int m), .math (.int n)] => some (.str (M.strSub s m.toNat n.toNat))
+  | .toNumber, [.math (.int n)] => some (.num (M.numOf (.int n)))
+  | .toMath, [.num x] => (M.numMath x).map .math
   | .trim side, [.str s] => some (.str (trimmed side s))
   | .isNaN, [.num x] => some (.bool (M.numIs x M.numNaN))
   | .isWhole, [.num x] => some (.bool (Prim.intOfNum x).isSome)
   | .less, [.num x, .num y] => some (.bool (M.numLt x y))
+  | .less, [.math (.int m), .math (.int n)] => some (.bool (decide (m < n)))
   | .less, [.str s, .str t] => some (.bool (unitsLess (M.strUnits s) (M.strUnits t)))
   | .same how, [v, w] => some (.bool (compared how v w))
   | .truth, [.num x] => some (.bool (!(isZero x || M.numIs x M.numNaN)))

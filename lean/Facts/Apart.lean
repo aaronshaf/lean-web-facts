@@ -105,34 +105,23 @@ theorem isNumber_sound (hF : F.Knows K) {v : Value M} (h : K.isNumber v = true) 
 
 /-- The Number that an unknown String is the text of, when it was made that way. -/
 def Knowledge.textOf (K : Knowledge M.toSorts) (v : Value M) : Option (Value M) :=
-  match v with
-  | .sym r => match K.origin r with
-    | some (.text, [w]) => match K.make .text [w], K.isNumber w with
-      | some (.sym r'), true => match Nat.beq r r' with
-        | true => some w
-        | false => none
-      | _, _ => none
-    | _ => none
+  match K.madeOf v with
+  | some (.text, [w]) => match K.isNumber w with
+    | true => some w
+    | false => none
   | _ => none
 
 theorem textOf_sound (hF : F.Knows K) {v w : Value M} (h : K.textOf v = some w) : ∃ x, F.val w = .num x ∧ F.val v = .str (M.strOfUnits (numberUnits x)) := by
   unfold Knowledge.textOf at h
   split at h
   case h_2 => cases h
-  next r =>
+  next u hm =>
   split at h
   case h_2 => cases h
-  next u _ =>
-  split at h
-  case h_2 => cases h
-  next r' hm hs =>
-  split at h
-  case h_2 => cases h
-  next hr =>
+  next hs =>
   cases h
-  obtain rfl := Nat.eq_of_beq_eq_true hr
   obtain ⟨x, hx⟩ := isNumber_sound hF hs
-  exact ⟨x, hx, hF.made _ _ _ _ hm (by rw [List.map_cons, List.map_nil, hx]; rfl)⟩
+  exact ⟨x, hx, hF.madeOf hm (by rw [List.map_cons, List.map_nil, hx]; rfl)⟩
 
 /-! ## Strings that begin in another way -/
 

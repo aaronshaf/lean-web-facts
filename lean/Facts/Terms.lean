@@ -1,4 +1,5 @@
 import EcmaEngine.StringCorrect
+import Facts.Bounds
 import Facts.Digits
 import Facts.Trimming
 import Facts.Within
@@ -26,14 +27,30 @@ def mostTogether : List Shape → Option Nat
   | .string n :: ss => (mostTogether ss).map (n + ·)
   | _ :: _ => none
 
+/-- How many code units of a String with `most` at most are between two places, the first one not before `l` and the second one not behind `m`. -/
+def mostBetween (most : Nat) (l m : Option Int) : Nat :=
+  match m with
+  | some m => min most (m.toNat - (l.getD 0).toNat)
+  | none => most
+
 /-- What is known of the value that an operation gives, from what is known of its arguments. -/
 def Op.shape : Op → List Shape → Option Shape
-  | .sum, [a, b] | .product, [a, b] | .quotient, [a, b] | .remainder, [a, b] | .bits _, [a, b] => if a.isNumber && b.isNumber then some .number else none
-  | .minus, [a] | .bitNot, [a] | .rounded _, [a] | .magnitude, [a] | .root, [a] => if a.isNumber then some .number else none
+  | .sum, [a, b] => a.sum b
+  | .product, [a, b] => a.product b
+  | .quotient, [a, b] => a.someNumber b
+  | .remainder, [a, b] => a.remainder b
+  | .bits op, [a, b] => a.bits op b
+  | .minus, [a] => a.minus
+  | .bitNot, [a] => a.bitNot
+  | .rounded _, [a] => a.rounded
+  | .magnitude, [a] => a.magnitude
+  | .root, [a] => if a.isNumber then some .number else none
   | .text, [a] => if a.isNumber then some (.string 100) else none
   | .concat, ss => (mostTogether ss).map .string
-  | .length, [.string _] => some .number
-  | .part, [.string most, a, b] => if a.isNumber && b.isNumber then some (.string most) else none
+  | .length, [.string most] => some (.integer (some 0) (some most))
+  | .part, [.string most, .integer l _, .integer _ m] => some (.string (mostBetween most l m))
+  | .toNumber, [.integer l m] => some (.numberOf l m)
+  | .toMath, [.whole l m] => some (.integer l m)
   | .trim _, [.string most] => some (.string most)
   | _, _ => none
 
@@ -63,15 +80,19 @@ theorem Op.shape_sound {op : Op} {ss : List Shape} {vs : List (Value M)} {s : Sh
   | sum | product | quotient | remainder | bits =>
     rcases h with _ | ⟨h₁, _ | ⟨h₂, _ | ⟨h₃, h⟩⟩⟩ <;> first
       | (cases hs; done)
-      | skip
-    simp only [Op.shape] at hs
-    split at hs <;> cases hs
-    next hn =>
-    rw [Bool.and_eq_true] at hn
-    obtain ⟨x, rfl⟩ := isNumber_has hn.1 h₁
-    obtain ⟨y, rfl⟩ := isNumber_has hn.2 h₂
-    exact ⟨_, rfl, .number _⟩
-  | minus | bitNot | rounded | magnitude | root =>
+      | exact Shape.sum_sound h₁ h₂ hs
+      | exact Shape.product_sound h₁ h₂ hs
+      | exact Shape.remainder_sound h₁ h₂ hs
+      | exact Shape.bits_sound h₁ h₂ hs
+      | exact someNumber_sound (fun _ _ => rfl) h₁ h₂ hs
+  | minus | bitNot | rounded | magnitude =>
+    rcases h with _ | ⟨h₁, _ | ⟨h₂, h⟩⟩ <;> first
+      | (cases hs; done)
+      | exact Shape.minus_sound h₁ hs
+      | exact Shape.bitNot_sound h₁ hs
+      | exact Shape.rounded_sound h₁ hs
+      | exact Shape.magnitude_sound h₁ hs
+  | root =>
     rcases h with _ | ⟨h₁, _ | ⟨h₂, h⟩⟩ <;> first
       | (cases hs; done)
       | skip
@@ -103,7 +124,9 @@ theorem Op.shape_sound {op : Op} {ss : List Shape} {vs : List (Value M)} {s : Sh
     cases h with
     | nil => cases hs
     | cons h₁ h => cases h with
-      | nil => cases h₁ <;> cases hs; exact ⟨_, rfl, .number _⟩
+      | nil => cases h₁ with
+        | string s hl => cases hs; exact ⟨_, rfl, .integer _ (liesIn_iff.2 ⟨fun _ e => by cases e; exact Int.natCast_nonneg _, fun _ e => by cases e; exact Int.ofNat_le.2 hl⟩)⟩
+        | _ => cases hs
       | cons h₂ h => cases h₁ <;> cases hs
   | part =>
     cases h with
@@ -115,18 +138,41 @@ theorem Op.shape_sound {op : Op} {ss : List Shape} {vs : List (Value M)} {s : Sh
         | cons h₃ h => cases h with
           | nil =>
             cases h₁ with
-            | string s hl =>
-              simp only [Op.shape] at hs
-              split at hs <;> cases hs
-              next hn =>
-              rw [Bool.and_eq_true] at hn
-              obtain ⟨x, rfl⟩ := isNumber_has hn.1 h₂
-              obtain ⟨y, rfl⟩ := isNumber_has hn.2 h₃
-              refine ⟨_, rfl, .string _ ?_⟩
-              rw [M.laws.strLength_eq] at hl ⊢
-              rw [M.laws.strUnits_sub, List.length_drop, List.length_take]; omega
+            | string s hl => cases h₂ with
+              | integer i hi => cases h₃ with
+                | integer j hj =>
+                  cases hs
+                  refine ⟨_, rfl, .string _ ?_⟩
+                  rw [M.laws.strLength_eq] at hl ⊢
+                  rw [M.laws.strUnits_sub, List.length_drop, List.length_take]
+                  next l _ _ m =>
+                  have first : (l.getD 0).toNat ≤ i.toNat := by
+                    cases l with
+                    | none => exact Nat.zero_le _
+                    | some l => have := (liesIn_iff.1 hi).1 l rfl; show l.toNat ≤ _; omega
+                  cases m with
+                  | none => unfold mostBetween; simp only; omega
+                  | some m => have := (liesIn_iff.1 hj).2 m rfl; unfold mostBetween; simp only; omega
+                | _ => cases hs
+              | _ => cases hs
             | _ => cases hs
-          | cons h₄ h => cases h₁ <;> cases hs
+          | cons h₄ h => cases h₁ <;> cases h₂ <;> cases h₃ <;> cases hs
+  | toNumber =>
+    cases h with
+    | nil => cases hs
+    | cons h₁ h => cases h with
+      | nil => cases h₁ with
+        | integer n hn => cases hs; exact ⟨_, rfl, numberOf_has hn (M.laws.numView_of (.int n) n rfl)⟩
+        | _ => cases hs
+      | cons h₂ h => cases h₁ <;> cases hs
+  | toMath =>
+    cases h with
+    | nil => cases hs
+    | cons h₁ h => cases h with
+      | nil => cases h₁ with
+        | whole x n hn hx => cases hs; exact ⟨.math (.int n), by simp only [Op.value, numMath_whole hx, Option.map_some], .integer n hn⟩
+        | _ => cases hs
+      | cons h₂ h => cases h₁ <;> cases hs
   | trim side =>
     cases h with
     | nil => cases hs

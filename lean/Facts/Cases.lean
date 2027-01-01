@@ -20,7 +20,7 @@ variable {M : Model}
 /-- Whether an operation gives a Boolean for values of these shapes. -/
 def Op.asks : Op → List Shape → Bool
   | .isNaN, [a] | .isWhole, [a] => a.isNumber
-  | .less, [.string _, .string _] | .same _, [_, _] | .truth, [.string _] => true
+  | .less, [.string _, .string _] | .less, [.integer _ _, .integer _ _] | .same _, [_, _] | .truth, [.string _] => true
   | .less, [a, b] => a.isNumber && b.isNumber
   | .truth, [a] => a.isNumber
   | _, _ => false
@@ -37,13 +37,22 @@ theorem Op.asks_sound {op : Op} {ss : List Shape} {vs : List (Value M)} (h : Hav
 section
 variable [DecidableEq (Value M)]
 
-/-- The same, and the answer to a question. Where that says of an unknown that it is the same as another value, this one is used in its place from then on. -/
+/-- The same, and the answer to a question. Where that says of an unknown that it is the same as another value, this one is used in its place from then on. What is said of an integer is a
+bound of it, and the last one is always the closest, since nobody asks what the bounds say. -/
 def Knowledge.assume (K : Knowledge M.toSorts) (op : Op) (args : List (Value M)) (b : Bool) : Knowledge M.toSorts :=
   { K with
     make := fun o vs => if o = op ∧ vs = args then some (.bool b) else K.make o vs
     is := match op, args, b with
       | .same .value, [.sym s, w], true => fun r => if (r : Nat) = s then some w else K.is r
-      | _, _, _ => K.is }
+      | _, _, _ => K.is
+    near := match op, args with
+      | .less, [v, w] => match integerOf w with
+        | some c => fun u => match decide (u = v), b with
+          | true, true => ((K.near u).1, some c)
+          | true, false => (some c, (K.near u).2)
+          | false, _ => K.near u
+        | none => K.near
+      | _, _ => K.near }
 
 variable {F G : Filling M.toSorts} {K : Knowledge M.toSorts}
 

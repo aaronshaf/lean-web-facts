@@ -38,12 +38,6 @@ theorem ends_right {P : Machine.Program} {H : HostOps M} {cx : List Ref} {ag : R
     (h : EndsIn P H cx ag σ a vs fun w τ => w = u ∧ τ = σ) (hv : F.val v = u) : EndsIn P H cx ag σ a vs fun w τ => w = F.val v ∧ Adds σ τ :=
   h.imp fun _ _ ⟨e, e'⟩ => ⟨e.trans hv.symm, e' ▸ .none⟩
 
-/-- What a result is made of, when it was made. -/
-theorem map_ok {ε α β : Type} {f : α → β} {x : Except ε α} {b : β} (h : x.map f = .ok b) : ∃ a, x = .ok a ∧ f a = b := by
-  cases x with
-  | error => cases h
-  | ok a => cases h; exact ⟨a, rfl, rfl⟩
-
 /-! ## Numbers -/
 
 /-- Whether an operation on two Numbers gives the same for them in either order. -/
@@ -210,7 +204,7 @@ def Knowledge.less (K : Knowledge M.toSorts) (v w : Value M) : Told M.toSorts (V
   | false, true, _ => match K.isNaN v, K.isNaN w with
     | .ok true, _ | _, .ok true => .ok .undefined
     | .error e, _ | _, .error e => .error e
-    | .ok false, .ok false => (K.answer .less [v, w]).map .bool
+    | .ok false, .ok false => (K.isLess v w).map .bool
   | false, false, true => (K.answer .less [v, w]).map .bool
   | _, _, _ => .error none
 
@@ -239,7 +233,10 @@ theorem less_sound (hF : F.Knows K) {v w u : Value M} (h : K.less v w = .ok u) :
     · next hn _ => cases h; rw [nan ey hn, Bool.or_true]; rfl
     · cases h
     · cases h
-    · next hv hw => rw [nan ex hv, nan ey hw]; exact answers h rfl
+    · next hv hw =>
+      rw [nan ex hv, nan ey hw]
+      obtain ⟨c, hc, rfl⟩ := map_ok h
+      rw [isLess_sound hF ex ey hc]; rfl
   · next _ hn =>
     rw [Bool.and_eq_true] at hn
     obtain ⟨s, ex⟩ := isText_sound hF hn.1
@@ -291,13 +288,41 @@ theorem Summary.lessThan_right {P : Machine.Program} (has : HasNumbers P) : (Sum
     · cases h
   · cases h
 
+/-- Whether a Number or a String is taken for *true* (§7.1.2), when that is known: whether it is none of 0, *-0* and *NaN*, or whether it isn't empty. -/
+def Knowledge.truth (K : Knowledge M.toSorts) (v : Value M) : Told M.toSorts Bool :=
+  match K.isNumber v, K.isText v with
+  | true, _ => otherwise ((K.ofIntegers v (.math (.int 0)) (K.isEqual v (.math (.int 0)))).map not) (K.answer .truth [v])
+  | false, true => (K.isEmpty v).map not
+  | false, false => .error none
+
+theorem truth_sound (hF : F.Knows K) {v : Value M} {b : Bool} (h : K.truth v = .ok b) :
+    (∃ x, F.val v = .num x ∧ (!(isZero x || M.numIs x M.numNaN)) = b) ∨ ∃ s, F.val v = .str s ∧ (!(M.strUnits s).isEmpty) = b := by
+  unfold Knowledge.truth at h
+  split at h
+  · next hn =>
+    obtain ⟨x, hx⟩ := isNumber_sound hF hn
+    refine .inl ⟨x, hx, ?_⟩
+    rcases otherwise_ok h with h | h
+    · obtain ⟨c, hc, rfl⟩ := map_ok h
+      obtain ⟨hc, n, m, hn, hm⟩ := ofIntegers_ok hF hc
+      cases hm
+      rw [← isEqual_sound hF hn (m := 0) rfl hc]
+      rw [hx] at hn
+      rw [isZero_integer (wholeOf_iff.1 hn), numIs_nan (wholeOf_iff.1 hn), Bool.or_false]
+    · exact hF.answer h (by rw [List.map_cons, List.map_nil, hx]; rfl)
+  · next ht =>
+    obtain ⟨s, hs⟩ := isText_sound hF ht
+    refine .inr ⟨s, hs, ?_⟩
+    obtain ⟨c, hc, rfl⟩ := map_ok h
+    rw [← isEmpty_sound hF hs hc]
+    cases M.strUnits s <;> rfl
+  · cases h
+
 /-- ToBoolean (§7.1.2) of an unknown Number or String. -/
 def Summary.truth : Summary M where
   alg := n%"ToBoolean"
   answer K vs := match vs with
-    | [.sym r] => match K.shape r with
-      | some _ => (K.answer .truth [.sym r]).map .bool
-      | none => .error none
+    | [.sym r] => (K.truth (.sym r)).map .bool
     | _ => .error none
 
 theorem Summary.truth_right {P : Machine.Program} (has : HasSteps P) : (Summary.truth (M := M)).Right P := by
@@ -305,17 +330,11 @@ theorem Summary.truth_right {P : Machine.Program} (has : HasSteps P) : (Summary.
   simp only [Summary.truth] at h
   split at h
   · next r =>
-    split at h
-    · next s hr =>
-      obtain ⟨b, hb, rfl⟩ := map_ok h
-      obtain ⟨⟨x, hl⟩, hw, hx⟩ := hF.has r s hr
-      have said := fun c => hF.answer (c := c) hb
-      simp only [List.map_cons, List.map_nil, F.val_sym_unknown hw] at said ⊢
-      cases hx with
-      | number x | whole x => exact ends_right (truth_of_number has x) (by rw [said _ rfl]; rfl)
-      | string s _ => exact ends_right (truth_of_string has s) (by rw [said _ rfl]; rfl)
-      | _ => cases hl
-    · cases h
+    obtain ⟨b, hb, rfl⟩ := map_ok h
+    rw [List.map_cons, List.map_nil]
+    rcases truth_sound hF hb with ⟨x, hx, rfl⟩ | ⟨s, hs, rfl⟩
+    · rw [hx]; exact ends_right (truth_of_number has x) rfl
+    · rw [hs]; exact ends_right (truth_of_string has s) rfl
   · cases h
 
 /-! ## All of them -/

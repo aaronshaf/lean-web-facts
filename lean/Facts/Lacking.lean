@@ -29,7 +29,7 @@ def Knowledge.lacksFor (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) (σ 
   | .field e _ | .elements e | .asCompletion e => K.lacksFor E L σ e
   | .index e i => K.lacksFor E L σ e <|> K.lacksFor E L σ i
   | .prim p es => K.lacksForOne E L σ es <|> match K.evalArgs E L es σ with
-    | .ok vs σ => if K.readsAll σ p vs then none else (K.ofTexts σ p vs).lacks
+    | .ok vs σ => if K.readsAll σ p vs then none else (K.ofUnknowns σ p vs).lacks
     | .fail _ _ => none
   | .same how a b => K.lacksFor E L σ a <|> K.lacksFor E L σ b <|> match K.evalAll E L [a, b] σ with
     | .ok [v, w] _ => (K.compared how v w).lacks
@@ -54,7 +54,7 @@ def Knowledge.lacksToTest (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) (
     | .ok [.list r, v] σ => (K.isOneOf v (M.elems σ r)).lacks
     | _ => none
   | .compare op a b => K.lacksForOne E L σ [a, b] <|> match K.evalAll E L [a, b] σ with
-    | .ok [v, w] _ => if K.isNumber v && K.isNumber w then (K.isOrdered op v w).lacks else none
+    | .ok [v, w] _ => (K.inThisOrder op v w).lacks
     | _ => none
   | .not c => K.lacksToTest E L σ c
   | .and cs | .or cs => K.lacksToTestOne E L σ cs
@@ -68,7 +68,7 @@ def Knowledge.lacksToTest (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) (
     | .ok [.list r, v] σ => (K.isOneOfByValue v (M.elems σ r)).lacks
     | _ => none
   | .compareByValue op a b => K.lacksForOne E L σ [a, b] <|> match K.evalAll E L [a, b] σ with
-    | .ok [v, w] _ => if K.isNumber v && K.isNumber w then (K.isOrdered op v w).lacks else none
+    | .ok [v, w] _ => (K.inThisOrder op v w).lacks
     | _ => none
   | .isA e t => K.lacksFor E L σ e <|> match K.eval E L e σ with
     | .ok v σ => (K.isOf E σ t v).lacks
