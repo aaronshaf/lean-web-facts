@@ -1,0 +1,236 @@
+import Ecma.Machine.Act
+import Facts.Memory.Prims
+
+/-!
+# Each action goes no further than what it has
+
+`act_acts`: whatever an action puts into the store was in its operands or can be got to from there, and it makes no other object one of these (spec 026 FR2). The one that takes garbage is left
+out.
+-/
+
+namespace Facts.Memory.Reach
+
+open Ecma Ecma.Machine
+
+variable {M : Model} {G : Reach M} {σ τ : M.Store} {E : Env M}
+
+/-- What an action comes to goes no further. -/
+def Acts (G : Reach M) (σ : M.Store) : Acted M → Prop
+  | .ok τ context => G.Good τ ∧ G.Later σ τ ∧ G.All τ context
+  | .fail _ _ => True
+
+@[grind =] theorem acts_ok {cx : List Ref} : G.Acts σ (.ok τ cx) = (G.Good τ ∧ G.Later σ τ ∧ G.All τ cx) := rfl
+@[grind =] theorem acts_fail {why : Fault} : G.Acts σ (.fail why τ : Acted M) = True := rfl
+@[grind .] theorem acts_badArgs : G.Acts σ (Act.badArgs σ : Acted M) := trivial
+@[grind .] theorem acts_notOfTheLanguage : G.Acts σ (Act.notOfTheLanguage σ : Acted M) := trivial
+
+/-! ## What they are made of -/
+
+@[grind ←] theorem without_in {is : Value M → Bool} : ∀ {vs : List (Value M)}, G.In σ vs → G.In σ (Act.without is vs)
+  | [], h => h
+  | v :: vs, h => by
+    have ih := without_in (is := is) (vs := vs)
+    unfold Act.without; gives
+
+@[grind →] theorem inserted_in {v : Value M} (hv : G.In σ v) : ∀ {i : Nat} {ws vs : List (Value M)}, G.In σ ws → Act.inserted v i ws = some vs → G.In σ vs
+  | 0, ws, vs, hw, h => by unfold Act.inserted at h; cases h; rw [in_cons]; exact ⟨hv, hw⟩
+  | i + 1, [], _, _, h => by cases h
+  | i + 1, w :: ws, vs, hw, h => by
+    have ih := fun us => inserted_in hv (i := i) (ws := ws) (vs := us)
+    unfold Act.inserted at h
+    revert h; gives
+
+theorem sortedByKey_in : ∀ {ws : List (Value M)} {sorted : List (List Nat × Value M)} {vs : List (Value M)}, G.In σ ws → (∀ p ∈ sorted, G.In σ p.2) →
+    Act.sortedByKey σ ws sorted = some vs → G.In σ vs
+  | [], sorted, vs, _, hs, h => by cases h; rw [in_map]; exact hs
+  | w :: ws, sorted, vs, hw, hs, h => by
+    rw [in_cons] at hw
+    unfold Act.sortedByKey at h
+    split at h
+    · exact sortedByKey_in hw.2 (insertByKey_in hw.1 hs) h
+    · cases h
+
+@[grind →] theorem sortedByKey_in' {ws vs : List (Value M)} (hw : G.In σ ws) (h : Act.sortedByKey σ ws [] = some vs) : G.In σ vs := sortedByKey_in hw (by simp) h
+
+theorem methods_goes {o : Ref} : ∀ {ms : List (Name × AlgId)} {σ : M.Store}, G.Good σ → G.Has σ o → G.Goes σ (Act.setFields o ms σ)
+  | [], σ, hσ, _ => ⟨hσ, .refl σ⟩
+  | (m, a) :: ms, σ, hσ, ho => by
+    have h₁ := setField_goes (G := G) (f := m) (v := .alg a) hσ ho (by rw [in_alg]; trivial)
+    have h₂ := methods_goes (ms := ms) h₁.1 (h₁.2.has ho)
+    exact ⟨h₂.1, h₁.2.trans h₂.2⟩
+grind_pattern methods_goes => G.Good σ, Act.setFields o ms σ
+
+@[grind →] theorem language_in {v : Value M} {w : LanguageValue M.toSorts} (hv : G.In σ v) (h : v.language? = some w) : G.In σ w := by
+  cases v <;> first | (cases h; done) | (cases h; exact hv)
+
+@[grind →] theorem key_in {v : Value M} {k : Key M.toSorts} (hv : G.In σ v) (h : v.key? = some k) : G.In σ k := by
+  cases v <;> first | (cases h; done) | (cases h; exact hv)
+
+@[grind =] theorem in_language {v : LanguageValue M.toSorts} : G.In σ v.val = G.In σ v := rfl
+@[grind =] theorem in_propertyKey {k : Key M.toSorts} : G.In σ k.val = G.In σ k := rfl
+@[grind .] theorem undefined_in : G.In σ (.undefined : LanguageValue M.toSorts) := by rw [in_lang]; exact in_undefined.mpr trivial
+
+theorem fieldOr_in (hσ : G.Good σ) {d : Ref} {f : Name} {v w : LanguageValue M.toSorts} (hd : G.Has σ d) (hv : G.In σ v) (h : Act.fieldOr σ d f v = some w) : G.In σ w := by
+  unfold Act.fieldOr at h
+  revert h; gives
+
+grind_pattern fieldOr_in => G.Good σ, Act.fieldOr σ d f v, some w
+
+@[grind →] theorem written_in (hσ : G.Good σ) {d : Ref} {p q : Ecma.Property M.toSorts} (hd : G.Has σ d) (hp : G.In σ p) (h : Act.written σ d p = some q) : G.In σ q := by
+  cases p with
+  | data v w e c =>
+    unfold Act.written at h
+    simp only at h
+    split at h
+    · next hv => cases h; rw [in_data] at hp ⊢; exact fieldOr_in hσ hd hp hv
+    · cases h
+  | accessor g s e c =>
+    unfold Act.written at h
+    simp only at h
+    rw [in_accessor] at hp
+    split at h
+    · next hg hs => cases h; rw [in_accessor]; exact ⟨fieldOr_in hσ hd hp.1 hg, fieldOr_in hσ hd hp.2 hs⟩
+    · cases h
+
+theorem forgetDepth_goes {cx : List Ref} (hσ : G.Good σ) (hc : G.All σ cx) : G.Goes σ (Act.forgetDepth σ cx) := by
+  unfold Act.forgetDepth
+  split <;> grind
+grind_pattern forgetDepth_goes => G.Good σ, Act.forgetDepth σ cx
+
+theorem storeElems_goes {r : Ref} : ∀ {vs : List (Value M)} {i : Nat} {σ : M.Store}, G.Good σ → G.Has σ r → G.In σ vs → G.Goes σ (Machine.Memory.storeElems r i vs σ)
+  | [], _, σ, hσ, _, _ => ⟨hσ, .refl σ⟩
+  | v :: vs, i, σ, hσ, hr, hv => by
+    rw [in_cons] at hv
+    have h₁ := setElem_goes (G := G) (i := i) hσ hr hv.1
+    have h₂ := storeElems_goes (vs := vs) (i := i + 1) h₁.1 (h₁.2.has hr) (h₁.2.in hv.2)
+    exact ⟨h₂.1, h₁.2.trans h₂.2⟩
+grind_pattern storeElems_goes => G.Good σ, Machine.Memory.storeElems r i vs σ
+
+theorem prependTo_gives {v : Value M} {r : Res M (List (Value M))} (h : G.Gives σ r) (hv : G.In σ v) : G.Gives σ (prependTo v r) := by
+  cases r with
+  | ok vs τ => exact ⟨h.1, h.2.1, by rw [in_cons]; exact ⟨h.2.1.in hv, h.2.2⟩⟩
+  | fail => trivial
+grind_pattern prependTo_gives => G.Gives σ (prependTo v r)
+
+theorem bindArgs_gives {lenient : Bool} : ∀ {ps : List Notation.ParamMode} {args : List (Value M)} {σ : M.Store}, G.Good σ → G.In σ args → G.Gives σ (bindArgs lenient ps args σ)
+  | [], [], σ, hσ, _ => ⟨hσ, .refl σ, by rw [in_nil]; trivial⟩
+  | [], _ :: _, σ, hσ, _ => by unfold bindArgs; split <;> first | trivial | exact ⟨hσ, .refl σ, by rw [in_nil]; trivial⟩
+  | .rest :: ps, args, σ, hσ, ha => by
+    unfold bindArgs
+    have h := newList_gives (G := G) (vs := args.take (args.length - ps.length)) hσ (in_take ha)
+    split
+    · next v τ hn =>
+      rw [hn] at h
+      exact (prependTo_gives (bindArgs_gives (ps := ps) h.1 (in_drop (h.2.1.in ha))) h.2.2).before h.2.1
+    · trivial
+  | .required :: ps, [], σ, hσ, ha => by
+    unfold bindArgs
+    split
+    · exact prependTo_gives (bindArgs_gives hσ ha) (by rw [in_undefined]; trivial)
+    · trivial
+  | .optional :: ps, [], σ, hσ, ha => by unfold bindArgs; exact prependTo_gives (bindArgs_gives hσ ha) (by rw [in_absent]; trivial)
+  | .required :: ps, v :: args, σ, hσ, ha => by rw [in_cons] at ha; unfold bindArgs; exact prependTo_gives (bindArgs_gives hσ ha.2) ha.1
+  | .optional :: ps, v :: args, σ, hσ, ha => by rw [in_cons] at ha; unfold bindArgs; exact prependTo_gives (bindArgs_gives hσ ha.2) ha.1
+
+theorem pad_in : ∀ {vs : List (Value M)} {n : Nat}, G.In σ vs → G.In σ (initialLocals.pad vs n)
+  | [], n, _ => by unfold initialLocals.pad; exact in_replicate (by rw [in_absent]; trivial)
+  | v :: vs, n, h => by rw [in_cons] at h; unfold initialLocals.pad; rw [in_cons]; exact ⟨h.1, pad_in h.2⟩
+
+theorem initialLocals_in {vs : List (Value M)} {n : Nat} (h : G.In σ vs) : G.In σ (initialLocals vs n).toList := pad_in h
+
+@[grind ←] theorem startOf_acts {q : Proc} {c : Ref} {cx : List Ref} {r : Res M (List (Value M))} (h : G.Gives σ r) (hc : G.Has σ c) (hx : G.All σ cx) : G.Acts σ (Act.startOf q c cx r) := by
+  cases r with
+  | ok vs τ =>
+    have := setSuspended_goes (G := G) (fs := [.alg q.id 0 (initialLocals vs q.size) 0]) h.1 (h.2.1.has hc) (by rw [in_cons, in_nil, in_activation]; exact ⟨initialLocals_in h.2.2, trivial⟩)
+    exact ⟨this.1, h.2.1.trans this.2, (h.2.1.trans this.2).all hx⟩
+  | fail => trivial
+
+/-! ## Memory events -/
+
+@[grind .] theorem seenVal_in {ns : List Nat} : G.In σ (Machine.Memory.seenVal ns : Value M) := by
+  unfold Machine.Memory.seenVal; rw [in_rest, in_map]; intro _ _; rw [in_nat]; trivial
+
+theorem writesOf_in {ws : Ref} {i : Nat} (hσ : G.Good σ) (hr : G.Has σ ws) : G.In σ (Machine.Memory.writesOf σ ws i) := by
+  unfold Machine.Memory.writesOf
+  split
+  · next h => have := elem_in hσ hr h; rw [in_rest] at this; exact this
+  · rw [in_nil]; trivial
+
+theorem stillLast_in {e : Machine.Memory.Access} {seen : List Nat} : ∀ {ws vs : List (Value M)}, G.In σ ws → Machine.Memory.stillLast σ e seen ws = some vs → G.In σ vs
+  | [], vs, _, h => by unfold Machine.Memory.stillLast at h; cases h; rw [in_nil]; trivial
+  | w :: ws, vs, hw, h => by
+    rw [in_cons] at hw
+    have ih := fun us => stillLast_in (e := e) (seen := seen) (ws := ws) (vs := us) hw.2
+    unfold Machine.Memory.stillLast at h
+    split at h
+    · next heq =>
+      cases heq
+      split at h
+      · exact ih _ h
+      · next hr => cases h; rw [in_cons]; exact ⟨hw.1, ih _ hr⟩
+      · next hr => cases h; rw [in_cons]; exact ⟨hw.1, ih _ hr⟩
+      · cases h
+    · cases h; rw [in_nil]; trivial
+
+theorem writeBytes_goes {r ws : Ref} {e : Machine.Memory.Access} {seen : List Nat} : ∀ {n i : Nat} {σ τ : M.Store}, G.Good σ → G.Has σ r → G.Has σ ws →
+    Machine.Memory.writeBytes r ws e seen n i σ = some τ → G.Goes σ τ
+  | 0, _, σ, _, hσ, _, _, h => by cases h; exact ⟨hσ, .refl σ⟩
+  | n + 1, i, σ, τ, hσ, hr, hw, h => by
+    unfold Machine.Memory.writeBytes at h
+    split at h
+    · next us hs =>
+      have h₁ := setElem_goes (G := G) (i := i) (v := .rest (.record r :: us)) hσ hw (by rw [in_rest, in_cons, in_record]; exact ⟨hr, stillLast_in (writesOf_in hσ hw) hs⟩)
+      have h₂ := writeBytes_goes h₁.1 (h₁.2.has hr) (h₁.2.has hw) h
+      exact ⟨h₂.1, h₁.2.trans h₂.2⟩
+    · cases h
+
+theorem addEvent_goes {record events e : Ref} (hσ : G.Good σ) (hr : G.Has σ record) (hs : G.Has σ events) (he : G.Has σ e) (h : Machine.Memory.add record events e σ = .ok τ) : G.Goes σ τ := by
+  have h₁ := setField_goes (G := G) (f := n%"Index") hσ he (field_in (f := n%"Index") hσ hr)
+  have h₂ := setField_goes (G := G) (f := n%"Position") (v := Machine.Prim.nat (M.length (M.setField σ e n%"Index" (M.field σ record n%"Index")) events)) h₁.1 (h₁.2.has he)
+    (by rw [in_nat]; trivial)
+  have h₃ := push_goes (G := G) (v := .record e) h₂.1 ((h₁.2.trans h₂.2).has hs) (by rw [in_record]; exact (h₁.2.trans h₂.2).has he)
+  have later := (h₁.2.trans h₂.2).trans h₃.2
+  have finish {υ : M.Store} {seen seen' : List Nat} (hυ : G.Goes σ υ) : G.Goes σ (M.setField (M.setField υ e n%"Seen" (Machine.Memory.seenVal seen)) record n%"Seen" (Machine.Memory.seenVal seen')) := by
+    have k₁ := setField_goes (G := G) (f := n%"Seen") (v := Machine.Memory.seenVal seen) hυ.1 (hυ.2.has he) seenVal_in
+    have k₂ := setField_goes (G := G) (f := n%"Seen") (v := Machine.Memory.seenVal seen') k₁.1 ((hυ.2.trans k₁.2).has hr) seenVal_in
+    exact ⟨k₂.1, (hυ.2.trans k₁.2).trans k₂.2⟩
+  have hr' := later.has hr
+  have he' := later.has he
+  unfold Machine.Memory.add at h
+  simp only at h
+  split at h
+  · next block _ hb =>
+    have hB := field_in (f := n%"Block") h₃.1 he'
+    rw [hb, in_record] at hB
+    split at h
+    · next ws hw =>
+      have hW := field_in (f := n%"Writes") h₃.1 hB
+      rw [hw, in_listRef] at hW
+      split at h
+      · cases h
+      · cases h
+      · split at h
+        · cases h; exact finish ⟨h₃.1, later⟩
+        · split at h
+          · rename Machine.Memory.writeBytes _ _ _ _ _ _ _ = some _ => hb
+            rename M.field _ e n%"Payload" = .list _ => hp
+            cases h
+            have h₄ := writeBytes_goes h₃.1 he' hW hb
+            have hP := field_in (f := n%"Payload") h₃.1 he'
+            rw [hp, in_listRef] at hP
+            have h₅ := fun i => storeElems_goes (i := i) h₄.1 (h₄.2.has hB) (elems_in h₄.1 (h₄.2.has hP))
+            exact finish ⟨(h₅ _).1, (later.trans h₄.2).trans (h₅ _).2⟩
+          · rename Machine.Memory.writeBytes _ _ _ _ _ _ _ = some _ => hb
+            cases h
+            have h₄ := writeBytes_goes h₃.1 he' hW hb
+            exact finish ⟨h₄.1, later.trans h₄.2⟩
+          · cases h
+          · cases h
+    · cases h
+  · cases h; exact finish ⟨h₃.1, later⟩
+
+theorem follow_goes {record : Ref} {before : List Nat} (hσ : G.Good σ) (hr : G.Has σ record) : G.Goes σ (Machine.Memory.follow record before σ) :=
+  setField_goes hσ hr seenVal_in
+grind_pattern follow_goes => G.Good σ, Machine.Memory.follow record before σ
+
+end Facts.Memory.Reach
