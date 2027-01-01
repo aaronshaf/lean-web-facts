@@ -85,7 +85,7 @@ end
 /-- What was known is still right, when it also says which cells are shared. -/
 theorem Filling.Knows.sharing {M : Model} {F : Filling M.toSorts} {K : Knowledge M.toSorts} (hF : F.Knows K) (hK : K.Closed) {n m size : Nat} {to : Nat → Nat} {shared : Nat → Bool}
     (can : F.CanShare n m size to shared) : (F.sharing can).Knows { K with shared := some shared } :=
-  hF.of_stores (G := F.sharing can) (unsaid := K.unsaid) (shared := some shared) hK rfl rfl (fun r s h => hF.unsaid r s h) (fun _ h => (Bool.and_eq_true_iff.1 h).2) nofun
+  hF.of_stores (G := F.sharing can) (unsaid := K.unsaid) (shared := some shared) (stays := K.stays) hK rfl rfl (fun r s h => hF.unsaid r s h) (fun _ h => (Bool.and_eq_true_iff.1 h).2) nofun nofun
 
 /-- From what is known nothing else is made than before. -/
 theorem Knowledge.Closed.sharing {M : Model} {K : Knowledge M.toSorts} (hK : K.Closed) (shared : Option (Ref → Bool)) : ({ K with shared } : Knowledge M.toSorts).Closed := by
@@ -123,7 +123,7 @@ theorem Filled.of_sharing {n : Nat} {to : Nat → Nat} {shared : Nat → Bool} (
     (cells : ∀ r : Nat, r < σ'.size → AtFilled (F.sharing can) r (σ'.cell? r) (τ.cell? ((F.sharing can).addr r))) : Filled (F.sharing can) σ' τ := by
   have later (k : Nat) : (F.sharing can).addr (σ'.size + k) = τ.size + k := sharedAddr_later can.more k
   refine ⟨later, fun k => ?_, fun (r : Nat) => ?_⟩
-  · show (decide (σ'.size + k < σ'.size) && shared (σ'.size + k)) = false
+  · show ((decide (σ'.size + k < σ'.size) && shared (σ'.size + k)) || false) = false
     rw [decide_eq_false (by omega)]; rfl
   by_cases hr : r < σ'.size
   · exact cells r hr

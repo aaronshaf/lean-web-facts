@@ -124,12 +124,12 @@ theorem stillLast_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (e : Memo
 
 /-! ## What an event leaves in the store -/
 
-theorem storeElems_keeps (h : Fills M F R) (r : Ref) (alone : F.shared r = false) : ∀ (i : Nat) (vs : List (Value M)) {σ τ : M.Store}, R σ τ →
+theorem storeElems_keeps (h : Fills M F R) (r : Ref) (alone : F.fixed r = false) : ∀ (i : Nat) (vs : List (Value M)) {σ τ : M.Store}, R σ τ →
     R (Memory.storeElems r i vs σ) (Memory.storeElems (F.addr r) i (vs.map F.val) τ)
   | _, [], _, _, hR => hR
   | i, v :: vs, _, _, hR => storeElems_keeps h r alone (i + 1) vs (h.setElem r i v hR alone)
 
-theorem follow_keeps (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {record : Ref} (alone : F.shared record = false) (hs : K.clear (M.field σ record n%"Seen") = true) (before : List Nat) :
+theorem follow_keeps (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {record : Ref} (alone : F.fixed record = false) (hs : K.clear (M.field σ record n%"Seen") = true) (before : List Nat) :
     R (Memory.follow record before σ) (Memory.follow (F.addr record) before τ) := by
   have := h.setField record n%"Seen" (Memory.seenVal (Memory.join (Memory.seenOf (M.field σ record n%"Seen")) before)) hR alone
   rw [val_seenVal] at this
@@ -157,7 +157,7 @@ theorem clearWrites_nothing (r writes : Ref) (e : Memory.Access) (seen : List Na
     rw [clearEvents_nothing, Bool.true_and]
     split <;> first | exact clearWrites_nothing r writes e seen n (i + 1) _ | rfl
 
-theorem writeBytes_keeps (h : Fills M F R) (hF : F.Knows K) {writes : Ref} (alone : F.shared writes = false) (r : Ref) (e : Memory.Access) (seen : List Nat) : ∀ {n i : Nat} {σ τ σ' : M.Store}, R σ τ →
+theorem writeBytes_keeps (h : Fills M F R) (hF : F.Knows K) {writes : Ref} (alone : F.fixed writes = false) (r : Ref) (e : Memory.Access) (seen : List Nat) : ∀ {n i : Nat} {σ τ σ' : M.Store}, R σ τ →
     K.clearWrites r writes e seen n i σ = true → Memory.writeBytes r writes e seen n i σ = some σ' →
       ∃ τ', Memory.writeBytes (F.addr r) (F.addr writes) e seen n i τ = some τ' ∧ R σ' τ'
   | 0, _, _, τ, _, hR, _, hw => by cases hw; exact ⟨τ, rfl, hR⟩
@@ -177,7 +177,7 @@ theorem writeBytes_keeps (h : Fills M F R) (hF : F.Knows K) {writes : Ref} (alon
       exact writeBytes_keeps h hF alone r e seen this hc hw
 
 /-- Where the writes of an event race with others in one store, they do in the other. -/
-theorem writeBytes_none (h : Fills M F R) (hF : F.Knows K) {writes : Ref} (alone : F.shared writes = false) (r : Ref) (e : Memory.Access) (seen : List Nat) : ∀ {n i : Nat} {σ τ : M.Store}, R σ τ →
+theorem writeBytes_none (h : Fills M F R) (hF : F.Knows K) {writes : Ref} (alone : F.fixed writes = false) (r : Ref) (e : Memory.Access) (seen : List Nat) : ∀ {n i : Nat} {σ τ : M.Store}, R σ τ →
     K.clearWrites r writes e seen n i σ = true → Memory.writeBytes r writes e seen n i σ = none → Memory.writeBytes (F.addr r) (F.addr writes) e seen n i τ = none
   | 0, _, _, _, _, _, hw => by cases hw
   | n + 1, i, σ, τ, hR, hc, hw => by
@@ -201,7 +201,7 @@ def placed (record events e : Ref) (σ : M.Store) : M.Store :=
   let σ := M.setField σ e n%"Position" (Prim.nat (M.length σ events))
   M.push σ events (.record e)
 
-theorem placed_keeps (h : Fills M F R) (alone : ∀ r, F.shared r = false) (hR : R σ τ) (record events e : Ref) :
+theorem placed_keeps (h : Fills M F R) (alone : ∀ r, F.fixed r = false) (hR : R σ τ) (record events e : Ref) :
     R (placed record events e σ) (placed (F.addr record) (F.addr events) (F.addr e) τ) := by
   have h₁ := h.setField e n%"Index" (M.field σ record n%"Index") hR (alone e)
   simp only [placed, h.field record _ hR, h.length events h₁]
@@ -211,7 +211,7 @@ theorem placed_keeps (h : Fills M F R) (alone : ∀ r, F.shared r = false) (hR :
 def informed (record e : Ref) (seen : List Nat) (σ : M.Store) : M.Store :=
   M.setField (M.setField σ e n%"Seen" (Memory.seenVal seen)) record n%"Seen" (Memory.seenVal seen)
 
-theorem informed_keeps (h : Fills M F R) (alone : ∀ r, F.shared r = false) (hR : R σ τ) (record e : Ref) (seen : List Nat) :
+theorem informed_keeps (h : Fills M F R) (alone : ∀ r, F.fixed r = false) (hR : R σ τ) (record e : Ref) (seen : List Nat) :
     R (informed record e seen σ) (informed (F.addr record) (F.addr e) seen τ) := by
   have := h.setField record n%"Seen" (Memory.seenVal seen) (h.setField e n%"Seen" (Memory.seenVal seen) hR (alone e)) (alone record)
   rwa [val_seenVal] at this
@@ -255,7 +255,7 @@ def Knowledge.clearEffect (K : Knowledge M.toSorts) (e : Ref) (seen : List Nat) 
       | _ => true
     | v => !K.isHidden v
 
-theorem effect_alike (h : Fills M F R) (hF : F.Knows K) (alone : ∀ r, F.shared r = false) (hR : R σ τ) (record e : Ref) (seen : List Nat) (hc : K.clearEffect e seen σ = true) :
+theorem effect_alike (h : Fills M F R) (hF : F.Knows K) (alone : ∀ r, F.fixed r = false) (hR : R σ τ) (record e : Ref) (seen : List Nat) (hc : K.clearEffect e seen σ = true) :
     StoresAlike F R (effect record e seen σ) (effect (F.addr record) (F.addr e) seen τ) := by
   unfold Knowledge.clearEffect heardBy at hc
   rw [Bool.and_eq_true] at hc
@@ -308,10 +308,10 @@ theorem effect_alike (h : Fills M F R) (hF : F.Knows K) (alone : ∀ r, F.shared
 
 /-- Whether it is known of an event, and of each one that it meets, where it has its place and which bytes it touches. It changes several cells, so each has to be alone at its address. -/
 def Knowledge.clearAdd (K : Knowledge M.toSorts) (σ : M.Store) (record events e : Ref) : Bool :=
-  K.sharesNone && K.clear (M.field σ record n%"Seen") && K.clearEffect e (Memory.seenOf (M.field σ record n%"Seen")) (placed record events e σ)
+  K.fixesNone && K.clear (M.field σ record n%"Seen") && K.clearEffect e (Memory.seenOf (M.field σ record n%"Seen")) (placed record events e σ)
 
 theorem clearAdd_nothing (σ : M.Store) (record events e : Ref) : (Knowledge.nothing : Knowledge M.toSorts).clearAdd σ record events e = true := by
-  rw [Knowledge.clearAdd, clear_none, show (Knowledge.nothing : Knowledge M.toSorts).sharesNone = true from rfl, Bool.true_and, Bool.true_and]
+  rw [Knowledge.clearAdd, clear_none, show (Knowledge.nothing : Knowledge M.toSorts).fixesNone = true from rfl, Bool.true_and, Bool.true_and]
   generalize Memory.seenOf (M.field σ record n%"Seen") = seen, placed record events e σ = σ
   unfold Knowledge.clearEffect
   rw [clearEvent_nothing, Bool.true_and]
@@ -326,7 +326,7 @@ theorem clearAdd_nothing (σ : M.Store) (record events e : Ref) : (Knowledge.not
 theorem add_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {record events e : Ref} (hc : K.clearAdd σ record events e = true) :
     StoresAlike F R (Memory.add record events e σ) (Memory.add (F.addr record) (F.addr events) (F.addr e) τ) := by
   rw [Knowledge.clearAdd, Bool.and_eq_true, Bool.and_eq_true] at hc
-  have alone := hF.allAlone hc.1.1
+  have alone := hF.mayAll hc.1.1
   rw [add_eq, add_eq, h.field record _ hR, seenOf_eq hF hc.1.2]
   exact effect_alike h hF alone (placed_keeps h alone hR record events e) record e _ hc.2
 

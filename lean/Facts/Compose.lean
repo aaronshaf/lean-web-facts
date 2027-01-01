@@ -26,7 +26,7 @@ def same : Filling S where
   addr_inj h := .inl h
   unknown _ := none
   both := true
-  pure _ := ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
+  pure _ := ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl, fun _ => rfl⟩
 
 mutual
 theorem same_val : ∀ v : Val S, same.val v = v
@@ -62,6 +62,7 @@ theorem same_frame (f : Frame S) : same.frame f = f := by
 def comp (G F : Filling S) : Filling S where
   addr r := G.addr (F.addr r)
   shared r := F.shared r || G.shared (F.addr r)
+  stays r := F.stays r || G.stays (F.addr r)
   addr_inj h := by
     rcases G.addr_inj h with h | ⟨h₁, h₂⟩
     · rcases F.addr_inj h with h | ⟨h₁, h₂⟩
@@ -79,9 +80,14 @@ def comp (G F : Filling S) : Filling S where
   pure h := by
     obtain ⟨hF, hG⟩ := Bool.and_eq_true_iff.1 h
     exact ⟨fun r => by simp only [(F.pure hF).1, (G.pure hG).1], fun r => by simp only [(F.pure hF).2.1, (G.pure hG).2.1],
-      fun r s => by rw [(F.pure hF).2.2.1, (G.pure hG).2.2.1]; rfl, fun r => by rw [(F.pure hF).2.2.2, (G.pure hG).2.2.2]; rfl⟩
+      fun r s => by rw [(F.pure hF).2.2.1, (G.pure hG).2.2.1]; rfl, fun r => by rw [(F.pure hF).2.2.2.1, (G.pure hG).2.2.2.1]; rfl,
+      fun r => by rw [(F.pure hF).2.2.2.2, (G.pure hG).2.2.2.2]; rfl⟩
 
 variable (G F : Filling S)
+
+theorem comp_fixed (r : Ref) : (G.comp F).fixed r = (F.fixed r || G.fixed (F.addr r)) := by
+  show ((F.shared r || G.shared (F.addr r)) || (F.stays r || G.stays (F.addr r))) = ((F.shared r || F.stays r) || (G.shared (F.addr r) || G.stays (F.addr r)))
+  cases F.shared r <;> cases F.stays r <;> cases G.shared (F.addr r) <;> rfl
 
 theorem comp_sym (r : Ref) : (G.comp F).val (.sym r) = G.val (F.val (.sym r)) := by
   cases h : F.unknown r with
@@ -200,7 +206,7 @@ theorem CellFilled.comp {r : Ref} {c d e : Cell} (h : CellFilled F r c d) (h' : 
 
 theorem Filled.comp (h : Filled F σ τ) (h' : Filled G τ υ) : Filled (G.comp F) σ υ where
   next k := by show G.addr (F.addr (σ.size + k)) = _; rw [h.next, h'.next]
-  alone k := by show (F.shared (σ.size + k) || G.shared (F.addr (σ.size + k))) = false; rw [h.alone, h.next, h'.alone]; rfl
+  alone k := by rw [Filling.comp_fixed, h.alone, h.next, h'.alone]; rfl
   cells r := by
     have h₁ := h.cells r
     have h₂ := h'.cells (F.addr r)

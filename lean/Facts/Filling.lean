@@ -84,6 +84,8 @@ structure Filling (S : Sorts) where
   at its address. -/
   shared : Ref → Bool := fun _ => false
   addr_inj : ∀ {a b}, addr a = addr b → a = b ∨ (shared a = true ∧ shared b = true)
+  /-- The cells that stay as they are, for a piece of a run that changes nothing of what was there: a step that changes one is refused. -/
+  stays : Ref → Bool := fun _ => false
   unknown : Ref → Option (LanguageValue S)
   marks : Nat → Option (Thing S) := fun _ => none
   /-- The names of which the store with unknowns says nothing, for the cell at each address: the real one can have a property or a binding with such a name, or none, whatever the store
@@ -91,7 +93,7 @@ structure Filling (S : Sorts) where
   unsaid : Ref → S.Str → Bool := fun _ _ => false
   /-- Whether both runs have to fail alike, too, whatever the reason is. That can only be asked where nothing is an unknown, and then it holds (`Facts.Relate.step_related`). -/
   both : Bool := false
-  pure : both = true → (∀ r, unknown r = none) ∧ (∀ r, marks r = none) ∧ (∀ r s, unsaid r s = false) ∧ ∀ r, shared r = false := by exact nofun
+  pure : both = true → (∀ r, unknown r = none) ∧ (∀ r, marks r = none) ∧ (∀ r s, unsaid r s = false) ∧ (∀ r, shared r = false) ∧ ∀ r, stays r = false := by exact nofun
 
 namespace Filling
 
@@ -102,6 +104,7 @@ def silent (names : Ref → S.Str → Bool) : Filling S where
   addr := F.addr
   shared := F.shared
   addr_inj := F.addr_inj
+  stays := F.stays
   unknown := F.unknown
   marks := F.marks
   unsaid r s := F.unsaid r s || names r s
@@ -121,6 +124,7 @@ structure Pure : Prop where
   marks : ∀ r, F.marks r = none
   unsaid : ∀ r s, F.unsaid r s = false
   shared : ∀ r, F.shared r = false
+  stays : ∀ r, F.stays r = false
 
 mutual
 /-- A value with its unknowns filled in. -/
@@ -297,6 +301,13 @@ def frame : Frame S → Frame S
 def fields (fs : List (Name × Val S)) : List (Name × Val S) := fs.map fun p => (p.1, F.val p.2)
 
 /-! ## What stays as it is -/
+
+/-- Whether nobody may change a cell: it is to stay as it is, or others are at its address. -/
+def fixed (r : Ref) : Bool := F.shared r || F.stays r
+
+theorem shared_of_fixed {r : Ref} (h : F.fixed r = false) : F.shared r = false := (Bool.or_eq_false_iff.1 h).1
+
+theorem Pure.fixed {F : Filling S} (h : F.Pure) (r : Ref) : F.fixed r = false := by unfold Filling.fixed; rw [h.shared, h.stays]; rfl
 
 /-- A cell that is alone is at another address than any other one. -/
 theorem addr_alone {a b : Ref} (alone : F.shared b = false) (h : F.addr a = F.addr b) : a = b :=

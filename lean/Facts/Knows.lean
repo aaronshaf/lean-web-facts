@@ -42,7 +42,7 @@ theorem OfMark.isIn_mono {n m r : Nat} (hn : n ≤ m) {o : OfMark} (h : o.isIn n
 
 /-- What is known of the unknowns: the shape of each, and which of them is the value that an operation gives for some others. `marks` says it of the marks: of one that
 nobody speaks of, nothing is known. `unsaid` has the names of the properties and bindings of which the store says nothing, for the cell at each address that has any: a step that looks for
-one of these is refused. `shared` are the cells that can be at one address with others: a step that changes one is refused, and so is one that compares two of them. The last three only help
+one of these is refused. `shared` are the cells that can be at one address with others: a step that changes one is refused, and so is one that compares two of them. `stays` are those that stay as they are. The last three only help
 to find things again, so nobody has to trust them: `origin` says which operation an unknown is the value of, for which arguments,
 `is` which Number or String it is, where the answer to a question said so, and `near` which integers it was compared with last: one that is not greater, and one that is greater. -/
 structure Knowledge (S : Sorts) where
@@ -51,6 +51,7 @@ structure Knowledge (S : Sorts) where
   marks : Nat → OfMark := fun _ => .anything
   unsaid : Ref → Option (S.Str → Bool) := fun _ => none
   shared : Option (Ref → Bool) := none
+  stays : Option (Ref → Bool) := none
   origin : Ref → Option (Op × List (Val S)) := fun _ => none
   is : Ref → Option (Val S) := fun _ => none
   near : Val S → Option Int × Option Int := fun _ => (none, none)
@@ -76,8 +77,14 @@ def Knowledge.shares {S : Sorts} (K : Knowledge S) (r : Ref) : Bool :=
   | some cells => cells r
   | none => false
 
-/-- Whether no cell can. -/
-def Knowledge.sharesNone {S : Sorts} (K : Knowledge S) : Bool := K.shared.isNone
+/-- Whether no step may change the cell at an address. -/
+def Knowledge.fixes {S : Sorts} (K : Knowledge S) (r : Ref) : Bool :=
+  K.shares r || match K.stays with
+    | some cells => cells r
+    | none => false
+
+/-- Whether steps may change every cell. -/
+def Knowledge.fixesNone {S : Sorts} (K : Knowledge S) : Bool := K.shared.isNone && K.stays.isNone
 
 /-- The same of a property key. -/
 def Knowledge.saysKey {S : Sorts} (K : Knowledge S) (r : Ref) : Val S → Bool
@@ -211,15 +218,16 @@ structure Filling.Knows (F : Filling M.toSorts) (K : Knowledge M.toSorts) : Prop
   marks : ∀ r, (K.marks r).Says (F.marks r) := by exact fun _ => trivial
   unsaid : ∀ r s, F.unsaid r s = true → K.saysOf r s = false := by exact nofun
   shared : ∀ r, F.shared r = true → K.shares r = true := by exact nofun
+  stays : ∀ r, F.stays r = true → K.fixes r = true := by exact nofun
   both : F.both = true → K = .nothing := by exact nofun
 
 variable {F : Filling M.toSorts} {K : Knowledge M.toSorts}
 
 theorem Filling.Pure.knows (hF : F.Pure) : F.Knows Knowledge.nothing := ⟨fun r _ => hF.unknown r, fun _ _ h => (by cases h), fun _ _ _ _ h => (by cases h), hF.marks,
-  fun r s h => (by rw [hF.unsaid] at h; cases h), fun r h => (by rw [hF.shared] at h; cases h), fun _ => rfl⟩
+  fun r s h => (by rw [hF.unsaid] at h; cases h), fun r h => (by rw [hF.shared] at h; cases h), fun r h => (by rw [hF.stays] at h; cases h), fun _ => rfl⟩
 
 /-- Where both runs have to fail alike, nothing is unknown. -/
-theorem Filling.both_knows (h : F.both = true) : F.Knows Knowledge.nothing := Filling.Pure.knows ⟨(F.pure h).1, (F.pure h).2.1, (F.pure h).2.2.1, (F.pure h).2.2.2⟩
+theorem Filling.both_knows (h : F.both = true) : F.Knows Knowledge.nothing := Filling.Pure.knows ⟨(F.pure h).1, (F.pure h).2.1, (F.pure h).2.2.1, (F.pure h).2.2.2.1, (F.pure h).2.2.2.2⟩
 
 /-! ## Cells that are alone -/
 
@@ -229,10 +237,20 @@ theorem Filling.Knows.alone (hF : F.Knows K) {r : Ref} (h : K.shares r = false) 
   | false => rfl
   | true => rw [hF.shared r hs] at h; cases h
 
-theorem Filling.Knows.may (hF : F.Knows K) {r : Ref} (h : (!K.shares r) = true) : F.shared r = false := hF.alone (by simpa only [Bool.not_eq_true'] using h)
+/-- A cell that may change. -/
+theorem Filling.Knows.may (hF : F.Knows K) {r : Ref} (h : (!K.fixes r) = true) : F.fixed r = false := by
+  have h : K.fixes r = false := by simpa only [Bool.not_eq_true'] using h
+  have hs : F.shared r = false := hF.alone (Bool.or_eq_false_iff.1 h).1
+  cases hk : F.stays r with
+  | false => unfold Filling.fixed; rw [hs, hk]; rfl
+  | true => rw [hF.stays r hk] at h; cases h
 
-theorem Filling.Knows.allAlone (hF : F.Knows K) (h : K.sharesNone = true) (r : Ref) : F.shared r = false :=
-  hF.alone (by unfold Knowledge.shares; rw [Option.isNone_iff_eq_none.1 h])
+theorem Filling.Knows.mayAll (hF : F.Knows K) (h : K.fixesNone = true) (r : Ref) : F.fixed r = false := hF.may (by
+  obtain ⟨hs, hk⟩ := Bool.and_eq_true_iff.1 h
+  unfold Knowledge.fixes Knowledge.shares
+  rw [Option.isNone_iff_eq_none.1 hs, Option.isNone_iff_eq_none.1 hk]; rfl)
+
+theorem Filling.Knows.allAlone (hF : F.Knows K) (h : K.fixesNone = true) (r : Ref) : F.shared r = false := F.shared_of_fixed (hF.mayAll h r)
 
 mutual
 /-- Whether no cell to which a value leads at once can be at one address with others. -/

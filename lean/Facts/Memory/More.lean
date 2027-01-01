@@ -24,7 +24,7 @@ def furtherOn (n d : Nat) : Filling sorts where
     exact .inl (apart a b hab)
   unknown _ := none
 
-theorem furtherOn_pure (n d : Nat) : (furtherOn n d).Pure := ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
+theorem furtherOn_pure (n d : Nat) : (furtherOn n d).Pure := ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl, fun _ => rfl⟩
 
 theorem furtherOn_addr {n d : Nat} {r : Ref} (hr : r < n) : (furtherOn n d).addr r = r := ite_eq_left (Nat.blt_eq.mpr hr)
 

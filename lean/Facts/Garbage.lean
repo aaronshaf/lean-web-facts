@@ -716,7 +716,7 @@ theorem garbage_none (h : Fills M F R) (hF : F.Knows K) (alone : ∀ r, F.shared
 /-- The garbage in a new List, where some values are not known (the primitive `garbage`). -/
 def Knowledge.listGarbage (K : Knowledge M.toSorts) (E : Env M) (vs : List (Value M)) (σ : M.Store) : Res M (Value M) :=
   match vs, M.field σ E.agent n%"Signifier" with
-  | [.list held], .enum home => match K.sharesNone && (E.callers.all K.seesFrame && K.seesAll (M.elems σ held)) with
+  | [.list held], .enum home => match K.fixesNone && (E.callers.all K.seesFrame && K.seesAll (M.elems σ held)) with
     | true => match K.garbage home σ (K.roots E.callers E.context E.agent ++ K.refsOfList (M.elems σ held)) with
       | .ok vs => Prim.newList vs σ
       | .error why => .fail why σ

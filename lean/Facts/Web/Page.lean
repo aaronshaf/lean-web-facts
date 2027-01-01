@@ -206,31 +206,31 @@ theorem leaveTheCause_alike : AnswersAlike to F R (PageFilled F O) (Web.leaveThe
   | nil => exact .stop
   | cons c cs => exact .value (v := .enum _) hR { hh with returning := rfl, current := rfl }
 
-/-- Keeps the cause in something that is alone at its address (`Filling.shared`). -/
+/-- Keeps the cause in something that may change (`Filling.fixed`). -/
 def Knowledge.keepTheCause (K : Knowledge M.toSorts) (x : Value M) : Host.Op M (Web.State M) := fun k σ s =>
   match x with
-  | .record r | .obj r => match K.shares r with
+  | .record r | .obj r => match K.fixes r with
     | false => Web.keepTheCause x k σ s
     | true => .stop (.unsupported n%"#unknown")
   | x => Web.keepTheCause x k σ s
 
 theorem keepTheCause_alike (nb : F.both = false) (h : Fills M F R) (hF : F.Knows K) (x : Value M) :
     AnswersAlike to F R (PageFilled F O) (K.keepTheCause x k σ s) (Web.keepTheCause (F.val x) k' τ t) := by
-  have kept (r : Ref) (alone : F.shared r = false) : R (M.setField σ r Web.kept (Host.Jobs.causeValue s.ledger.current)) (M.setField τ (F.addr r) Web.kept (Host.Jobs.causeValue t.ledger.current)) := by
+  have kept (r : Ref) (alone : F.fixed r = false) : R (M.setField σ r Web.kept (Host.Jobs.causeValue s.ledger.current)) (M.setField τ (F.addr r) Web.kept (Host.Jobs.causeValue t.ledger.current)) := by
     rw [hh.current]; exact h.setField r Web.kept (Host.Jobs.causeValue s.ledger.current) hR alone
   cases x with
   | record r =>
     unfold Knowledge.keepTheCause
     simp only
-    cases hs : K.shares r with
+    cases hs : K.fixes r with
     | true => exact .stop
-    | false => exact .value (v := .record r) (kept r (hF.alone hs)) hh
+    | false => exact .value (v := .record r) (kept r (hF.may (by rw [hs]; rfl))) hh
   | obj r =>
     unfold Knowledge.keepTheCause
     simp only
-    cases hs : K.shares r with
+    cases hs : K.fixes r with
     | true => exact .stop
-    | false => exact .value (v := .obj r) (kept r (hF.alone hs)) hh
+    | false => exact .value (v := .obj r) (kept r (hF.may (by rw [hs]; rfl))) hh
   | _ => exact .stop
 
 end
