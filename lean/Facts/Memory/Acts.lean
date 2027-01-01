@@ -1,11 +1,10 @@
 import Ecma.Machine.Act
-import Facts.Memory.Prims
+import Facts.Memory.Realms
 
 /-!
 # Each action goes no further than what it has
 
-`act_acts`: whatever an action puts into the store was in its operands or can be got to from there, and it makes no other object one of these (spec 026 FR2). The one that takes garbage is left
-out.
+`act_acts`: whatever an action puts into the store was in its operands or can be got to from there, and it makes no other object one of these (spec 026 FR2).
 -/
 
 namespace Facts.Memory.Reach
@@ -17,12 +16,13 @@ variable {M : Model} {G : Reach M} {σ τ : M.Store} {E : Env M}
 /-- What an action comes to goes no further. -/
 def Acts (G : Reach M) (σ : M.Store) : Acted M → Prop
   | .ok τ context => G.Good τ ∧ G.Later σ τ ∧ G.All τ context
-  | .fail _ _ => True
+  | .fail _ τ => G.Good τ ∧ G.Later σ τ
 
 @[grind =] theorem acts_ok {cx : List Ref} : G.Acts σ (.ok τ cx) = (G.Good τ ∧ G.Later σ τ ∧ G.All τ cx) := rfl
-@[grind =] theorem acts_fail {why : Fault} : G.Acts σ (.fail why τ : Acted M) = True := rfl
-@[grind .] theorem acts_badArgs : G.Acts σ (Act.badArgs σ : Acted M) := trivial
-@[grind .] theorem acts_notOfTheLanguage : G.Acts σ (Act.notOfTheLanguage σ : Acted M) := trivial
+@[grind =] theorem acts_fail {why : Fault} : G.Acts σ (.fail why τ : Acted M) = (G.Good τ ∧ G.Later σ τ) := rfl
+@[grind ←] theorem acts_badArgs (hσ : G.Good σ) : G.Acts σ (Act.badArgs σ : Acted M) := ⟨hσ, .refl σ⟩
+@[grind ←] theorem acts_notOfTheLanguage (hσ : G.Good σ) : G.Acts σ (Act.notOfTheLanguage σ : Acted M) := ⟨hσ, .refl σ⟩
+@[grind ←] theorem acts_lowered (hσ : G.Good σ) {args : List (Value M)} {cx : List Ref} : G.Acts σ (Act.lowered E args σ cx) := ⟨hσ, .refl σ⟩
 
 /-! ## What they are made of -/
 
@@ -60,11 +60,7 @@ theorem methods_goes {o : Ref} : ∀ {ms : List (Name × AlgId)} {σ : M.Store},
     exact ⟨h₂.1, h₁.2.trans h₂.2⟩
 grind_pattern methods_goes => G.Good σ, Act.setFields o ms σ
 
-@[grind →] theorem language_in {v : Value M} {w : LanguageValue M.toSorts} (hv : G.In σ v) (h : v.language? = some w) : G.In σ w := by
-  cases v <;> first | (cases h; done) | (cases h; exact hv)
-
-@[grind →] theorem key_in {v : Value M} {k : Key M.toSorts} (hv : G.In σ v) (h : v.key? = some k) : G.In σ k := by
-  cases v <;> first | (cases h; done) | (cases h; exact hv)
+attribute [grind →] language_in key_in
 
 @[grind =] theorem in_language {v : LanguageValue M.toSorts} : G.In σ v.val = G.In σ v := rfl
 @[grind =] theorem in_propertyKey {k : Key M.toSorts} : G.In σ k.val = G.In σ k := rfl
@@ -106,15 +102,9 @@ theorem storeElems_goes {r : Ref} : ∀ {vs : List (Value M)} {i : Nat} {σ : M.
     exact ⟨h₂.1, h₁.2.trans h₂.2⟩
 grind_pattern storeElems_goes => G.Good σ, Machine.Memory.storeElems r i vs σ
 
-theorem prependTo_gives {v : Value M} {r : Res M (List (Value M))} (h : G.Gives σ r) (hv : G.In σ v) : G.Gives σ (prependTo v r) := by
-  cases r with
-  | ok vs τ => exact ⟨h.1, h.2.1, by rw [in_cons]; exact ⟨h.2.1.in hv, h.2.2⟩⟩
-  | fail => trivial
-grind_pattern prependTo_gives => G.Gives σ (prependTo v r)
-
 theorem bindArgs_gives {lenient : Bool} : ∀ {ps : List Notation.ParamMode} {args : List (Value M)} {σ : M.Store}, G.Good σ → G.In σ args → G.Gives σ (bindArgs lenient ps args σ)
   | [], [], σ, hσ, _ => ⟨hσ, .refl σ, by rw [in_nil]; trivial⟩
-  | [], _ :: _, σ, hσ, _ => by unfold bindArgs; split <;> first | trivial | exact ⟨hσ, .refl σ, by rw [in_nil]; trivial⟩
+  | [], _ :: _, σ, hσ, _ => by unfold bindArgs; split <;> first | exact ⟨hσ, .refl σ⟩ | exact ⟨hσ, .refl σ, by rw [in_nil]; trivial⟩
   | .rest :: ps, args, σ, hσ, ha => by
     unfold bindArgs
     have h := newList_gives (G := G) (vs := args.take (args.length - ps.length)) hσ (in_take ha)
@@ -127,7 +117,7 @@ theorem bindArgs_gives {lenient : Bool} : ∀ {ps : List Notation.ParamMode} {ar
     unfold bindArgs
     split
     · exact prependTo_gives (bindArgs_gives hσ ha) (by rw [in_undefined]; trivial)
-    · trivial
+    · exact ⟨hσ, .refl σ⟩
   | .optional :: ps, [], σ, hσ, ha => by unfold bindArgs; exact prependTo_gives (bindArgs_gives hσ ha) (by rw [in_absent]; trivial)
   | .required :: ps, v :: args, σ, hσ, ha => by rw [in_cons] at ha; unfold bindArgs; exact prependTo_gives (bindArgs_gives hσ ha.2) ha.1
   | .optional :: ps, v :: args, σ, hσ, ha => by rw [in_cons] at ha; unfold bindArgs; exact prependTo_gives (bindArgs_gives hσ ha.2) ha.1
@@ -232,5 +222,101 @@ theorem addEvent_goes {record events e : Ref} (hσ : G.Good σ) (hr : G.Has σ r
 theorem follow_goes {record : Ref} {before : List Nat} (hσ : G.Good σ) (hr : G.Has σ record) : G.Goes σ (Machine.Memory.follow record before σ) :=
   setField_goes hσ hr seenVal_in
 grind_pattern follow_goes => G.Good σ, Machine.Memory.follow record before σ
+
+/-! ## The actions -/
+
+set_option hygiene false in
+/-- A theorem for each of these. -/
+local macro "each" ids:ident* : command => do
+  let cmds ← ids.mapM fun id => do
+    let f := Lean.mkIdentFrom id (`Ecma.Machine.Act ++ id.getId)
+    let name := Lean.mkIdentFrom id (id.getId.appendAfter "_acts")
+    `(command| @[grind ←] theorem $name {args : List (Value M)} {cx : List Ref} (hσ : G.Good σ) (hE : G.Around σ E) (ha : G.In σ args) (hc : G.All σ cx) : G.Acts σ ($f E args σ cx) := by
+        unfold $f
+        (repeat' split) <;> first | trivial | grind)
+  return ⟨Lean.mkNullNode cmds⟩
+
+each
+  append appendAll prepend remove removeFirst removeLast insertAt sortByKey setOrdinaryMethods setMethodsOf setInternalMethod createDataProperty createAccessorProperty replaceWithAccessor
+  replaceWithData setAttributes removeOwnProperty setFieldNamed removeField createMutable createImmutable setBoundValue recordInitialized removeBinding createIndirect pushContext
+  restoreContext removeContext suspend setComponent initializeContext replaceEvaluation resumeTopContext discardResources zeroBytes storeBytes addSynchronization
+
+section
+variable {args : List (Value M)} {cx : List Ref} (hσ : G.Good σ) (hE : G.Around σ E) (ha : G.In σ args) (hc : G.All σ cx)
+include hσ ha hc
+
+@[grind ←] theorem replace_acts : G.Acts σ (Act.replace E args σ cx) := by
+  unfold Act.replace
+  split
+  · next v r w more =>
+    rw [in_cons, in_cons, in_cons, in_listRef] at ha
+    have set (i : Nat) : G.Acts σ (.ok (M.setElem σ r i w) cx : Acted M) :=
+      have h := setElem_goes (G := G) (i := i) hσ ha.2.1 ha.2.2.1
+      ⟨h.1, h.2, h.2.all hc⟩
+    cases more with
+    | nil => unfold positionOf; grind
+    | cons => grind
+  · exact ⟨hσ, .refl σ⟩
+
+@[grind ←] theorem setResumption_acts : G.Acts σ (Act.setResumption E args σ cx) := by
+  unfold Act.setResumption
+  split
+  · rw [in_cons, in_record, in_cons, in_closure] at ha
+    split
+    · exact startOf_acts (bindArgs_gives hσ ha.2.1) ha.1 hc
+    · exact ⟨hσ, .refl σ⟩
+  · exact ⟨hσ, .refl σ⟩
+
+include hE
+
+@[grind ←] theorem addEvent_acts : G.Acts σ (Act.addEvent E args σ cx) := by
+  unfold Act.addEvent
+  split
+  · next e events record h =>
+    have hr := field_in (f := n%"EventsRecord") hσ hE.agent
+    rw [h, in_record] at hr
+    rw [in_cons, in_record, in_cons, in_listRef] at ha
+    split
+    · next τ h => have h₁ := addEvent_goes hσ hr ha.2.1 ha.1 h; exact ⟨h₁.1, h₁.2, h₁.2.all hc⟩
+    · exact ⟨hσ, .refl σ⟩
+  · exact ⟨hσ, .refl σ⟩
+
+@[grind ←] theorem createIntrinsics_acts : G.Acts σ (Act.createIntrinsics E args σ cx) := by
+  unfold Act.createIntrinsics
+  split
+  · next realm =>
+    rw [in_cons, in_record] at ha
+    split
+    · next is h =>
+      have hi := field_in (f := n%"Intrinsics") hσ ha.1
+      rw [h, in_record] at hi
+      have h₁ := createIntrinsics_keeps (E := E) hσ hE ha.1 hi
+      split
+      · next h => rw [h] at h₁; exact ⟨h₁.1, h₁.2, h₁.2.all hc⟩
+      · next h => rw [h] at h₁; exact h₁
+    · exact ⟨hσ, .refl σ⟩
+  · exact ⟨hσ, .refl σ⟩
+
+omit ha in
+@[grind ←] theorem takeGarbage_acts (ha : G.In σ args) : G.Acts σ (Act.takeGarbage E args σ cx) := by
+  unfold Act.takeGarbage
+  split
+  · next chosen held registries home _ =>
+    rw [in_cons, in_listRef, in_cons, in_listRef, in_cons, in_listRef] at ha
+    split
+    · next fgs τ h =>
+      have h := collect_goes hσ (all_append.mpr ⟨roots_all hE.callers hc hE.agent, refs_all (elems_in hσ ha.2.1)⟩) h
+      have h₂ := setElems_goes (G := G) (vs := M.elems τ registries ++ fgs.map .obj) h.1.1 (h.1.2.has ha.2.2.1) (by
+        rw [in_append, in_map]
+        exact ⟨elems_in h.1.1 (h.1.2.has ha.2.2.1), fun r hr => by rw [in_obj]; exact h.1.2.has (h.2 r hr)⟩)
+      exact ⟨h₂.1, h.1.2.trans h₂.2, (h.1.2.trans h₂.2).all hc⟩
+    · exact ⟨hσ, .refl σ⟩
+  · exact ⟨hσ, .refl σ⟩
+
+/-- spec 026 FR2: what an action puts into the store comes from its operands. -/
+theorem act_acts (a : Notation.Action) : G.Acts σ (Act.run a E args σ cx) := by
+  cases a <;> (unfold Act.run; grind)
+
+end
 
 end Facts.Memory.Reach

@@ -5,7 +5,7 @@ import Facts.Memory.Objects
 # Nothing leads out
 
 An algorithm can only get to what it has, to what is in there, and to what it makes. So when nothing leads out of some objects, and only these are in what is running, then after a step only these
-and new ones are, and all others are as they were. `Inside` says that of a machine.
+and new ones are, and all others are as they were. `Came` says that of a step, and `came` in `Facts/Memory/Inside.lean` shows it.
 -/
 
 namespace Facts.Memory
@@ -64,6 +64,7 @@ theorem mem_local {L : Array (Value M)} {i : Nat} {t : Ref} (h : t ∈ (local? L
 structure CellLaws (M : Model) : Prop where
   /-- The keys are those of the properties. -/
   keys : ∀ (σ : M.Store) r, M.propKeys σ r = (M.props σ r).map (·.1)
+  bindings_none : ∀ (σ : M.Store) r, M.kind σ r = none → M.bindings σ r = []
   alloc_new : ∀ (σ : M.Store) k fs, cellAt σ (M.alloc σ k fs).1 = none
   alloc : ∀ (σ : M.Store) k fs r, cellAt (M.alloc σ k fs).2 r =
     if r = (M.alloc σ k fs).1 then some { kind := k, fields := present fs, elems := [], props := [], bindings := [], suspended := [] } else cellAt σ r
@@ -212,11 +213,6 @@ def Came (c : Config M H) : StepResult M H → Prop
   | .needs _ k => ∀ x d, k x = some d → (∀ r ∈ Holds.refs d.frames, AndNew T c.store d.store r) ∧ Stays T (world c) (world d)
   | .done v d => (∀ r ∈ v.refs, AndNew T c.store d.store r) ∧ Stays T (world c) (world d)
   | .stop _ _ => True
-
-variable (H) in
-/-- No step of the machine gets to an object that it can't get to. -/
-def Inside (P : Machine.Program) : Prop :=
-  ∀ (T : Ref → Prop) (c : Config M H), (∀ r ∈ Holds.refs c.frames, T r) → Shut T c.store → (world c).Has T → Came T c (Machine.step P H c)
 
 variable {T}
 

@@ -95,7 +95,7 @@ theorem reference_gives {x : Name} (hσ : G.Good σ) (hK : G.Made σ K) : G.Give
   unfold Realm.reference
   split
   · next v hv => exact ⟨hσ, .refl σ, hK.objects hv⟩
-  · trivial
+  · exact ⟨hσ, .refl σ⟩
 
 theorem tableLiteral_gives {l : Lit} (hσ : G.Good σ) (hK : G.Made σ K) : G.Gives σ (Realm.tableLiteral K l σ) := by
   unfold Realm.tableLiteral
@@ -111,8 +111,8 @@ theorem propValue_gives {v : PropValue} (hσ : G.Good σ) (hK : G.Made σ K) : G
     · next f _ proto hp =>
       have h := newFunction_goes (E := K.env) (extensible := true) (f := f) hσ hK.realm (hK.proto hp)
       exact ⟨h.1.1, h.1.2, by rw [in_obj]; exact h.2⟩
-    · trivial
-  · trivial
+    · exact ⟨hσ, .refl σ⟩
+  · exact ⟨hσ, .refl σ⟩
 
 theorem accessorValue_gives {v : Option PropValue} (hσ : G.Good σ) (hK : G.Made σ K) : G.Gives σ (Realm.accessorValue K v σ) := by
   unfold Realm.accessorValue
@@ -130,12 +130,12 @@ theorem property_gives {k : PropKey} {p : Ecma.Property M.toSorts} (hσ : G.Good
   unfold Realm.property
   split
   · next key hk => exact ⟨hσ, .refl σ, by rw [in_pair]; exact ⟨key_in (keyOf_in hσ hK.env) hk, hp⟩⟩
-  · trivial
+  · exact ⟨hσ, .refl σ⟩
 
 theorem language_gives {r : Res M (Value M)} (h : G.Gives σ r) : G.Gives σ (Realm.language r) := h.bind fun v τ hτ _ hv => by
   split
   · next w hw => exact ⟨hτ, .refl τ, language_in hv hw⟩
-  · trivial
+  · exact ⟨hτ, .refl τ⟩
 
 theorem tableProperty_gives {p : PropertyDef} (hσ : G.Good σ) (hK : G.Made σ K) : G.Gives σ (Realm.tableProperty K σ p) := by
   unfold Realm.tableProperty
@@ -143,7 +143,7 @@ theorem tableProperty_gives {p : PropertyDef} (hσ : G.Good σ) (hK : G.Made σ 
   · exact (language_gives (propValue_gives hσ hK)).bind fun v τ hτ hl hv => property_gives hτ (hl.made hK) (by rw [in_data]; exact hv)
   · exact (language_gives (accessorValue_gives hσ hK)).bind fun g τ hτ hl hg =>
       (language_gives (accessorValue_gives hτ (hl.made hK))).bind fun s υ hυ hl' hs => property_gives hυ ((hl.trans hl').made hK) (by rw [in_accessor]; exact ⟨hl'.in hg, hs⟩)
-  · trivial
+  · exact ⟨hσ, .refl σ⟩
 
 theorem tableProperties_gives : ∀ {ps : List PropertyDef} {made : List (Key M.toSorts × Ecma.Property M.toSorts)} {σ : M.Store}, G.Good σ → G.Made σ K → G.In σ made →
     G.Gives σ (Realm.tableProperties K ps made σ)
@@ -204,7 +204,7 @@ theorem fill_keeps {i : Intrinsic} {o : Ref} (hσ : G.Good σ) (hK : G.Made σ K
       have h₃ := setFields_goes h₂.1 (hl.has ho) (h₂.2.1.in h₁.2.2)
       have h₄ := setProps_goes h₃.1 (h₃.2.has (hl.has ho)) (h₃.2.in h₂.2.2)
       exact ⟨h₄.1, (hl.trans h₃.2).trans h₄.2⟩
-    | fail => intro _; trivial
+    | fail => intro h₂; exact ⟨h₂.1, h₁.2.1.trans h₂.2⟩
   | fail => intro _; trivial
 
 theorem fillAll_keeps : ∀ {is : List Intrinsic} {σ : M.Store}, G.Good σ → G.Made σ K → G.Keeps σ (Realm.fillAll K is σ)
@@ -218,7 +218,7 @@ theorem fillAll_keeps : ∀ {is : List Intrinsic} {σ : M.Store}, G.Good σ → 
       cases Realm.fill K i o σ with
       | ok _ τ => intro h; exact (fillAll_keeps h.1 (h.2.made hK)).before h.2
       | fail => intro _; trivial
-    · trivial
+    · exact ⟨hσ, .refl σ⟩
 
 end
 

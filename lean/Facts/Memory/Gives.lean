@@ -71,8 +71,8 @@ theorem withRoom_gives {op : BigIntOperator} {x y : Int} {result : M.Store → R
   unfold Machine.Prim.askedField
   split
   · next h => exact G.answers hσ (by simp [Holds.refs, Val.refs, Val.addRefs]) h
-  · trivial
-  · trivial
+  · exact ⟨hσ, .refl σ⟩
+  · exact ⟨hσ, .refl σ⟩
 
 theorem createObject_goes {fields : List (Name × Value M)} (hf : G.In σ fields) :
     G.Goes σ (Machine.Prim.createObject fields σ).2 ∧ G.Has (Machine.Prim.createObject fields σ).2 (Machine.Prim.createObject fields σ).1 := by
@@ -85,6 +85,7 @@ grind_pattern createObject_goes => G.Good σ, Machine.Prim.createObject fields �
 
 @[grind ←] theorem keyOf_in (hE : G.Around σ E) {k : Notation.PropKey} : G.In σ (Machine.Prim.keyOf E σ k) := by unfold Machine.Prim.keyOf; gives
 
+omit hσ in
 @[grind ←] theorem scriptContext_in : ∀ {cs : List Ref}, G.All σ cs → G.In σ (Machine.Prim.scriptContext σ cs)
   | [], _ => by unfold Machine.Prim.scriptContext; grind
   | c :: cs, h => by
@@ -104,13 +105,14 @@ grind_pattern createObject_goes => G.Good σ, Machine.Prim.createObject fields �
   gives
 
 @[grind ←] theorem lookUp_gives (hE : G.Around σ E) {is : Value M → Bool} : ∀ {rows : List (Notation.Lit × Notation.Lit)}, G.Gives σ (Machine.Prim.lookUp E is σ rows)
-  | [] => trivial
+  | [] => ⟨hσ, .refl σ⟩
   | (k, v) :: rows => by
     have ih := lookUp_gives hE (is := is) (rows := rows)
     unfold Machine.Prim.lookUp; gives
 
 /-! ## Loops -/
 
+omit hσ in
 @[grind →] theorem emptyCell_in : ∀ {cs : List (Value M)} {v : Value M}, G.In σ cs → Machine.Prim.emptyCell σ cs = some v → G.In σ v
   | [], _, _, h => by cases h
   | c :: cs, v, hc, h => by
@@ -125,6 +127,7 @@ grind_pattern createObject_goes => G.Good σ, Machine.Prim.createObject fields �
     unfold Machine.Prim.allElems at h
     revert h; gives
 
+omit hσ in
 @[grind →] theorem insertBy_in {f : Name} {k : Int} {v : Value M} : ∀ {ws vs : List (Value M)}, G.In σ v → G.In σ ws → Machine.Prim.insertBy σ f k v ws = some vs → G.In σ vs
   | [], _, hv, _, h => by cases h; rw [in_cons]; exact ⟨hv, by rw [in_nil]; trivial⟩
   | w :: ws, vs, hv, hw, h => by
@@ -132,6 +135,7 @@ grind_pattern createObject_goes => G.Good σ, Machine.Prim.createObject fields �
     unfold Machine.Prim.insertBy at h
     revert h; gives
 
+omit hσ in
 @[grind →] theorem sortRecords_in {f : Name} : ∀ {ws sorted vs : List (Value M)}, G.In σ ws → G.In σ sorted → Machine.Prim.sortRecords σ f ws sorted = some vs → G.In σ vs
   | [], _, _, _, hs, h => by cases h; exact hs
   | w :: ws, sorted, vs, hw, hs, h => by

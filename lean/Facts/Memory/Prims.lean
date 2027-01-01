@@ -1,10 +1,9 @@
-import Facts.Memory.Gives
+import Facts.Memory.Garbage
 
 /-!
 # Each primitive goes no further than what it has
 
-`run_gives`: whatever a primitive gives was in its operands, or can be got to from there, or is new (spec 026 FR2). One of them is left out, the search for garbage: that gives what nobody can
-get to any more.
+`run_gives`: whatever a primitive gives was in its operands, or can be got to from there, or is new (spec 026 FR2).
 -/
 
 namespace Facts.Memory.Reach
@@ -50,8 +49,8 @@ include hσ ha
     · next fs hf =>
       have h := pairs_gives (fs := fs) hσ (allFieldsOf_in hσ ha.1 hf)
       exact (newList_gives h.1.1 h.2).before h.1.2
-    · trivial
-  · trivial
+    · exact ⟨hσ, .refl σ⟩
+  · exact ⟨hσ, .refl σ⟩
 
 omit ha in
 @[grind ←] theorem integerInRadix_gives : G.Gives σ (Machine.Prim.integerInRadix E args σ) := by
@@ -60,9 +59,10 @@ omit ha in
   · simp only
     split
     · grind
-    · trivial
-  · trivial
+    · exact ⟨hσ, .refl σ⟩
+  · exact ⟨hσ, .refl σ⟩
 
+omit ha in
 @[grind ←] theorem newSharedDataBlock_gives : G.Gives σ (Machine.Prim.newSharedDataBlock E args σ) := by
   unfold Machine.Prim.newSharedDataBlock
   have h := newBlock_gives (G := G) (kind := n%"Shared Data Block") (args := args) hσ
@@ -85,27 +85,27 @@ omit ha in
   split
   · split
     · next v τ h => exact G.answers hσ (by simp [Holds.refs]) h
-    · trivial
+    · exact ⟨hσ, .refl σ⟩
     · grind
-  · trivial
+  · exact ⟨hσ, .refl σ⟩
 
 @[grind ←] theorem asked_gives {x : Name} : G.Gives σ (Machine.Prim.asked x E args σ) := by
   unfold Machine.Prim.asked
   split
   · next v τ h => exact G.answers hσ ha h
-  · trivial
-  · trivial
+  · exact ⟨hσ, .refl σ⟩
+  · exact ⟨hσ, .refl σ⟩
 
-omit hσ ha in
-@[grind ←] theorem notYet_gives {x : Name} : G.Gives σ (Machine.Prim.notYet x E args σ) := trivial
+omit ha in
+@[grind ←] theorem notYet_gives {x : Name} : G.Gives σ (Machine.Prim.notYet x E args σ) := ⟨hσ, .refl σ⟩
 
-omit hσ ha in
-@[grind ←] theorem lowered_gives : G.Gives σ (Machine.Prim.lowered E args σ) := trivial
+omit ha in
+@[grind ←] theorem lowered_gives : G.Gives σ (Machine.Prim.lowered E args σ) := ⟨hσ, .refl σ⟩
 
 include hE in
 /-- spec 026 FR2: what a primitive gives comes from its operands. -/
-theorem run_gives (p : Notation.Prim) (hp : p ≠ .garbage) : G.Gives σ (Machine.Prim.run p E args σ) := by
-  cases p <;> first | exact absurd rfl hp | (unfold Machine.Prim.run; grind)
+theorem run_gives (p : Notation.Prim) : G.Gives σ (Machine.Prim.run p E args σ) := by
+  cases p <;> (unfold Machine.Prim.run; grind)
 
 end
 

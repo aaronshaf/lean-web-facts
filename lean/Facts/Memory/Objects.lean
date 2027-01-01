@@ -38,7 +38,7 @@ theorem eq_of_on {s t : Ref → Ref} {x : X} (h : on s x = on t x) : ∀ r ∈ r
   exact List.map_inj_left.1 this
 
 /-- Something that has nothing in it. -/
-def none (X : Type) : Holds X where
+@[instance_reducible] def none (X : Type) : Holds X where
   on _ x := x
   refs _ := []
   on_id _ := rfl

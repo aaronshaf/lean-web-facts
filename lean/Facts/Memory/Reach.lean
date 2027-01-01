@@ -39,10 +39,10 @@ def In {X : Type} [Holds X] (σ : M.Store) (x : X) : Prop := ∀ r ∈ Holds.ref
 /-- What can be got to in the first store can be in the second one. -/
 def Later (σ τ : M.Store) : Prop := ∀ r, G.Has σ r → G.Has τ r
 
-/-- What an evaluation gives goes no further. -/
+/-- What an evaluation gives goes no further. A program can go on after one that reaches a limit, so the store has to be good there, too. -/
 def Gives {X : Type} [Holds X] (σ : M.Store) : Res M X → Prop
   | .ok x τ => G.Good τ ∧ G.Later σ τ ∧ G.In τ x
-  | .fail _ _ => True
+  | .fail _ τ => G.Good τ ∧ G.Later σ τ
 
 /-- All of these can be got to. -/
 def All (σ : M.Store) (rs : List Ref) : Prop := ∀ r ∈ rs, G.Has σ r
@@ -63,13 +63,13 @@ section
 variable {X Y : Type} [Holds X] [Holds Y]
 
 @[grind =] theorem gives_ok {x : X} : G.Gives σ (.ok x τ) = (G.Good τ ∧ G.Later σ τ ∧ G.In τ x) := rfl
-@[grind =] theorem gives_fail {why : Fault} : G.Gives σ (.fail why τ : Res M X) = True := rfl
+@[grind =] theorem gives_fail {why : Fault} : G.Gives σ (.fail why τ : Res M X) = (G.Good τ ∧ G.Later σ τ) := rfl
 
 /-- What comes later gives no more. -/
 theorem Gives.before {r : Res M X} (h : G.Gives τ r) (hl : G.Later σ τ) : G.Gives σ r := by
   cases r with
   | ok x υ => exact ⟨h.1, fun r hr => h.2.1 r (hl r hr), h.2.2⟩
-  | fail => trivial
+  | fail => exact ⟨h.1, fun r hr => h.2 r (hl r hr)⟩
 
 @[grind .] theorem Later.refl (σ : M.Store) : G.Later σ σ := fun _ h => h
 @[grind →] theorem Later.trans (h : G.Later σ τ) (h' : G.Later τ υ) : G.Later σ υ := fun r hr => h' r (h r hr)
@@ -203,14 +203,14 @@ theorem propKeys_in (hσ : G.Good σ) (hr : G.Has σ r) : G.In σ (M.propKeys σ
   have := in_list.1 (props_in hσ hr) _ hp
   rw [in_pair] at this; exact this.2
 
-theorem bindings_none (hk : M.kind σ r = none) : ∀ n b, M.binding σ r n ≠ some b := fun n b h => by
-  rw [show M.binding σ r n = none from congrFun (congrArg Contents.binding (M.laws.contents_none σ r hk)) n] at h; cases h
-
-@[grind →] theorem binding_in {n : M.Str} {b : Binding M.toSorts} (hσ : G.Good σ) (hr : G.Has σ r) (h : M.binding σ r n = some b) : G.In σ b := fun t ht => by
-  obtain ⟨n', hb⟩ := M.laws.bindings_spec σ r n b h
-  obtain ⟨k, hk⟩ := Option.ne_none_iff_exists'.1 fun hk => bindings_none hk n b h
+theorem bindings_in (hσ : G.Good σ) (hr : G.Has σ r) {n : M.Str} {b : Binding M.toSorts} (h : (n, b) ∈ M.bindings σ r) : G.In σ b := fun t ht => by
+  obtain ⟨k, hk⟩ := cell_of h fun hk => G.laws.bindings_none σ r hk
   exact G.cell hσ hr (by rw [cellAt, hk]; rfl) t
-    (List.mem_append_right _ (List.mem_append_right _ (List.mem_append_right _ (List.mem_append_left _ (List.mem_flatMap.2 ⟨_, hb, ht⟩)))))
+    (List.mem_append_right _ (List.mem_append_right _ (List.mem_append_right _ (List.mem_append_left _ (List.mem_flatMap.2 ⟨_, h, ht⟩)))))
+
+@[grind →] theorem binding_in {n : M.Str} {b : Binding M.toSorts} (hσ : G.Good σ) (hr : G.Has σ r) (h : M.binding σ r n = some b) : G.In σ b := by
+  obtain ⟨n', hb⟩ := M.laws.bindings_spec σ r n b h
+  exact bindings_in hσ hr hb
 
 theorem suspended_in (hσ : G.Good σ) (hr : G.Has σ r) : G.In σ (M.suspended σ r) := fun t ht => by
   obtain ⟨f, hf, _⟩ := List.mem_flatMap.1 ht

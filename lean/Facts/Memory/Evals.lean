@@ -1,10 +1,9 @@
-import Facts.Below
 import Facts.Memory.Prims
 
 /-!
 # Expressions and conditions go no further than what they have
 
-`eval_gives` and `test_keeps` (spec 026 FR2), for an expression that doesn't look for garbage (`expAsks`).
+`eval_gives` and `test_keeps` (spec 026 FR2).
 -/
 
 namespace Facts.Memory.Reach
@@ -15,21 +14,20 @@ variable {M : Model} {G : Reach M} {σ τ υ : M.Store} {E : Env M} {L : Locals 
 
 /-- What is done on the way goes no further, whatever comes of it. -/
 def Keeps (G : Reach M) {X : Type} (σ : M.Store) : Res M X → Prop
-  | .ok _ τ => G.Goes σ τ
-  | .fail _ _ => True
+  | .ok _ τ | .fail _ τ => G.Goes σ τ
 
 @[grind =] theorem keeps_ok {X : Type} {x : X} : G.Keeps σ (.ok x τ) = G.Goes σ τ := rfl
-@[grind =] theorem keeps_fail {X : Type} {why : Fault} : G.Keeps σ (.fail why τ : Res M X) = True := rfl
+@[grind =] theorem keeps_fail {X : Type} {why : Fault} : G.Keeps σ (.fail why τ : Res M X) = G.Goes σ τ := rfl
 
 theorem Keeps.before {X : Type} {r : Res M X} (h : G.Keeps τ r) (hl : G.Later σ τ) : G.Keeps σ r := by
   cases r with
   | ok x υ => exact ⟨h.1, hl.trans h.2⟩
-  | fail => trivial
+  | fail => exact ⟨h.1, hl.trans h.2⟩
 
 theorem Gives.keeps {X : Type} [Holds X] {r : Res M X} (h : G.Gives σ r) : G.Keeps σ r := by
   cases r with
   | ok x υ => exact ⟨h.1, h.2.1⟩
-  | fail => trivial
+  | fail => exact h
 
 /-! ## Locals -/
 
@@ -99,9 +97,9 @@ theorem find_in {f : Name} {v : Value M} : ∀ {fs : List (Name × Value M)}, G.
 theorem makeCompletion_gives {fs : List (Name × Value M)} (hσ : G.Good σ) (hf : G.In σ fs) : G.Gives σ (makeCompletion fs σ) := by
   unfold makeCompletion
   split
-  · trivial
+  · exact ⟨hσ, .refl σ⟩
   · next hv hw => exact ⟨hσ, .refl σ, by rw [in_completion]; exact ⟨find_in hf hv, find_in hf hw⟩⟩
-  · trivial
+  · exact ⟨hσ, .refl σ⟩
 
 theorem zip_in {vs : List (Value M)} : ∀ {fs : List Name}, G.In σ vs → G.In σ (fs.zip vs) := by
   induction vs with
@@ -146,7 +144,7 @@ theorem getElement_gives {i : M.Store → Res M (Value M)} (h : G.Gives σ r) (h
         have := hi.1
         unfold elementAt; gives
       | fail => intro _; trivial
-    · trivial
+    · exact ⟨hτ, .refl τ⟩
   | fail => trivial
 
 theorem asQuantity_in {v : Value M} (h : G.In σ v) : G.In σ (asQuantity v) := by unfold asQuantity; gives
@@ -157,14 +155,14 @@ theorem operands_in {p : Notation.Prim} {vs : List (Value M)} (h : G.In σ vs) :
   · rw [in_map]; exact fun v hv => asQuantity_in (in_list.1 h v hv)
   · exact h
 
-theorem runPrim_gives {p : Notation.Prim} (hp : p ≠ .garbage) (hE : G.Around σ E) (h : G.Gives σ s) : G.Gives σ (runPrim p E s) := by
+theorem runPrim_gives {p : Notation.Prim} (hE : G.Around σ E) (h : G.Gives σ s) : G.Gives σ (runPrim p E s) := by
   cases s with
-  | ok vs τ => exact (run_gives h.1 (h.2.1.around hE) h.2.2 p hp).before h.2.1
+  | ok vs τ => exact (run_gives h.1 (h.2.1.around hE) h.2.2 p).before h.2.1
   | fail => trivial
 
-theorem runPrimByValue_gives {p : Notation.Prim} (hp : p ≠ .garbage) (hE : G.Around σ E) (h : G.Gives σ s) : G.Gives σ (runPrimByValue p E s) := by
+theorem runPrimByValue_gives {p : Notation.Prim} (hE : G.Around σ E) (h : G.Gives σ s) : G.Gives σ (runPrimByValue p E s) := by
   cases s with
-  | ok vs τ => exact (run_gives h.1 (h.2.1.around hE) (operands_in h.2.2) p hp).before h.2.1
+  | ok vs τ => exact (run_gives h.1 (h.2.1.around hE) (operands_in h.2.2) p).before h.2.1
   | fail => trivial
 
 theorem elementsOf_gives (h : G.Gives σ r) : G.Gives σ (elementsOf r) := by
@@ -198,8 +196,8 @@ theorem parseText_gives {s : M.Str} {goal : Name} (hσ : G.Good σ) : G.Gives σ
     have h₂ := setField_goes (G := G) (f := n%"Root") (v := .node (M.alloc σ n%"Source Text" [(n%"Text", .text s)]).1 root) h₁.1.1 h₁.2 (by rw [in_node]; exact h₁.2)
     exact ⟨h₂.1, h₁.1.2.trans h₂.2, by rw [in_node]; exact h₂.2.has h₁.2⟩
   · exact ⟨hσ, .refl σ, by rw [in_enum]; trivial⟩
-  · trivial
-  · trivial
+  · exact ⟨hσ, .refl σ⟩
+  · exact ⟨hσ, .refl σ⟩
 
 theorem parseValues_gives (h : G.Gives σ s) : G.Gives σ (parseValues E s) := by
   cases s with
@@ -232,7 +230,7 @@ theorem earlyErrorsOf_gives {P : Machine.Program} (h : G.Gives σ r) : G.Gives �
     obtain ⟨hτ, hl, hv⟩ := h
     refine Gives.before ?_ hl
     unfold earlyErrorsOf
-    cases v <;> first | trivial | (rw [in_node] at hv; exact ⟨hτ, .refl τ, by rw [in_rest]; exact earlyErrors_in hv⟩)
+    cases v <;> first | exact ⟨hτ, .refl τ⟩ | (rw [in_node] at hv; exact ⟨hτ, .refl τ, by rw [in_rest]; exact earlyErrors_in hv⟩)
   | fail => trivial
 
 theorem prependTo_gives {v : Value M} (h : G.Gives σ s) (hv : G.In σ v) : G.Gives σ (prependTo v s) := by
@@ -257,60 +255,43 @@ end
 
 /-! ## Expressions -/
 
-theorem prim_looks {p : Notation.Prim} (h : (primAsks p .garbage) = false) : p ≠ .garbage := fun e => by rw [e] at h; cases h
-
 mutual
 
 /-- spec 026 FR2: the value of an expression comes from the locals. -/
-theorem eval_gives : ∀ (e : Exp) {σ : M.Store}, G.Around σ E → G.Here σ L → G.Good σ → expAsks .garbage e = false → G.Gives σ (eval E L e σ)
-  | .var i, σ, _, hL, hσ, _ => by unfold eval; exact readLocal_gives hσ (local_in hL)
-  | .lit l, σ, hE, _, hσ, _ => by unfold eval; exact readLiteral_gives hσ hE
-  | .list items, σ, hE, hL, hσ, h => by unfold eval; exact makeList_gives (evalAll_gives items hE hL hσ h)
-  | .record schema fields values, σ, hE, hL, hσ, h => by unfold eval; exact makeRecord_gives (evalAll_gives values hE hL hσ h)
-  | .field e f, σ, hE, hL, hσ, h => by unfold eval; exact getField_gives (eval_gives e hE hL hσ h)
-  | .index e i, σ, hE, hL, hσ, h => by
-    have h := Bool.or_eq_false_iff.1 h
+theorem eval_gives : ∀ (e : Exp) {σ : M.Store}, G.Around σ E → G.Here σ L → G.Good σ → G.Gives σ (eval E L e σ)
+  | .var i, σ, _, hL, hσ => by unfold eval; exact readLocal_gives hσ (local_in hL)
+  | .lit l, σ, hE, _, hσ => by unfold eval; exact readLiteral_gives hσ hE
+  | .list items, σ, hE, hL, hσ => by unfold eval; exact makeList_gives (evalAll_gives items hE hL hσ)
+  | .record schema fields values, σ, hE, hL, hσ => by unfold eval; exact makeRecord_gives (evalAll_gives values hE hL hσ)
+  | .field e f, σ, hE, hL, hσ => by unfold eval; exact getField_gives (eval_gives e hE hL hσ)
+  | .index e i, σ, hE, hL, hσ => by unfold eval; exact getElement_gives (eval_gives e hE hL hσ) fun τ hτ hl => eval_gives i (hl.around hE) (hl.in hL) hτ
+  | .prim p args, σ, hE, hL, hσ => by unfold eval; exact runPrim_gives hE (evalArgs_gives args hE hL hσ)
+  | .closure a captures, σ, _, hL, hσ => by unfold eval; exact ⟨hσ, .refl σ, by rw [in_closure]; exact capture_in hL⟩
+  | .elements e, σ, hE, hL, hσ => by unfold eval; exact elementsOf_gives (eval_gives e hE hL hσ)
+  | .childNodes args, σ, hE, hL, hσ => by unfold eval; exact childNodesOf_gives (evalArgs_gives args hE hL hσ)
+  | .asCompletion e, σ, hE, hL, hσ => by unfold eval; exact toCompletion_gives (eval_gives e hE hL hσ)
+  | .parse e g, σ, hE, hL, hσ => by
     unfold eval
-    exact getElement_gives (eval_gives e hE hL hσ h.1) fun τ hτ hl => eval_gives i (hl.around hE) (hl.in hL) hτ h.2
-  | .prim p args, σ, hE, hL, hσ, h => by
-    have h := Bool.or_eq_false_iff.1 h
+    exact parseValues_gives (andThen_gives (eval_gives e hE hL hσ) fun τ hτ hl => andThen_gives (eval_gives g (hl.around hE) (hl.in hL) hτ) fun υ hυ _ => nothing_gives hυ)
+  | .earlyErrors e, σ, hE, hL, hσ => by unfold eval; exact earlyErrorsOf_gives (eval_gives e hE hL hσ)
+  | .byValue p args, σ, hE, hL, hσ => by unfold eval; exact runPrimByValue_gives hE (evalArgs_gives args hE hL hσ)
+  | .same how a b, σ, hE, hL, hσ => by
     unfold eval
-    exact runPrim_gives (prim_looks h.1) hE (evalArgs_gives args hE hL hσ h.2)
-  | .closure a captures, σ, _, hL, hσ, _ => by unfold eval; exact ⟨hσ, .refl σ, by rw [in_closure]; exact capture_in hL⟩
-  | .elements e, σ, hE, hL, hσ, h => by unfold eval; exact elementsOf_gives (eval_gives e hE hL hσ h)
-  | .childNodes args, σ, hE, hL, hσ, h => by unfold eval; exact childNodesOf_gives (evalArgs_gives args hE hL hσ h)
-  | .asCompletion e, σ, hE, hL, hσ, h => by unfold eval; exact toCompletion_gives (eval_gives e hE hL hσ h)
-  | .parse e g, σ, hE, hL, hσ, h => by
-    have h := Bool.or_eq_false_iff.1 (Bool.or_eq_false_iff.1 h).2
-    unfold eval
-    exact parseValues_gives (andThen_gives (eval_gives e hE hL hσ h.1) fun τ hτ hl => andThen_gives (eval_gives g (hl.around hE) (hl.in hL) hτ h.2) fun υ hυ _ => nothing_gives hυ)
-  | .earlyErrors e, σ, hE, hL, hσ, h => by unfold eval; exact earlyErrorsOf_gives (eval_gives e hE hL hσ h)
-  | .byValue p args, σ, hE, hL, hσ, h => by
-    have h := Bool.or_eq_false_iff.1 h
-    unfold eval
-    exact runPrimByValue_gives (prim_looks h.1) hE (evalArgs_gives args hE hL hσ h.2)
-  | .same how a b, σ, hE, hL, hσ, h => by
-    have h := Bool.or_eq_false_iff.1 h
-    unfold eval
-    exact compareTwoValues_gives (andThen_gives (eval_gives a hE hL hσ h.1) fun τ hτ hl => andThen_gives (eval_gives b (hl.around hE) (hl.in hL) hτ h.2) fun υ hυ _ => nothing_gives hυ)
+    exact compareTwoValues_gives (andThen_gives (eval_gives a hE hL hσ) fun τ hτ hl => andThen_gives (eval_gives b (hl.around hE) (hl.in hL) hτ) fun υ hυ _ => nothing_gives hυ)
 
-theorem evalAll_gives : ∀ (es : List Exp) {σ : M.Store}, G.Around σ E → G.Here σ L → G.Good σ → allAsk .garbage es = false → G.Gives σ (evalAll E L es σ)
-  | [], σ, _, _, hσ, _ => by unfold evalAll; exact nothing_gives hσ
-  | e :: es, σ, hE, hL, hσ, h => by
-    have h := Bool.or_eq_false_iff.1 h
-    unfold evalAll
-    exact andThen_gives (eval_gives e hE hL hσ h.1) fun τ hτ hl => evalAll_gives es (hl.around hE) (hl.in hL) hτ h.2
+theorem evalAll_gives : ∀ (es : List Exp) {σ : M.Store}, G.Around σ E → G.Here σ L → G.Good σ → G.Gives σ (evalAll E L es σ)
+  | [], σ, _, _, hσ => by unfold evalAll; exact nothing_gives hσ
+  | e :: es, σ, hE, hL, hσ => by unfold evalAll; exact andThen_gives (eval_gives e hE hL hσ) fun τ hτ hl => evalAll_gives es (hl.around hE) (hl.in hL) hτ
 
-theorem evalArgs_gives : ∀ (es : List Exp) {σ : M.Store}, G.Around σ E → G.Here σ L → G.Good σ → allAsk .garbage es = false → G.Gives σ (evalArgs E L es σ)
-  | [], σ, _, _, hσ, _ => by unfold evalArgs; exact nothing_gives hσ
-  | e :: es, σ, hE, hL, hσ, h => by
-    have h := Bool.or_eq_false_iff.1 h
-    have rest := fun τ hτ (hl : G.Later σ τ) => evalArgs_gives es (hl.around hE) (hl.in hL) hτ h.2
+theorem evalArgs_gives : ∀ (es : List Exp) {σ : M.Store}, G.Around σ E → G.Here σ L → G.Good σ → G.Gives σ (evalArgs E L es σ)
+  | [], σ, _, _, hσ => by unfold evalArgs; exact nothing_gives hσ
+  | e :: es, σ, hE, hL, hσ => by
+    have rest := fun τ hτ (hl : G.Later σ τ) => evalArgs_gives es (hl.around hE) (hl.in hL) hτ
     unfold evalArgs
     split
     · next heq => cases heq
     · next heq => cases heq; exact prependTo_gives (rest _ hσ (.refl _)) (local_in hL)
-    · next heq => cases heq; exact andThen_gives (eval_gives e hE hL hσ h.1) rest
+    · next heq => cases heq; exact andThen_gives (eval_gives e hE hL hσ) rest
 
 end
 
@@ -323,7 +304,7 @@ theorem ofExcept_keeps {x : Except Fault Bool} (hσ : G.Good σ) : G.Keeps σ (R
   unfold Res.ofExcept
   split
   · exact ⟨hσ, .refl σ⟩
-  · trivial
+  · exact ⟨hσ, .refl σ⟩
 
 theorem about_keeps {f : Value M → M.Store → Except Fault Bool} (h : G.Gives σ r) : G.Keeps σ (about f r) := by
   cases r with
@@ -358,35 +339,28 @@ end
 mutual
 
 /-- A condition changes nothing that it can't get to. -/
-theorem test_keeps : ∀ (c : Test) {σ : M.Store}, G.Around σ E → G.Here σ L → G.Good σ → testAsks .garbage c = false → G.Keeps σ (test E L c σ)
-  | .is a b, σ, hE, hL, hσ, h | .compare _ a b, σ, hE, hL, hσ, h | .compareByValue _ a b, σ, hE, hL, hσ, h | .containsByValue a b, σ, hE, hL, hσ, h | .contains a b, σ, hE, hL, hσ, h => by
-    unfold test; exact aboutAll_keeps (evalAll_gives [a, b] hE hL hσ h)
-  | .isOneOf a bs, σ, hE, hL, hσ, h | .isByValue a bs, σ, hE, hL, hσ, h => by unfold test; exact aboutAll_keeps (evalAll_gives (a :: bs) hE hL hσ h)
-  | .isA a _, σ, hE, hL, hσ, h | .hasField a _, σ, hE, hL, hσ, h | .hasSlot a _, σ, hE, hL, hσ, h | .hasInternalMethod a _, σ, hE, hL, hσ, h | .isInstanceOf a _, σ, hE, hL, hσ, h
-  | .isAByValue a _, σ, hE, hL, hσ, h => by unfold test; exact about_keeps (eval_gives a hE hL hσ h)
-  | .isPresent a, σ, hE, hL, hσ, h => by unfold test; exact aboutAll_keeps (evalArgs_gives [a] hE hL hσ h)
-  | .not c, σ, hE, hL, hσ, h => by unfold test; exact negate_keeps (test_keeps c hE hL hσ h)
-  | .and cs, σ, hE, hL, hσ, h => by unfold test; exact testAll_keeps cs hE hL hσ h
-  | .or cs, σ, hE, hL, hσ, h => by unfold test; exact testAny_keeps cs hE hL hσ h
-  | .implies c d, σ, hE, hL, hσ, h => by
-    have h := Bool.or_eq_false_iff.1 h
+theorem test_keeps : ∀ (c : Test) {σ : M.Store}, G.Around σ E → G.Here σ L → G.Good σ → G.Keeps σ (test E L c σ)
+  | .is a b, σ, hE, hL, hσ | .compare _ a b, σ, hE, hL, hσ | .compareByValue _ a b, σ, hE, hL, hσ | .containsByValue a b, σ, hE, hL, hσ | .contains a b, σ, hE, hL, hσ => by
+    unfold test; exact aboutAll_keeps (evalAll_gives [a, b] hE hL hσ)
+  | .isOneOf a bs, σ, hE, hL, hσ | .isByValue a bs, σ, hE, hL, hσ => by unfold test; exact aboutAll_keeps (evalAll_gives (a :: bs) hE hL hσ)
+  | .isA a _, σ, hE, hL, hσ | .hasField a _, σ, hE, hL, hσ | .hasSlot a _, σ, hE, hL, hσ | .hasInternalMethod a _, σ, hE, hL, hσ | .isInstanceOf a _, σ, hE, hL, hσ
+  | .isAByValue a _, σ, hE, hL, hσ => by unfold test; exact about_keeps (eval_gives a hE hL hσ)
+  | .isPresent a, σ, hE, hL, hσ => by unfold test; exact aboutAll_keeps (evalArgs_gives [a] hE hL hσ)
+  | .not c, σ, hE, hL, hσ => by unfold test; exact negate_keeps (test_keeps c hE hL hσ)
+  | .and cs, σ, hE, hL, hσ => by unfold test; exact testAll_keeps cs hE hL hσ
+  | .or cs, σ, hE, hL, hσ => by unfold test; exact testAny_keeps cs hE hL hσ
+  | .implies c d, σ, hE, hL, hσ => by
     unfold test
-    exact ifFalse_keeps (ifTrue_keeps (test_keeps c hE hL hσ h.1) fun τ hg => test_keeps d (hg.2.around hE) (hg.2.in hL) hg.1 h.2) fun τ hg => ⟨hg.1, .refl τ⟩
-  | .pred p es, σ, hE, hL, hσ, h => by unfold test; exact aboutAll_keeps (evalAll_gives es hE hL hσ (Bool.or_eq_false_iff.1 h).2)
+    exact ifFalse_keeps (ifTrue_keeps (test_keeps c hE hL hσ) fun τ hg => test_keeps d (hg.2.around hE) (hg.2.in hL) hg.1) fun τ hg => ⟨hg.1, .refl τ⟩
+  | .pred p es, σ, hE, hL, hσ => by unfold test; exact aboutAll_keeps (evalAll_gives es hE hL hσ)
 
-theorem testAll_keeps : ∀ (cs : List Test) {σ : M.Store}, G.Around σ E → G.Here σ L → G.Good σ → testsAsk .garbage cs = false → G.Keeps σ (testAll E L cs σ)
-  | [], σ, _, _, hσ, _ => by unfold testAll; exact ⟨hσ, .refl σ⟩
-  | c :: cs, σ, hE, hL, hσ, h => by
-    have h := Bool.or_eq_false_iff.1 h
-    unfold testAll
-    exact ifTrue_keeps (test_keeps c hE hL hσ h.1) fun τ hg => testAll_keeps cs (hg.2.around hE) (hg.2.in hL) hg.1 h.2
+theorem testAll_keeps : ∀ (cs : List Test) {σ : M.Store}, G.Around σ E → G.Here σ L → G.Good σ → G.Keeps σ (testAll E L cs σ)
+  | [], σ, _, _, hσ => by unfold testAll; exact ⟨hσ, .refl σ⟩
+  | c :: cs, σ, hE, hL, hσ => by unfold testAll; exact ifTrue_keeps (test_keeps c hE hL hσ) fun τ hg => testAll_keeps cs (hg.2.around hE) (hg.2.in hL) hg.1
 
-theorem testAny_keeps : ∀ (cs : List Test) {σ : M.Store}, G.Around σ E → G.Here σ L → G.Good σ → testsAsk .garbage cs = false → G.Keeps σ (testAny E L cs σ)
-  | [], σ, _, _, hσ, _ => by unfold testAny; exact ⟨hσ, .refl σ⟩
-  | c :: cs, σ, hE, hL, hσ, h => by
-    have h := Bool.or_eq_false_iff.1 h
-    unfold testAny
-    exact ifFalse_keeps (test_keeps c hE hL hσ h.1) fun τ hg => testAny_keeps cs (hg.2.around hE) (hg.2.in hL) hg.1 h.2
+theorem testAny_keeps : ∀ (cs : List Test) {σ : M.Store}, G.Around σ E → G.Here σ L → G.Good σ → G.Keeps σ (testAny E L cs σ)
+  | [], σ, _, _, hσ => by unfold testAny; exact ⟨hσ, .refl σ⟩
+  | c :: cs, σ, hE, hL, hσ => by unfold testAny; exact ifFalse_keeps (test_keeps c hE hL hσ) fun τ hg => testAny_keeps cs (hg.2.around hE) (hg.2.in hL) hg.1
 
 end
 
@@ -395,22 +369,22 @@ end
 /-- What a search finds goes no further. -/
 def Finds (G : Reach M) (σ : M.Store) : Res M (Option (Value M)) → Prop
   | .ok x τ => G.Goes σ τ ∧ ∀ v, x = some v → G.In τ v
-  | .fail _ _ => True
+  | .fail _ τ => G.Goes σ τ
 
 /-- The same of a search that says where it was. -/
 def Comes {X : Type} (G : Reach M) (σ : M.Store) : Res M (X × Locals M) → Prop
   | .ok x τ => G.Goes σ τ ∧ G.Here τ x.2
-  | .fail _ _ => True
+  | .fail _ τ => G.Goes σ τ
 
 theorem Finds.before {r : Res M (Option (Value M))} (h : G.Finds τ r) (hl : G.Later σ τ) : G.Finds σ r := by
   cases r with
   | ok x υ => exact ⟨⟨h.1.1, hl.trans h.1.2⟩, h.2⟩
-  | fail => trivial
+  | fail => exact ⟨h.1, hl.trans h.2⟩
 
 theorem Comes.before {X : Type} {r : Res M (X × Locals M)} (h : G.Comes τ r) (hl : G.Later σ τ) : G.Comes σ r := by
   cases r with
   | ok x υ => exact ⟨⟨h.1.1, hl.trans h.1.2⟩, h.2⟩
-  | fail => trivial
+  | fail => exact ⟨h.1, hl.trans h.2⟩
 
 theorem integers_in {d : Bool} : ∀ {n : Nat} {a : Int}, G.In σ (Val.integers d a n : List (Value M))
   | 0, _ => by rw [Val.integers, in_nil]; trivial
@@ -422,23 +396,22 @@ theorem allElements_gives {r : Res M (Value M)} (h : G.Gives σ r) : G.Gives σ 
     obtain ⟨hτ, hl, hv⟩ := h
     refine Gives.before ?_ hl
     unfold allElements
-    cases v <;> first | trivial | (rw [in_rest] at hv; exact ⟨hτ, .refl τ, hv⟩) | skip
+    cases v <;> first | exact ⟨hτ, .refl τ⟩ | (rw [in_rest] at hv; exact ⟨hτ, .refl τ, hv⟩) | skip
     simp only
     split
     · exact ⟨hτ, .refl τ, integers_in⟩
-    · trivial
+    · exact ⟨hτ, .refl τ⟩
   | fail => trivial
 
 section
-variable {c : Test} (hc : testAsks .garbage c = false) {x : Nat}
-include hc
+variable {c : Test} {x : Nat}
 
 theorem seek_finds {wanted : Bool} : ∀ {vs : List (Value M)} {L : Locals M} {σ : M.Store}, G.Around σ E → G.Here σ L → G.Good σ → G.In σ vs → G.Finds σ (seek E c x wanted vs L σ)
   | [], L, σ, _, _, hσ, _ => ⟨⟨hσ, .refl σ⟩, nofun⟩
   | v :: vs, L, σ, hE, hL, hσ, hv => by
     rw [in_cons] at hv
     have hL := setLocal_in (i := x) hL hv.1
-    have h := test_keeps (E := E) c hE hL hσ hc
+    have h := test_keeps (E := E) c hE hL hσ
     unfold seek
     simp only
     revert h
@@ -459,7 +432,7 @@ theorem seekOne_finds : ∀ {vs : List (Value M)} {found : Option (Value M)} {L 
   | v :: vs, found, L, σ, hE, hL, hσ, hv, hf => by
     rw [in_cons] at hv
     have hL := setLocal_in (i := x) hL hv.1
-    have h := test_keeps (E := E) c hE hL hσ hc
+    have h := test_keeps (E := E) c hE hL hσ
     unfold seekOne
     simp only
     revert h
@@ -476,8 +449,8 @@ theorem seekOne_finds : ∀ {vs : List (Value M)} {found : Option (Value M)} {L 
       | false => exact rest _ fun w hw => h.2.in (hf w hw)
     | fail => intro _; trivial
 
-theorem lookFor_finds {what : Search} {xs : Exp} (hx : expAsks .garbage xs = false) (hE : G.Around σ E) (hL : G.Here σ L) (hσ : G.Good σ) : G.Finds σ (lookFor E L what x xs c σ) := by
-  have h := allElements_gives (eval_gives (.elements xs) hE hL hσ hx)
+theorem lookFor_finds {what : Search} {xs : Exp} (hE : G.Around σ E) (hL : G.Here σ L) (hσ : G.Good σ) : G.Finds σ (lookFor E L what x xs c σ) := by
+  have h := allElements_gives (eval_gives (.elements xs) hE hL hσ)
   unfold lookFor
   revert h
   cases allElements (eval E L (.elements xs) σ) with
@@ -489,10 +462,10 @@ theorem lookFor_finds {what : Search} {xs : Exp} (hx : expAsks .garbage xs = fal
     unfold find
     simp only
     split
-    · exact seek_finds hc hE hL h.1 h.2.2
-    · exact seek_finds hc hE hL h.1 h.2.2
-    · exact seek_finds hc hE hL h.1 h.2.2
-    · exact seekOne_finds hc hE hL h.1 h.2.2 nofun
+    · exact seek_finds hE hL h.1 h.2.2
+    · exact seek_finds hE hL h.1 h.2.2
+    · exact seek_finds hE hL h.1 h.2.2
+    · exact seekOne_finds hE hL h.1 h.2.2 nofun
   | fail => intro _; trivial
 
 theorem seekFirst_comes : ∀ {vs : List (Value M)} {L : Locals M} {σ : M.Store}, G.Around σ E → G.Here σ L → G.Good σ → G.In σ vs → G.Comes σ (seekFirst E c x vs L σ)
@@ -500,7 +473,7 @@ theorem seekFirst_comes : ∀ {vs : List (Value M)} {L : Locals M} {σ : M.Store
   | v :: vs, L, σ, hE, hL, hσ, hv => by
     rw [in_cons] at hv
     have hL := setLocal_in (i := x) hL hv.1
-    have h := test_keeps (E := E) c hE hL hσ hc
+    have h := test_keeps (E := E) c hE hL hσ
     unfold seekFirst
     simp only
     revert h
@@ -512,8 +485,8 @@ theorem seekFirst_comes : ∀ {vs : List (Value M)} {L : Locals M} {σ : M.Store
       | false => exact (seekFirst_comes (h.2.around hE) (h.2.in hL) h.1 (h.2.in hv.2)).before h.2
     | fail => intro _; trivial
 
-theorem lookForFirst_comes {rest : Nat} {xs : Exp} (hx : expAsks .garbage xs = false) (hE : G.Around σ E) (hL : G.Here σ L) (hσ : G.Good σ) : G.Comes σ (lookForFirst E L x rest xs c σ) := by
-  have h := eval_gives (.elements xs) hE hL hσ hx
+theorem lookForFirst_comes {rest : Nat} {xs : Exp} (hE : G.Around σ E) (hL : G.Here σ L) (hσ : G.Good σ) : G.Comes σ (lookForFirst E L x rest xs c σ) := by
+  have h := eval_gives (.elements xs) hE hL hσ
   unfold lookForFirst
   revert h
   cases eval E L (.elements xs) σ with
@@ -529,15 +502,14 @@ theorem lookForFirst_comes {rest : Nat} {xs : Exp} (hx : expAsks .garbage xs = f
       have ⟨hvs, hleft⟩ : G.In τ vs ∧ G.In τ left := by
         have hv := h.2.2
         cases v <;> first | (cases hi; done) | (cases hi; first | (rw [in_rest] at hv; exact ⟨hv, by rw [in_rest, in_nil]; trivial⟩) | exact ⟨integers_in, by rw [in_interval]; trivial⟩)
-      have hs := seekFirst_comes hc (x := x) hE hL h.1 hvs
+      have hs := seekFirst_comes (c := c) (x := x) hE hL h.1 hvs
       revert hs
       cases seekFirst E c x vs L τ with
       | ok y υ => intro hs; exact ⟨hs.1, setLocal_in hs.2 (hs.1.2.in hleft)⟩
       | fail => intro _; trivial
-    · trivial
+    · exact ⟨h.1, .refl τ⟩
   | fail => intro _; trivial
 
-omit hc in
 theorem visit_in {v w rest : Value M} (hv : G.In σ v) (h : v.visit = some (some (w, rest))) : G.In σ w ∧ G.In σ rest := by
   unfold Val.visit at h
   split at h
@@ -555,7 +527,7 @@ theorem seekNext_comes {r : Nat} : ∀ {most : Nat} {L : Locals M} {σ : M.Store
     · next v rest hv =>
       have hv := visit_in (local_in hL) hv
       have hL := setLocal_in (i := x) (setLocal_in (i := r) hL hv.2) hv.1
-      have h := test_keeps (E := E) c hE hL hσ hc
+      have h := test_keeps (E := E) c hE hL hσ
       simp only
       revert h
       cases test E (setLocal (setLocal L r rest) x v) c σ with
@@ -566,7 +538,7 @@ theorem seekNext_comes {r : Nat} : ∀ {most : Nat} {L : Locals M} {σ : M.Store
         | false => exact (seekNext_comes (h.2.around hE) (h.2.in hL) h.1).before h.2
       | fail => intro _; trivial
     · exact ⟨⟨hσ, .refl σ⟩, hL⟩
-    · trivial
+    · exact ⟨hσ, .refl σ⟩
 
 end
 

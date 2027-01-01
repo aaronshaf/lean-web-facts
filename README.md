@@ -37,6 +37,7 @@ All of it is in [lean/Facts](lean/Facts).
 - **Following a run** (`Follow`, `Within`, `Table`, `Compose`): until the program waits for something from outside. Where the cells are in memory, and what garbage lies between them, makes no difference.
 - **Two runs of the machine itself** (`Relate`): where nothing is unknown, the step with unknowns is lean-web's own. So two runs from the same state do the same with the same choices, wherever their cells are and whatever garbage is between them. Both stop where one does, for the same reason.
 - **What called it** (`Below`): a piece of a run, such as the call of a function, goes on in the same way whatever called it. Few algorithms of the standard ask for that, and a check finds them: ResolveBinding wants to know which Parse Node is being evaluated, and a text can be that of a direct `eval` ([lean/Example/Below.lean](lean/Example/Below.lean)).
+- **What it can get to** (`Memory/`): a step changes only what the activations, the contexts and the host have a way to, and gives away nothing else. So an object that only others have is as it was after the call, whatever the function does ([lean/Example/Memory.lean](lean/Example/Memory.lean)).
 - **What has changed** (`Changed`, `Ground`): a page has 23,000 cells before its first script, and a click changes a few. A check looks only at these.
 - **lean-web's page** (`Web/`): the operations that the web's standards ask of a host, with microtasks, tasks and timers.
 - **Syntax** (`Syntax/`): a typed syntax tree for all of ES2026 with Annex B, read from lean-web's parse, and printed as the shortest text that means the same. It has no theorems: what was printed can be parsed again and compared.
@@ -109,6 +110,6 @@ git clone https://github.com/vjeux/lean-web-facts && cd lean-web-facts
 lake build
 ```
 
-The specs say what has to hold: [relations between runs](specs/020-machine-relations/spec.md), [what the library is](specs/025-facts-library/spec.md), and [syntax and printing](specs/050-syntax-and-printing/spec.md).
+The specs say what has to hold: [relations between runs](specs/020-machine-relations/spec.md), [what the library is](specs/025-facts-library/spec.md), [what a piece of a run can get to](specs/026-what-is-reached/spec.md), and [syntax and printing](specs/050-syntax-and-printing/spec.md).
 
 MIT licensed.

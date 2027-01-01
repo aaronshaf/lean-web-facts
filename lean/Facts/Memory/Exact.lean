@@ -79,6 +79,14 @@ variable (p : Profile) (answers : Answers)
 /-- spec 026 FR1: each operation of the exact store changes one cell. -/
 theorem exact_cells : CellLaws (withAnswers p answers) where
   keys _ _ := rfl
+  bindings_none σ r h := by
+    change EcmaEngine.Store.kind σ r = none at h
+    show (EcmaEngine.Store.bindings σ r).toList = []
+    unfold EcmaEngine.Store.kind at h
+    unfold EcmaEngine.Store.bindings
+    split at h
+    · cases h
+    · rfl
   alloc_new σ k fs := (cellAt_exact (p := p) (answers := answers) σ _).trans (congrArg (Option.map _) (EcmaEngine.Store.cell?_new σ _))
   alloc σ k fs r := by
     refine (cellAt_exact (p := p) (answers := answers) _ r).trans ?_
