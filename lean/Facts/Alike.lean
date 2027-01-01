@@ -455,7 +455,7 @@ theorem newList_alike (h : Fills M F R) (hR : R σ τ) (vs : List (Value M)) : A
   show Alike F R F.val (.ok (.list (M.alloc σ n%"List" []).1) (M.setElems (M.alloc σ n%"List" []).2 (M.alloc σ n%"List" []).1 vs))
     (.ok (.list (M.alloc τ n%"List" []).1) (M.setElems (M.alloc τ n%"List" []).2 (M.alloc τ n%"List" []).1 (vs.map F.val)))
   rw [hr]
-  exact .ok (h.setElems _ vs hs)
+  exact .ok (h.setElems _ vs hs (h.alloc_alone n%"List" [] hR))
 
 /-- A new List of values that have no unknowns and no addresses in them. -/
 theorem newList_alike' (h : Fills M F R) (hR : R σ τ) {vs : List (Value M)} (hv : vs.map F.val = vs) :

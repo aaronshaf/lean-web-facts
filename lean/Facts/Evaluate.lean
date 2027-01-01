@@ -120,7 +120,7 @@ def Knowledge.typeOf (K : Knowledge M.toSorts) (v : Value M) : Option Nat :=
 
 /-- What a comparison of §7.2 says, when that is known: by the types, or by what is known of two Numbers or two Strings. -/
 def Knowledge.compared (K : Knowledge M.toSorts) (how : Sameness) (v w : Value M) : Told M.toSorts Bool :=
-  match K.clear v && K.clear w with
+  match K.clear v && K.clear w && K.tellsApart v w with
   | true => .ok (Machine.compared how v w)
   | false => match K.typeOf v, K.typeOf w with
     | some a, some b => match Nat.beq a b, how with
@@ -700,9 +700,9 @@ theorem typeOf_sound (hF : F.Knows K) {v : Value M} {a : Nat} (h : K.typeOf v = 
 theorem areOfOneType_iff (v w : Value M) {a b : Nat} (hv : languageType v = some a) (hw : languageType w = some b) : areOfOneType v w = Nat.beq a b := by
   cases v <;> cases hv <;> cases w <;> cases hw <;> rfl
 
-theorem compared_eq (hF : F.Knows K) (how : Sameness) {v w : Value M} (hv : K.clear v = true) (hw : K.clear w = true) :
+theorem compared_eq (hF : F.Knows K) (how : Sameness) {v w : Value M} (hv : K.clear v = true) (hw : K.clear w = true) (ha : K.tellsApart v w = true) :
     Machine.compared how (F.val v) (F.val w) = Machine.compared how v w := by
-  have hs := isSame_eq hF v w hv hw
+  have hs := isSame_eq hF v w hv hw ha
   have hq := fun r (h : K.clear (.sym r : Value M) = true) => hF.sym (hF.clear_sym h)
   have hx := fun x (h : K.clear (.real x : Value M) = true) => hF.real (hF.clear_real h)
   cases v <;> cases w <;> first
@@ -721,8 +721,8 @@ theorem compared_sound (hF : F.Knows K) {how : Sameness} {v w : Value M} {b : Bo
   unfold Knowledge.compared at h
   split at h
   · next hc =>
-    rw [Bool.and_eq_true] at hc
-    cases h; exact compared_eq hF how hc.1 hc.2
+    rw [Bool.and_eq_true, Bool.and_eq_true] at hc
+    cases h; exact compared_eq hF how hc.1.1 hc.1.2 hc.2
   · split at h
     · next a c ha hc =>
       have ht := areOfOneType_iff _ _ (typeOf_sound hF ha) (typeOf_sound hF hc)
@@ -743,7 +743,7 @@ theorem compareTwo_alike (hF : F.Knows K) (how : Sameness) {x y : Res M (List (V
     · simp only [List.map_cons, List.map_nil, Knowledge.compareTwo, compareTwoValues]
       split
       · next b hb => rw [compared_sound hF hb]; exact Alike.ok (a := (.bool b : Value M)) hR
-      · next hn => exact .fail fun both => by rw [hF.both both, Knowledge.compared, clear_none, clear_none] at hn; cases hn
+      · next hn => exact .fail fun both => by rw [hF.both both, Knowledge.compared, clear_none, clear_none, tellsApart_nothing] at hn; cases hn
     · exact .fail
 
 /-! ## Expressions -/
@@ -881,7 +881,7 @@ theorem ifFalse_alike {f g : M.Store → Res M Bool} {x y : Res M Bool} (h : Ali
 /-- Where nothing is unknown, it is known of two values whether they are the same. -/
 theorem isIt_nothing (v w : Value M) : ((Knowledge.nothing : Knowledge M.toSorts).isIt v w).toOption.isSome = true := by
   unfold Knowledge.isIt
-  rw [show (Knowledge.nothing : Knowledge M.toSorts).same v w = some (isSame v w) by unfold Knowledge.same; rw [clear_none, clear_none]; rfl]
+  rw [show (Knowledge.nothing : Knowledge M.toSorts).same v w = some (isSame v w) by unfold Knowledge.same; rw [clear_none, clear_none, tellsApart_nothing]; rfl]
   rfl
 
 theorem isOneOf_nothing (v : Value M) : ∀ ws : List (Value M), ((Knowledge.nothing : Knowledge M.toSorts).isOneOf v ws).toOption.isSome = true

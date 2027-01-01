@@ -54,17 +54,18 @@ theorem fills_same : Fills M Filling.same Eq where
   suspended r h := by rw [h, map_same Filling.same_frame]; rfl
   alloc_ref k fs h := by rw [h, fields_same]; rfl
   alloc k fs h := by rw [h, fields_same]
-  setField r f v h := by rw [h, Filling.same_val]; rfl
-  setElems r vs h := by rw [h, Filling.same_map]; rfl
-  extend r other vs h := by rw [h, Filling.same_map]; rfl
-  setElem r i v h := by rw [h, Filling.same_val]; rfl
-  push r v h := by rw [h, Filling.same_val]; rfl
-  removeFirst r h := by rw [h]; rfl
-  setProp r k p h := by rw [h, Filling.same_key, Filling.same_property]; rfl
-  removeProp r k h := by rw [h, Filling.same_key]; rfl
-  setBinding r n b h := by rw [h, Filling.same_binding]; rfl
-  removeBinding r n h := by rw [h]; rfl
-  setSuspended r fs h := by rw [h, map_same Filling.same_frame]; rfl
+  alloc_alone _ _ _ := rfl
+  setField r f v h _ := by rw [h, Filling.same_val]; rfl
+  setElems r vs h _ := by rw [h, Filling.same_map]; rfl
+  extend r other vs h _ := by rw [h, Filling.same_map]; rfl
+  setElem r i v h _ := by rw [h, Filling.same_val]; rfl
+  push r v h _ := by rw [h, Filling.same_val]; rfl
+  removeFirst r h _ := by rw [h]; rfl
+  setProp r k p h _ _ := by rw [h, Filling.same_key, Filling.same_property]; rfl
+  removeProp r k h _ := by rw [h, Filling.same_key]; rfl
+  setBinding r n b h _ := by rw [h, Filling.same_binding]; rfl
+  removeBinding r n h _ := by rw [h]; rfl
+  setSuspended r fs h _ := by rw [h, map_same Filling.same_frame]; rfl
   implementation what args h _ _ := by rw [h, Filling.same_map]; exact answer_same _
 
 /-! ## Where nothing is unknown -/
@@ -154,10 +155,10 @@ variable {S : Sorts}
 /-- Nothing is an unknown, and each cell is where `addr` says. What is at other addresses is garbage for the run that this is said of. -/
 def elsewhere (addr : Ref → Ref) (inj : ∀ {a b}, addr a = addr b → a = b) : Filling S where
   addr := addr
-  addr_inj := inj
+  addr_inj h := .inl (inj h)
   unknown _ := none
   both := true
-  pure _ := ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl⟩
+  pure _ := ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
 
 /-- Of two lists of choices, each one stands for the other. -/
 inductive Paired {A B : Type} (to : A → B → Prop) : List A → List B → Prop where

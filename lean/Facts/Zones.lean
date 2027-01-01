@@ -74,7 +74,7 @@ theorem clockIn_eq (h : Filled F σ τ) {args : List (Val sorts)} (hk : Known F 
 /-- A new List of values that have no address in them. -/
 theorem listOf_filled (h : Filled F σ τ) {vs : List (Val sorts)} (hv : vs.map F.val = vs) :
     AnswerFilled F (Filled F) (some (.ok (listOf vs σ))) (some (.ok (listOf vs τ))) := by
-  have hs := (h.alloc n%"List" []).setElems (σ.alloc n%"List" []).1 vs
+  have hs := (h.alloc n%"List" []).setElems (σ.alloc n%"List" []).1 vs (h.alone 0)
   rw [hv, ← h.alloc_ref n%"List" []] at hs
   have hn := AnswerFilled.ok (F := F) (R := Filled F) (v := .list (σ.alloc n%"List" []).1) hs
   rw [show F.val (.list (σ.alloc n%"List" []).1) = .list (F.addr (σ.alloc n%"List" []).1) from rfl, ← h.alloc_ref n%"List" []] at hn

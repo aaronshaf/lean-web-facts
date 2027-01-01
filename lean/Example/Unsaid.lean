@@ -53,6 +53,6 @@ def asksForAll (K : Knowledge Js.toSorts) : Bool := (returned K n%"OrdinaryOwnPr
 
 /-- Whatever one of the programs has under that name, its store is the one of the run above. So what goes on there goes on alike in both. -/
 theorem filled (p : Property sorts) : Exact.Filled (Filling.allBut names) global.2 (global.2.setProp global.1 (.str (Js.strLit u%"helper")) p) :=
-  (Exact.Filled.allBut names global.2).setPropRight (by decide +kernel) p
+  (Exact.Filled.allBut names global.2).setPropRight (r := global.1) (s := Js.strLit u%"helper") (by decide +kernel) p rfl
 
 end Example.Unsaid

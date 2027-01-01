@@ -170,7 +170,8 @@ theorem isOfThePage_sound (h : Fills M F R) {task : Value M} (hp : Web.isOfThePa
       | none => rw [hd] at hp; cases hp
       | some document =>
         rw [hd] at hp
-        exact (F.beq_addr d document).trans hp
+        obtain rfl : d = document := Nat.eq_of_beq_eq_true hp
+        exact Nat.beq_refl _
     | _ => cases hp
   | _ => cases hp
 

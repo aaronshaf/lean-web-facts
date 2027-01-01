@@ -52,7 +52,7 @@ theorem parseText_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (hk : 
       (.ok (.node (M.alloc τ n%"Source Text" [(n%"Text", .text s)]).1 root) (M.setField (M.alloc τ n%"Source Text" [(n%"Text", .text s)]).2 (M.alloc τ n%"Source Text" [(n%"Text", .text s)]).1 n%"Root"
         (.node (M.alloc τ n%"Source Text" [(n%"Text", .text s)]).1 root)))
     rw [hr]
-    exact .ok (h.setField _ _ (.node _ root) hs)
+    exact .ok (h.setField _ _ (.node _ root) hs (h.alloc_alone n%"Source Text" [(n%"Text", .text s)] hR))
   | error e => cases e with
     | syntaxError => exact Alike.ok (a := (.enum n%"syntax-error" : Value M)) hR
     | _ => exact .fail

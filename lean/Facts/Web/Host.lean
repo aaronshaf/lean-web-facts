@@ -63,7 +63,7 @@ def Knowledge.pageOps (K : Knowledge M.toSorts) (alg : AlgId) (args : List (Valu
       (n%"#random", Host.random), (n%"CollectGarbageBetweenTasks", Web.collectGarbageBetweenTasks)]
   | [a] => Web.named alg [
       (n%"#hostReferences", Web.hostReferences a), (n%"#garbageToTake", garbageToTake a), (n%"EnqueueAMicrotask", Web.enqueueAMicrotask a),
-      (n%"KeepTheCause", Web.keepTheCause a), (n%"EnterTheCause", Web.enterTheCause a),
+      (n%"KeepTheCause", K.keepTheCause a), (n%"EnterTheCause", Web.enterTheCause a),
       (n%"EnterTheCauses", match a with | .list r => Web.enterTheCauses r | _ => Web.wrong n%"EnterTheCauses" n%"not a List"),
       (n%"TheUserGoesOn", Web.theUserGoesOn a), (n%"BytesOf", Web.listOfBytes a), (n%"ByteSequenceOf", Web.byteSequenceOf a),
       (n%"KeepTheDocument", match a with | .obj o => Web.keepTheDocument o | _ => Web.wrong n%"KeepTheDocument" n%"not an object"),
@@ -137,7 +137,7 @@ theorem pageOps_go (nb : F.both = false) (h : Fills M F R) (hF : F.Knows K) {O :
     · exact hostReferences_alike hR next (k + 1) (k' + 1) h a
     · exact garbageToTake_alike nb h hR next (k + 1) (k' + 1) a
     · exact enqueueAMicrotask_alike hR next (k + 1) (k' + 1) a
-    · exact keepTheCause_alike hR next (k + 1) (k' + 1) h a
+    · exact keepTheCause_alike hR next (k + 1) (k' + 1) nb h hF a
     · exact enterTheCause_alike h hR next (k + 1) (k' + 1) nb a
     · cases a with
       | list r => exact enterTheCauses_alike h hR next (k + 1) (k' + 1) nb r

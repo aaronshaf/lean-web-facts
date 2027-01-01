@@ -85,7 +85,7 @@ theorem list_makes (vs : List (Value M)) : MakesAlike R F.val (Web.Bindings.list
       R (M.setElems (M.alloc σ n%"List" []).2 (M.alloc σ n%"List" []).1 vs) (M.setElems (M.alloc τ n%"List" []).2 (M.alloc τ n%"List" []).1 (vs.map F.val))
     have hr : (M.alloc τ n%"List" []).1 = F.addr (M.alloc σ n%"List" []).1 := h.alloc_ref n%"List" [] hR
     rw [hr]
-    exact ⟨rfl, h.setElems _ vs (h.alloc n%"List" [] hR)⟩
+    exact ⟨rfl, h.setElems _ vs (h.alloc n%"List" [] hR) (h.alloc_alone n%"List" [] hR)⟩
 
 /-- A new List of values that have no unknowns and no addresses in them. -/
 theorem list_makes' {vs : List (Value M)} (hv : vs.map F.val = vs) : MakesAlike R F.val (Web.Bindings.list vs) (Web.Bindings.list vs) := by

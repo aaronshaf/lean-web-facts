@@ -23,10 +23,10 @@ namespace Filling
 /-- Every cell is where it is, and nothing is unknown. -/
 def same : Filling S where
   addr r := r
-  addr_inj h := h
+  addr_inj h := .inl h
   unknown _ := none
   both := true
-  pure _ := ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl⟩
+  pure _ := ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
 
 mutual
 theorem same_val : ∀ v : Val S, same.val v = v
@@ -61,7 +61,13 @@ theorem same_frame (f : Frame S) : same.frame f = f := by
 /-- From each address to where `F` has it, and from there to where `G` has that. What `F` puts in the place of an unknown can have unknowns of `G`. -/
 def comp (G F : Filling S) : Filling S where
   addr r := G.addr (F.addr r)
-  addr_inj h := F.addr_inj (G.addr_inj h)
+  shared r := F.shared r || G.shared (F.addr r)
+  addr_inj h := by
+    rcases G.addr_inj h with h | ⟨h₁, h₂⟩
+    · rcases F.addr_inj h with h | ⟨h₁, h₂⟩
+      · exact .inl h
+      · rw [h₁, h₂]; exact .inr ⟨rfl, rfl⟩
+    · rw [h₁, h₂, Bool.or_true, Bool.or_true]; exact .inr ⟨rfl, rfl⟩
   unknown r := match F.unknown r with
     | some w => some (G.lang w)
     | none => G.unknown (F.addr r)
@@ -73,7 +79,7 @@ def comp (G F : Filling S) : Filling S where
   pure h := by
     obtain ⟨hF, hG⟩ := Bool.and_eq_true_iff.1 h
     exact ⟨fun r => by simp only [(F.pure hF).1, (G.pure hG).1], fun r => by simp only [(F.pure hF).2.1, (G.pure hG).2.1],
-      fun r s => by rw [(F.pure hF).2.2, (G.pure hG).2.2]; rfl⟩
+      fun r s => by rw [(F.pure hF).2.2.1, (G.pure hG).2.2.1]; rfl, fun r => by rw [(F.pure hF).2.2.2, (G.pure hG).2.2.2]; rfl⟩
 
 variable (G F : Filling S)
 
@@ -162,7 +168,22 @@ theorem others_filled {κ α β γ : Type} {p q : κ → Bool} {g g' : κ → κ
     others (fun k => p k || q k) zs = (others (fun k => p k || q k) xs).map fun x => (g' (g x.1), f' (f x.2)) := by
   rw [others_or, others_comm, h', others_map hg', others_comm, h, others_map hg, others_or, List.map_map]; rfl
 
+/-- A key that is alone in both is alone in the two together. Of a name nothing has to be known, since no name is a Symbol. -/
+theorem keys_comp {r : Ref} {c d : Cell} (h : CellFilled F r c d) (hd : ∀ p ∈ d.props.toList, G.sharesKey p.1 = false) : ∀ p ∈ c.props.toList, (G.comp F).sharesKey p.1 = false := by
+  intro p hp
+  cases hk : p.1 with
+  | str => rfl
+  | sym s =>
+    have here : p ∈ others (isNamed (F.unsaid r)) c.props.toList := List.mem_filter.2 ⟨hp, by rw [hk]; rfl⟩
+    have there : (F.key p.1, F.property p.2) ∈ others (isNamed (F.unsaid r)) d.props.toList := by rw [h.props]; exact List.mem_map_of_mem here
+    have h₁ := h.keys p hp
+    have h₂ := hd _ (List.mem_filter.1 there).1
+    rw [hk] at h₁ h₂
+    show (F.shared s || G.shared (F.addr s)) = false
+    rw [show F.shared s = false from h₁, show G.shared (F.addr s) = false from h₂]; rfl
+
 theorem CellFilled.comp {r : Ref} {c d e : Cell} (h : CellFilled F r c d) (h' : CellFilled G (F.addr r) d e) : CellFilled (G.comp F) r c e where
+  keys := keys_comp h h'.keys
   kind := h'.kind.trans h.kind
   fields := by rw [h'.fields, h.fields, Filling.comp_fields]
   elems := by rw [h'.elems, h.elems, Filling.comp_map]
@@ -179,6 +200,7 @@ theorem CellFilled.comp {r : Ref} {c d e : Cell} (h : CellFilled F r c d) (h' : 
 
 theorem Filled.comp (h : Filled F σ τ) (h' : Filled G τ υ) : Filled (G.comp F) σ υ where
   next k := by show G.addr (F.addr (σ.size + k)) = _; rw [h.next, h'.next]
+  alone k := by show (F.shared (σ.size + k) || G.shared (F.addr (σ.size + k))) = false; rw [h.alone, h.next, h'.alone]; rfl
   cells r := by
     have h₁ := h.cells r
     have h₂ := h'.cells (F.addr r)

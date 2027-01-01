@@ -231,6 +231,7 @@ def Knowledge.also (K : Knowledge M.toSorts) (t : Term M.toSorts) : Knowledge M.
   make op vs := if op = t.op ∧ vs = t.args then some t.val else K.make op vs
   marks r := if (r : Nat) = t.ref then t.shape.ofMark (K.marks r) else K.marks r
   unsaid := K.unsaid
+  shared := K.shared
   origin r := if (r : Nat) = t.ref then some (t.op, t.args) else K.origin r
   is := K.is
 
@@ -265,6 +266,7 @@ def Term.thing (F : Filling M.toSorts) (t : Term M.toSorts) : Option (Thing M.to
 /-- The same filling, with the value of a term for its Symbol or its mark. -/
 def Filling.also (F : Filling M.toSorts) (t : Term M.toSorts) : Filling M.toSorts where
   addr := F.addr
+  shared := F.shared
   addr_inj := F.addr_inj
   unknown r := if (r : Nat) = t.ref ∧ t.shape.isMarked = false then t.value F else F.unknown r
   marks r := if (r : Nat) = t.ref ∧ t.shape.isMarked = true then t.thing F else F.marks r
@@ -463,7 +465,7 @@ theorem Filling.Knows.also (hF : F.Knows K) (hK : K.Closed) {t : Term M.toSorts}
         rw [ofMark, ite_eq_left rfl, e]; rfl
   have val {v : Value M} (h : K.settled v = true) : F.val v = (F.also t).val v := shapeOf_val other hF.unknown_ne otherMath h
   have vals {vs : List (Value M)} (h : (K.shapesOf vs).isSome = true) : vs.map F.val = vs.map (F.also t).val := shapesOf_map other hF.unknown_ne otherMath h
-  refine ⟨⟨fun r hr => ?_, fun r s hr => ?_, fun op vs v w' hm hv => ?_, fun r => ?_, hF.unsaid, nofun⟩, fun op vs v hm => ?_⟩
+  refine ⟨⟨fun r hr => ?_, fun r s hr => ?_, fun op vs v w' hm hv => ?_, fun r => ?_, hF.unsaid, hF.shared, nofun⟩, fun op vs v hm => ?_⟩
   · by_cases c : (r : Nat) = t.ref ∧ t.shape.isMarked = false
     · rw [shape, ite_eq_left c] at hr; cases hr
     · rw [shape, ite_eq_right c] at hr
@@ -679,7 +681,7 @@ theorem valuesFit_nothing : ∀ {us : List (Nat × Shape)} {vs : List (LanguageV
 
 /-- spec 025 FR4: values of the right shapes say all that is known of free unknowns. -/
 theorem free_knows {us : List (Nat × Shape)} {vs : List (LanguageValue M.toSorts)} (hu : F.unknown = unknownOf us vs) (h : Fit us vs) (nb : F.both = false := by rfl)
-    (said : ∀ r s, F.unsaid r s = false := by exact fun _ _ => rfl) : F.Knows (Knowledge.free us) := by
+    (said : ∀ r s, F.unsaid r s = false := by exact fun _ _ => rfl) (alone : ∀ r, F.shared r = false := by exact fun _ => rfl) : F.Knows (Knowledge.free us) := by
   have shape (r : Ref) : ((Knowledge.free us : Knowledge M.toSorts).shape r = none ∧ unknownOf us vs r = none) ∨
       ∃ s w, (Knowledge.free us : Knowledge M.toSorts).shape r = some s ∧ unknownOf us vs r = some w ∧ s.Has w.val := by
     clear hu
@@ -691,7 +693,7 @@ theorem free_knows {us : List (Nat × Shape)} {vs : List (LanguageValue M.toSort
       | true => exact .inr ⟨_, _, rfl, rfl, h⟩
       | false => exact ih
   refine ⟨fun r hr => ?_, fun r s hr => ?_, fun _ _ _ _ hm => (by cases hm), fun _ => trivial, fun r s h => (by rw [said] at h; cases h),
-    fun both => by rw [nb] at both; cases both⟩
+    fun r h => (by rw [alone] at h; cases h), fun both => by rw [nb] at both; cases both⟩
   · rw [hu]
     rcases shape r with h | ⟨s, w, h, _⟩
     · exact h.2

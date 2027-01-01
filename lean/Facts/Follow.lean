@@ -69,21 +69,34 @@ def Knowledge.until {M : Model} {H : HostOps M} {Seen : Type} (K : Knowledge M.t
       | .needs x _ => some x
       | _ => none
 
-/-- The same knowledge is right of another filling, when that says the same of the unknowns. -/
-theorem Filling.Knows.of_unknown {F G : Filling M.toSorts} {K : Knowledge M.toSorts} (hF : F.Knows K) (hK : K.Closed) (h : G.unknown = F.unknown) (hm : G.marks = F.marks)
-    (hs : G.unsaid = F.unsaid) (hb : G.both = F.both) : G.Knows K where
+/-- What was known of the unknowns is right of another filling, too, when that says the same of them. Of the stores something else can be known. -/
+theorem Filling.Knows.of_stores {F G : Filling M.toSorts} {K : Knowledge M.toSorts} (hF : F.Knows K) (hK : K.Closed) (h : G.unknown = F.unknown) (hm : G.marks = F.marks)
+    {unsaid : Ref → Option (M.Str → Bool)} {shared : Option (Ref → Bool)} (hs : ∀ r s, G.unsaid r s = true → ({ K with unsaid, shared } : Knowledge M.toSorts).saysOf r s = false)
+    (ha : ∀ r, G.shared r = true → ({ K with unsaid, shared } : Knowledge M.toSorts).shares r = true)
+    (hb : G.both = true → ({ K with unsaid, shared } : Knowledge M.toSorts) = .nothing) : G.Knows { K with unsaid, shared } where
   known r hr := by rw [h]; exact hF.known r hr
   has r s hr := by rw [h]; exact hF.has r s hr
   made op vs v w hv' hv := by
     have hc := hK op vs v hv'
+    have shape (v : Value M) : ({ K with unsaid, shared } : Knowledge M.toSorts).shapeOf v = K.shapeOf v := by cases v <;> rfl
+    have shapes (vs : List (Value M)) : ({ K with unsaid, shared } : Knowledge M.toSorts).shapesOf vs = K.shapesOf vs := by
+      induction vs with
+      | nil => rfl
+      | cons v vs ih => simp only [Knowledge.shapesOf, shape, ih]
     have same (r : Ref) (_ : (K.shape r).isSome = true) : F.unknown r = G.unknown r := (congrFun h r).symm
     have sameMath (r : Nat) (_ : (K.marks r).isKnown = true) : F.marks r = G.marks r := (congrFun hm r).symm
     rw [← shapesOf_map same hF.unknown_ne sameMath hc.1] at hv
     rw [← shapeOf_val same hF.unknown_ne sameMath hc.2]
     exact hF.made op vs v w hv' hv
   marks r := by rw [hm]; exact hF.marks r
-  unsaid r s h := hF.unsaid r s (hs ▸ h)
-  both h := hF.both (hb ▸ h)
+  unsaid := hs
+  shared := ha
+  both := hb
+
+/-- The same knowledge is right of another filling, when that says the same of the unknowns and of the stores. -/
+theorem Filling.Knows.of_unknown {F G : Filling M.toSorts} {K : Knowledge M.toSorts} (hF : F.Knows K) (hK : K.Closed) (h : G.unknown = F.unknown) (hm : G.marks = F.marks)
+    (hs : G.unsaid = F.unsaid) (ha : G.shared = F.shared) (hb : G.both = F.both) : G.Knows K :=
+  hF.of_stores (unsaid := K.unsaid) (shared := K.shared) hK h hm (fun r s h => hF.unsaid r s (hs ▸ h)) (fun r h => hF.shared r (ha ▸ h)) fun h => hF.both (hb ▸ h)
 
 end
 
@@ -153,7 +166,7 @@ theorem exec_needs {P : Machine.Program} {σ : M.Store} {i : Instr} {x : Config 
   | search => simp only [Knowledge.exec] at hn; unfold searched at hn; (repeat' split at hn) <;> cases hn
   | assert => simp only [Knowledge.exec] at hn; unfold assertThat at hn; (repeat' split at hn) <;> cases hn
   | resume => simp only [Knowledge.exec] at hn; unfold resumeWith runContext at hn; (repeat' split at hn) <;> cases hn
-  | suspend => simp only [Knowledge.exec] at hn; unfold suspendWith at hn; (repeat' split at hn) <;> first | exact returnValue_goes_on _ _ _ _ _ _ hn | cases hn
+  | suspend => simp only [Knowledge.exec] at hn; unfold suspendWith refuse at hn; (repeat' split at hn) <;> first | exact returnValue_goes_on _ _ _ _ _ _ hn | cases hn
   | jump | loop | unsupported => cases hn
 
 /-- A run that waits waits where it is. -/
@@ -236,7 +249,7 @@ theorem call_goes [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk : 
     (hK : Knowledge.Closed (M := withAnswers p answers) K) {F : Filling sorts} (hF : Filling.Knows (M := withAnswers p answers) F K)
     {c c' : Config (withAnswers p answers) H} {d : Config (withAnswers p answers) H'} (hc : K.call ss P c = some c') (hw : within K host c' = true)
     (hu : Under (M := withAnswers p answers) F (Filled F) (HR F) c d) :
-    ∃ d' G, Comes P H' d d' ∧ (G.unknown = F.unknown ∧ G.marks = F.marks ∧ G.unsaid = F.unsaid ∧ G.both = F.both) ∧ Filling.Knows (M := withAnswers p answers) G K ∧
+    ∃ d' G, Comes P H' d d' ∧ (G.unknown = F.unknown ∧ G.marks = F.marks ∧ G.unsaid = F.unsaid ∧ G.shared = F.shared ∧ G.both = F.both) ∧ Filling.Knows (M := withAnswers p answers) G K ∧
       Under (M := withAnswers p answers) G (Filled G) (HR G) c' d' := by
   have hs : Fills (withAnswers p answers) F (Filled F) := fills p answers F
   obtain ⟨fs, cx, ag, σ, h, k⟩ := c
@@ -276,7 +289,7 @@ theorem call_goes [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk : 
     have hw' := hw
     simp only [within, Bool.and_eq_true] at hw'
     obtain ⟨G, hG, hA, hR₂⟩ := Filled.later (K := K) hR₁ adds.grows hw'.1.1.1.1 hF.unknown_ne
-    refine ⟨_, G, comes_of_goes (first.trans rest) h' k', hG, hF.of_unknown hK hG.1 hG.2.1 hG.2.2.1 hG.2.2.2, ?_⟩
+    refine ⟨_, G, comes_of_goes (first.trans rest) h' k', hG, hF.of_unknown hK hG.1 hG.2.1 hG.2.2.1 hG.2.2.2.1 hG.2.2.2.2, ?_⟩
     have here : Under (M := withAnswers p answers) F (fun _ _ => True) (HR F)
         (⟨.alg alg (pc + 1) (setLocal L d v) dst :: fs, cx, ag, σ', h, k + 1⟩ : Config (withAnswers p answers) H)
         (⟨.alg alg (pc + 1) (setLocal (F.locals L) d (F.val v)) dst :: fs.map F.frame, cx.map F.addr, F.addr ag, τ₂, h', k' + (1 + j)⟩ : Config (withAnswers p answers) H') :=
@@ -294,13 +307,13 @@ def follow (K : Knowledge sorts) (ss : List (Summary (withAnswers p answers))) (
   K.until ss P (fun seen c => match withinFrom K host seen c with | true => some c.store | false => none) budget seen c
 
 /-- spec 025 FR5: where the run with unknowns needs a choice, the real one comes to the same place, whatever the unknowns are. What they are doesn't change on the way, and neither does
-what the marks of mathematical values are, or of which names nothing is said. Nothing is said of a run that stops, so nobody needs that both fail alike (`Filling.both`). -/
+what the marks of mathematical values are, of which names nothing is said, or which cells are alone. Nothing is said of a run that stops, so nobody needs that both fail alike (`Filling.both`). -/
 theorem follow_marks [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk : ∀ F, Lasts (HR F)) (ht : HostAgrees K host HR)
     (hK : Knowledge.Closed (M := withAnswers p answers) K)
     (hH : ∀ F : Filling sorts, Filling.Knows (M := withAnswers p answers) F K → F.both = false → HostGoes H H' (to F) F (Filled F) (HR F)) :
     ∀ {n : Nat} {seen : Store} {F : Filling sorts} {c w : Config (withAnswers p answers) H} {d : Config (withAnswers p answers) H'}, follow K ss P H host n seen c = some w →
       withinStore K seen.size seen = true → Filling.Knows (M := withAnswers p answers) F K → F.both = false → Under (M := withAnswers p answers) F (Filled F) (HR F) c d →
-      ∃ w' G, Comes P H' d w' ∧ (G.unknown = F.unknown ∧ G.marks = F.marks ∧ G.unsaid = F.unsaid ∧ G.both = false) ∧ Filling.Knows (M := withAnswers p answers) G K ∧
+      ∃ w' G, Comes P H' d w' ∧ (G.unknown = F.unknown ∧ G.marks = F.marks ∧ G.unsaid = F.unsaid ∧ G.shared = F.shared ∧ G.both = false) ∧ Filling.Knows (M := withAnswers p answers) G K ∧
         Under (M := withAnswers p answers) G (Filled G) (HR G) w w' ∧ ∃ x f, K.step P H w = .needs x f
   | 0, _, _, _, _, _, h, _, _, _, _ => by cases h
   | n + 1, seen, F, c, w, d, h, hs, hF, nb, hu => by
@@ -317,8 +330,8 @@ theorem follow_marks [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk
         have hw := withinFrom_sound hs (.refl K) hw'
         have hs' : withinStore K c'.store.size c'.store = true := by simp only [within, Bool.and_eq_true] at hw; exact hw.1.1.1.1
         obtain ⟨d', G, hd, hG, hGK, hu'⟩ := call_goes hss hk ht hK hF hc hw hu
-        obtain ⟨w', G', hw', hG', hGK', hu'', hn⟩ := follow_marks hss hk ht hK hH h hs' hGK (hG.2.2.2.trans nb) hu'
-        exact ⟨w', G', hd.trans hw', ⟨hG'.1.trans hG.1, hG'.2.1.trans hG.2.1, hG'.2.2.1.trans hG.2.2.1, hG'.2.2.2⟩, hGK', hu'', hn⟩
+        obtain ⟨w', G', hw', hG', hGK', hu'', hn⟩ := follow_marks hss hk ht hK hH h hs' hGK (hG.2.2.2.2.trans nb) hu'
+        exact ⟨w', G', hd.trans hw', ⟨hG'.1.trans hG.1, hG'.2.1.trans hG.2.1, hG'.2.2.1.trans hG.2.2.1, hG'.2.2.2.1.trans hG.2.2.2.1, hG'.2.2.2.2⟩, hGK', hu'', hn⟩
       · cases h
     · have hg := step_goes P (fills p answers F) hF (hH F hF nb) (Lasts.goesOn (hk F)) hu fun both => Bool.noConfusion (both.symm.trans nb)
       split at h
@@ -327,7 +340,7 @@ theorem follow_marks [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk
         obtain ⟨d', hd, hu'⟩ := hg.next _ hc
         obtain ⟨w', G, hw', hG, hGK, hu'', hn⟩ := follow_marks hss hk ht hK hH h hs hF nb hu'
         exact ⟨w', G, .next hd hw', hG, hGK, hu'', hn⟩
-      · next hc => cases h; obtain rfl := needs_same hc; exact ⟨d, F, .here, ⟨rfl, rfl, rfl, nb⟩, hF, hu, _, _, hc⟩
+      · next hc => cases h; obtain rfl := needs_same hc; exact ⟨d, F, .here, ⟨rfl, rfl, rfl, rfl, nb⟩, hF, hu, _, _, hc⟩
       · cases h
 
 theorem follow_sound [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk : ∀ F, Lasts (HR F)) (ht : HostAgrees K host HR)

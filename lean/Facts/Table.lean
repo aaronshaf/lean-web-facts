@@ -63,23 +63,23 @@ theorem addr_inj {t : Table} {size : Nat} (h : t.goesBack size = true) {a b : Na
 def filling (t : Table) (size : Nat) (h : t.goesBack size = true) (unknown : Ref → Option (LanguageValue sorts)) (marks : Nat → Option (Thing sorts) := fun _ => none)
     (unsaid : Ref → Text → Bool := fun _ _ => false) : Filling sorts where
   addr := t.addr size
-  addr_inj := addr_inj h
+  addr_inj e := .inl (addr_inj h e)
   unknown := unknown
   marks := marks
   unsaid := unsaid
 
 end Table
 
-/-- Whether a cell is the one at `r` with its unknowns filled in. -/
+/-- Whether a cell is the one at `r` with its unknowns filled in. No key may be a Symbol that can be at one address with others (`Filling.shared`), and that isn't looked at here. -/
 def cellFits (F : Filling sorts) (r : Ref) (c d : Cell) : Bool :=
   decide (d.kind = c.kind) && decide (d.fields = F.fields c.fields) && decide (d.elems.toList = c.elems.toList.map F.val) &&
     decide (others (isNamed (F.unsaid r)) d.props.toList = (others (isNamed (F.unsaid r)) c.props.toList).map fun p => (F.key p.1, F.property p.2)) &&
     decide (others (F.unsaid r) d.bindings.toList = (others (F.unsaid r) c.bindings.toList).map fun p => (p.1, F.binding p.2)) && decide (d.suspended = c.suspended.map F.frame)
 
-theorem cellFits_spec {F : Filling sorts} {r : Ref} {c d : Cell} (h : cellFits F r c d = true) : CellFilled F r c d := by
+theorem cellFits_spec {F : Filling sorts} {r : Ref} {c d : Cell} (keys : ∀ p ∈ c.props.toList, F.sharesKey p.1 = false) (h : cellFits F r c d = true) : CellFilled F r c d := by
   simp only [cellFits, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨hk, hf⟩, he⟩, hp⟩, hb⟩, hs⟩ := h
-  exact ⟨hk, hf, he, hp, hb, hs⟩
+  exact ⟨hk, hf, he, hp, hb, hs, keys⟩
 
 /-- Whether what is at an address fits. -/
 def atFits (F : Filling sorts) (r : Ref) : Option Cell → Option Cell → Bool
@@ -87,9 +87,9 @@ def atFits (F : Filling sorts) (r : Ref) : Option Cell → Option Cell → Bool
   | some c, some d => cellFits F r c d
   | _, _ => false
 
-theorem atFits_spec {F : Filling sorts} {r : Ref} : ∀ {c d : Option Cell}, atFits F r c d = true → AtFilled F r c d
+theorem atFits_spec {F : Filling sorts} (alone : ∀ r, F.shared r = false) {r : Ref} : ∀ {c d : Option Cell}, atFits F r c d = true → AtFilled F r c d
   | none, none, _ => .none
-  | some _, some _, h => .some (cellFits_spec h)
+  | some _, some _, h => .some (cellFits_spec (fun p _ => by cases p.1 <;> first | rfl | exact alone _) h)
   | none, some _, h => by cases h
   | some _, none, h => by cases h
 
@@ -102,9 +102,9 @@ theorem storeFits_spec {t : Table} {σ τ : Store} (hs : t.to.size = σ.size) (h
     have e := (Table.addr_after (t := t) (size := τ.size) (r := σ.size + k) (Array.getElem?_eq_none_iff.2 (by omega))).2
     show t.addr τ.size (σ.size + k) = τ.size + k
     rw [e]; omega
-  refine ⟨next, fun (r : Nat) => ?_⟩
+  refine ⟨next, fun _ => rfl, fun (r : Nat) => ?_⟩
   by_cases hr : r < σ.size
-  · exact atFits_spec (List.all_eq_true.1 hf r (List.mem_range.2 hr))
+  · exact atFits_spec (fun _ => rfl) (List.all_eq_true.1 hf r (List.mem_range.2 hr))
   · obtain ⟨k, rfl⟩ : ∃ k, r = σ.size + k := ⟨r - σ.size, by omega⟩
     rw [next, show σ.cell? (σ.size + k) = none from Memory.get?_none _ (Nat.le_add_right _ _),
       show τ.cell? (τ.size + k) = none from Memory.get?_none _ (Nat.le_add_right _ _)]

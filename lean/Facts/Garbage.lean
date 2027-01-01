@@ -5,7 +5,8 @@ import Facts.Lists
 
 What is still in use is found by following the addresses in values (§9.9, `Ecma.Machine.Garbage`). In an unknown Number or String there is no address. The Symbol
 that stands for it has one, and here the same search leaves it out. So it finds what the machine finds with any values in the place of the unknowns: the same things in the same
-order, each where it is there (spec 020 FR8). An unknown that can be an object can keep anything alive, so where the search comes by one, it stops (`Knowledge.sees`).
+order, each where it is there (spec 020 FR8). An unknown that can be an object can keep anything alive, so where the search comes by one, it stops (`Knowledge.sees`). There is no search
+where several cells can be at one address (`Filling.shared`).
 -/
 
 namespace Facts
@@ -280,7 +281,7 @@ structure MarksFilled (F : Filling M.toSorts) (m m' : Garbage.Marks M) : Prop wh
 /-- Whether one of the addresses in a value is in the set (`Garbage.Marks.hasAny`). -/
 def Knowledge.hasAny (K : Knowledge M.toSorts) (m : Garbage.Marks M) (v : Value M) : Bool := (K.refs v).any m.has
 
-theorem addr_eq_iff (r s : Ref) : F.addr r = F.addr s ↔ r = s := ⟨F.addr_inj, congrArg _⟩
+theorem addr_eq_iff (alone : ∀ r, F.shared r = false) (r s : Ref) : F.addr r = F.addr s ↔ r = s := ⟨F.addr_alone (alone s), congrArg _⟩
 
 namespace MarksFilled
 
@@ -293,28 +294,28 @@ theorem new (σ τ : M.Store) : MarksFilled F (.new σ) (.new τ) := by
   · unfold Garbage.Marks.has; rw [hat, hat']
   · unfold Garbage.Marks.waiting; rw [hat, hat']; rfl
 
-theorem add (hm : MarksFilled F m m') (r : Ref) : MarksFilled F (m.add r) (m'.add (F.addr r)) := by
+theorem add (hm : MarksFilled F m m') (alone : ∀ r, F.shared r = false) (r : Ref) : MarksFilled F (m.add r) (m'.add (F.addr r)) := by
   obtain ⟨hok, hh, hw⟩ := Garbage.Marks.add_spec hm.ok r
   obtain ⟨hok', hh', hw'⟩ := Garbage.Marks.add_spec hm.ok' (F.addr r)
   refine ⟨hok, hok', fun s => ?_, fun s => ?_⟩
-  · rw [Bool.eq_iff_iff, hh', hh, addr_eq_iff, hm.has]
+  · rw [Bool.eq_iff_iff, hh', hh, addr_eq_iff alone, hm.has]
   · rw [hw', hw]
     by_cases hs : s = r
     · rw [ite_eq_left (congrArg _ hs), ite_eq_left hs]; rfl
-    · rw [ite_eq_right (fun e => hs (F.addr_inj e)), ite_eq_right hs]; exact hm.waiting s
+    · rw [ite_eq_right (fun e => hs (F.addr_alone (alone r) e)), ite_eq_right hs]; exact hm.waiting s
 
-theorem wait (hm : MarksFilled F m m') {r : Ref} (hr : m.has r = false) (v : Value M) : MarksFilled F (m.wait r v) (m'.wait (F.addr r) (F.val v)) := by
+theorem wait (hm : MarksFilled F m m') (alone : ∀ r, F.shared r = false) {r : Ref} (hr : m.has r = false) (v : Value M) : MarksFilled F (m.wait r v) (m'.wait (F.addr r) (F.val v)) := by
   obtain ⟨hok, hh, hw⟩ := Garbage.Marks.wait_spec hm.ok hr v
   obtain ⟨hok', hh', hw'⟩ := Garbage.Marks.wait_spec hm.ok' ((hm.has r).trans hr) (F.val v)
   refine ⟨hok, hok', fun s => by rw [hh', hh, hm.has], fun s => ?_⟩
   rw [hw', hw]
   by_cases hs : s = r
   · rw [ite_eq_left (congrArg _ hs), ite_eq_left hs, hm.waiting]; rfl
-  · rw [ite_eq_right (fun e => hs (F.addr_inj e)), ite_eq_right hs]; exact hm.waiting s
+  · rw [ite_eq_right (fun e => hs (F.addr_alone (alone r) e)), ite_eq_right hs]; exact hm.waiting s
 
-theorem addAll : ∀ (rs : List Ref) {m m' : Garbage.Marks M}, MarksFilled F m m' → MarksFilled F (m.addAll rs) (m'.addAll (rs.map F.addr))
+theorem addAll (alone : ∀ r, F.shared r = false) : ∀ (rs : List Ref) {m m' : Garbage.Marks M}, MarksFilled F m m' → MarksFilled F (m.addAll rs) (m'.addAll (rs.map F.addr))
   | [], _, _, hm => hm
-  | r :: rs, _, _, hm => addAll rs (hm.add r)
+  | r :: rs, _, _, hm => addAll alone rs (hm.add alone r)
 
 theorem hasAny (hF : F.Knows K) (hm : MarksFilled F m m') {v : Value M} (hs : K.sees v = true) : m'.hasAny (F.val v) = K.hasAny m v := by
   unfold Garbage.Marks.hasAny Knowledge.hasAny
@@ -417,7 +418,7 @@ theorem isHolder_eq (h : Fills M F R) (hR : R σ τ) (r : Ref) : Garbage.isHolde
   rw [h.fields r hR, Filling.fields, List.any_map]
   rfl
 
-theorem addPairs_filled (hF : F.Knows K) : ∀ {ps : List (Ref × Value M)}, (∀ p ∈ ps, K.sees p.2 = true) → ∀ (todo : List Ref) {m m' : Garbage.Marks M}, MarksFilled F m m' →
+theorem addPairs_filled (hF : F.Knows K) (alone : ∀ r, F.shared r = false) : ∀ {ps : List (Ref × Value M)}, (∀ p ∈ ps, K.sees p.2 = true) → ∀ (todo : List Ref) {m m' : Garbage.Marks M}, MarksFilled F m m' →
     MarksFilled F (K.addPairs ps m todo).1 (Garbage.addPairs (ps.map F.pair) m' (todo.map F.addr)).1 ∧
       (Garbage.addPairs (ps.map F.pair) m' (todo.map F.addr)).2 = (K.addPairs ps m todo).2.map F.addr
   | [], _, _, _, _, hm => ⟨hm, rfl⟩
@@ -425,15 +426,15 @@ theorem addPairs_filled (hF : F.Knows K) : ∀ {ps : List (Ref × Value M)}, (�
     have rest := fun p hp => hs p (List.mem_cons_of_mem _ hp)
     simp only [List.map_cons, Filling.pair, Garbage.addPairs, Knowledge.addPairs, hm.has]
     cases hk : m.has k with
-    | true => simp only [addRefs_val hF (hs (k, v) (.head _))]; exact addPairs_filled hF rest _ hm
-    | false => exact addPairs_filled hF rest todo (hm.wait hk v)
+    | true => simp only [addRefs_val hF (hs (k, v) (.head _))]; exact addPairs_filled hF alone rest _ hm
+    | false => exact addPairs_filled hF alone rest todo (hm.wait alone hk v)
 
 /-- Two searches found the same, each thing where it is. -/
 structure FoundFilled (F : Filling M.toSorts) (f f' : Garbage.Found M) : Prop where
   marks : MarksFilled F f.marks f'.marks
   holders : f'.holders = f.holders.map F.addr
 
-theorem search_filled (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : Name) : ∀ (n : Nat) (todo : List Ref) {f f' g : Garbage.Found M}, FoundFilled F f f' →
+theorem search_filled (h : Fills M F R) (hF : F.Knows K) (alone : ∀ r, F.shared r = false) (hR : R σ τ) (home : Name) : ∀ (n : Nat) (todo : List Ref) {f f' g : Garbage.Found M}, FoundFilled F f f' →
     K.search home σ n todo f = .ok g → ∃ g', Garbage.search home τ n (todo.map F.addr) f' = some g' ∧ FoundFilled F g g'
   | n, [], f, f', g, hf, hs => by
     obtain rfl : f = g := by cases n <;> simpa [Knowledge.search] using hs
@@ -449,7 +450,7 @@ theorem search_filled (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : 
     cases hr : m.has r with
     | true =>
       rw [hr] at hs
-      exact search_filled h hF hR home n todo hf hs
+      exact search_filled h hF alone hR home n todo hf hs
     | false =>
       rw [hr] at hs
       simp only at hs ⊢
@@ -462,20 +463,20 @@ theorem search_filled (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : 
       cases hi : Garbage.isHolder σ r with
       | false =>
         rw [hi] at hs
-        exact search_filled h hF hR home n next ⟨hm.add r, hh⟩ hs
+        exact search_filled h hF alone hR home n next ⟨hm.add alone r, hh⟩ hs
       | true =>
         rw [hi] at hs
         simp only at hs ⊢
         split at hs
         · next he =>
           rw [pairsOf_val h hF hR he]
-          obtain ⟨hp, ht⟩ := addPairs_filled hF (pairsOf_seen he) next (hm.add r)
+          obtain ⟨hp, ht⟩ := addPairs_filled hF alone (pairsOf_seen he) next (hm.add alone r)
           rw [ht]
-          exact search_filled h hF hR home n _ ⟨hp, by rw [hh]; rfl⟩ hs
+          exact search_filled h hF alone hR home n _ ⟨hp, by rw [hh]; rfl⟩ hs
         · cases hs
 
-theorem reached_filled (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : Name) (roots : List Ref) {g : Garbage.Found M} (hs : K.reached home σ roots = .ok g) :
-    ∃ g', Garbage.reached home τ (roots.map F.addr) = some g' ∧ FoundFilled F g g' := search_filled h hF hR home _ roots ⟨.new σ τ, rfl⟩ hs
+theorem reached_filled (h : Fills M F R) (hF : F.Knows K) (alone : ∀ r, F.shared r = false) (hR : R σ τ) (home : Name) (roots : List Ref) {g : Garbage.Found M} (hs : K.reached home σ roots = .ok g) :
+    ∃ g', Garbage.reached home τ (roots.map F.addr) = some g' ∧ FoundFilled F g g' := search_filled h hF alone hR home _ roots ⟨.new σ τ, rfl⟩ hs
 
 /-! ## Where nothing is unknown, the search stops where the machine's does -/
 
@@ -525,7 +526,7 @@ theorem seesEntries_nothing (r : Ref) : (Knowledge.nothing : Knowledge M.toSorts
 end
 
 /-- The machine's search stops when this one does because it has followed too many references. -/
-theorem search_none (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : Name) : ∀ (n : Nat) (todo : List Ref) {f f' : Garbage.Found M} {why : Fault}, FoundFilled F f f' →
+theorem search_none (h : Fills M F R) (hF : F.Knows K) (alone : ∀ r, F.shared r = false) (hR : R σ τ) (home : Name) : ∀ (n : Nat) (todo : List Ref) {f f' : Garbage.Found M} {why : Fault}, FoundFilled F f f' →
     K.search home σ n todo f = .error why → F.fails why = true → why = .limit n%"garbage" ∧ Garbage.search home τ n (todo.map F.addr) f' = none
   | n, [], f, f', _, _, hs, _ => by cases n <;> cases hs
   | 0, _ :: _, _, _, _, _, hs, _ => by cases hs; exact ⟨rfl, rfl⟩
@@ -539,7 +540,7 @@ theorem search_none (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : Na
     cases hr : m.has r with
     | true =>
       rw [hr] at hs
-      exact search_none h hF hR home n todo hf hs fails
+      exact search_none h hF alone hR home n todo hf hs fails
     | false =>
       rw [hr] at hs
       simp only at hs ⊢
@@ -554,23 +555,23 @@ theorem search_none (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : Na
       cases hi : Garbage.isHolder σ r with
       | false =>
         rw [hi] at hs
-        exact search_none h hF hR home n next ⟨hm.add r, hh⟩ hs fails
+        exact search_none h hF alone hR home n next ⟨hm.add alone r, hh⟩ hs fails
       | true =>
         rw [hi] at hs
         simp only at hs ⊢
         split at hs
         · next he =>
           rw [pairsOf_val h hF hR he]
-          obtain ⟨hp, ht⟩ := addPairs_filled hF (pairsOf_seen he) next (hm.add r)
+          obtain ⟨hp, ht⟩ := addPairs_filled hF alone (pairsOf_seen he) next (hm.add alone r)
           rw [ht]
-          exact search_none h hF hR home n _ ⟨hp, by rw [hh]; rfl⟩ hs fails
+          exact search_none h hF alone hR home n _ ⟨hp, by rw [hh]; rfl⟩ hs fails
         · next unseen =>
           cases hs
           rw [hF.both fails, seesEntries_nothing] at unseen; cases unseen
 
-theorem reached_none (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : Name) (roots : List Ref) {why : Fault} (hs : K.reached home σ roots = .error why) (fails : F.fails why = true) :
+theorem reached_none (h : Fills M F R) (hF : F.Knows K) (alone : ∀ r, F.shared r = false) (hR : R σ τ) (home : Name) (roots : List Ref) {why : Fault} (hs : K.reached home σ roots = .error why) (fails : F.fails why = true) :
     why = .limit n%"garbage" ∧ Garbage.reached home τ (roots.map F.addr) = none :=
-  search_none h hF hR home _ roots (f := { marks := .new σ }) (f' := { marks := .new τ }) ⟨.new σ τ, rfl⟩ hs fails
+  search_none h hF alone hR home _ roots (f := { marks := .new σ }) (f' := { marks := .new τ }) ⟨.new σ τ, rfl⟩ hs fails
 
 /-! ## What is held weakly -/
 
@@ -654,7 +655,7 @@ theorem held_val (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {r : Ref} (hs
   refine congrArg (List.map F.val) (List.filter_congr fun v hv => ?_)
   exact isTarget_eq hF (seen v hv)
 
-theorem others_val (hF : F.Knows K) : ∀ {vs : List (Value M)}, (∀ v ∈ vs, K.sees v = true) → ∀ {m m' : Garbage.Marks M}, MarksFilled F m m' →
+theorem others_val (hF : F.Knows K) (alone : ∀ r, F.shared r = false) : ∀ {vs : List (Value M)}, (∀ v ∈ vs, K.sees v = true) → ∀ {m m' : Garbage.Marks M}, MarksFilled F m m' →
     Garbage.others (vs.map F.val) m' = (K.others vs m).map F.val
   | [], _, _, _, _ => rfl
   | v :: vs, hs, m, m', hm => by
@@ -662,10 +663,10 @@ theorem others_val (hF : F.Knows K) : ∀ {vs : List (Value M)}, (∀ v ∈ vs, 
     have rest := fun w hw => hs w (List.mem_cons_of_mem _ hw)
     simp only [List.map_cons, Garbage.others, Knowledge.others, hm.hasAny hF hv, refs_val hF hv]
     cases K.hasAny m v with
-    | true => exact others_val hF rest hm
-    | false => simp only [List.map_cons, others_val hF rest (hm.addAll (K.refs v))]
+    | true => exact others_val hF alone rest hm
+    | false => simp only [List.map_cons, others_val hF alone rest (hm.addAll alone (K.refs v))]
 
-theorem garbage_filled (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : Name) (roots : List Ref) {vs : List (Value M)} (hs : K.garbage home σ roots = .ok vs) :
+theorem garbage_filled (h : Fills M F R) (hF : F.Knows K) (alone : ∀ r, F.shared r = false) (hR : R σ τ) (home : Name) (roots : List Ref) {vs : List (Value M)} (hs : K.garbage home σ roots = .ok vs) :
     Garbage.garbage home τ (roots.map F.addr) = some (vs.map F.val) := by
   unfold Knowledge.garbage at hs
   unfold Garbage.garbage
@@ -677,12 +678,12 @@ theorem garbage_filled (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home :
     split at hs <;> cases hs
     next seen =>
     have seen := fun r (hr : r ∈ g.holders.reverse) => List.all_eq_true.1 seen r (List.mem_reverse.1 hr)
-    obtain ⟨g', hg', hm, hh⟩ := reached_filled h hF hR home roots hg
+    obtain ⟨g', hg', hm, hh⟩ := reached_filled h hF alone hR home roots hg
     have all : ∀ v ∈ g.holders.reverse.flatMap (K.held σ), K.sees v = true := by
       intro v hv
       obtain ⟨r, hr, hv⟩ := List.mem_flatMap.1 hv
       exact seesHeld_all (seen r hr) v (List.mem_filter.1 hv).1
-    rw [hg', Option.map_some, hh, ← List.map_reverse, List.flatMap_map, ← others_val hF all hm, List.map_flatMap]
+    rw [hg', Option.map_some, hh, ← List.map_reverse, List.flatMap_map, ← others_val hF alone all hm, List.map_flatMap]
     exact congrArg (fun vs => some (Garbage.others vs _)) (flatMap_eq fun r hr => held_val h hF hR (seen r hr))
 
 /-! ## The primitive -/
@@ -698,7 +699,7 @@ theorem roots_val (hF : F.Knows K) {callers : List (Frame M.toSorts)} (hs : call
   unfold Garbage.roots Knowledge.roots
   rw [this, List.map_append, List.map_cons]
 
-theorem garbage_none (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : Name) (roots : List Ref) {why : Fault} (hs : K.garbage home σ roots = .error why) (fails : F.fails why = true) :
+theorem garbage_none (h : Fills M F R) (hF : F.Knows K) (alone : ∀ r, F.shared r = false) (hR : R σ τ) (home : Name) (roots : List Ref) {why : Fault} (hs : K.garbage home σ roots = .error why) (fails : F.fails why = true) :
     why = .limit n%"garbage" ∧ Garbage.garbage home τ (roots.map F.addr) = none := by
   unfold Knowledge.garbage at hs
   unfold Garbage.garbage
@@ -710,12 +711,12 @@ theorem garbage_none (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (home : N
       have all : f.holders.all ((Knowledge.nothing : Knowledge M.toSorts).seesHeld σ) = true :=
         List.all_eq_true.2 fun r _ => by simp only [Knowledge.seesHeld, sees_nothing, seesAll_nothing, seesEntries_nothing, Bool.and_self]
       rw [hF.both fails, all] at hn; cases hn
-  · next hn => cases hs; have := reached_none h hF hR home roots hn fails; exact ⟨this.1, by rw [this.2]; rfl⟩
+  · next hn => cases hs; have := reached_none h hF alone hR home roots hn fails; exact ⟨this.1, by rw [this.2]; rfl⟩
 
 /-- The garbage in a new List, where some values are not known (the primitive `garbage`). -/
 def Knowledge.listGarbage (K : Knowledge M.toSorts) (E : Env M) (vs : List (Value M)) (σ : M.Store) : Res M (Value M) :=
   match vs, M.field σ E.agent n%"Signifier" with
-  | [.list held], .enum home => match E.callers.all K.seesFrame && K.seesAll (M.elems σ held) with
+  | [.list held], .enum home => match K.sharesNone && (E.callers.all K.seesFrame && K.seesAll (M.elems σ held)) with
     | true => match K.garbage home σ (K.roots E.callers E.context E.agent ++ K.refsOfList (M.elems σ held)) with
       | .ok vs => Prim.newList vs σ
       | .error why => .fail why σ
@@ -736,10 +737,11 @@ theorem Prims.garbage : StandsFor (M := M) Knowledge.listGarbage Prim.garbage :=
       rw [hF.both both, seesAll_nothing, List.all_eq_true.2 fun f _ => seesFrame_nothing f] at hn
       cases hn
     next seen =>
+    obtain ⟨h₀, seen⟩ := Bool.and_eq_true_iff.1 seen
     obtain ⟨h₁, h₂⟩ := Bool.and_eq_true_iff.1 seen
     split
     · next found hg =>
-      have hg' := garbage_filled h hF hR home _ hg
+      have hg' := garbage_filled h hF (hF.allAlone h₀) hR home _ hg
       rw [List.map_append, ← refsOfList_val hF h₂, ← roots_val hF h₁, ← h.elems held hR] at hg'
       have hs' : M.field τ (F.env E).agent n%"Signifier" = .enum home := (h.field _ _ hR).trans (by rw [hs]; rfl)
       simp only [List.map_cons, List.map_nil, Filling.val, Machine.Prim.garbage, hs']
@@ -749,7 +751,7 @@ theorem Prims.garbage : StandsFor (M := M) Knowledge.listGarbage Prim.garbage :=
       refine .fail fun fails => ?_
       have hs' : M.field τ (F.env E).agent n%"Signifier" = .enum home := (h.field _ _ hR).trans (by rw [hs]; rfl)
       simp only [List.map_cons, List.map_nil, Filling.val, Machine.Prim.garbage, hs']
-      obtain ⟨rfl, none_⟩ := garbage_none h hF hR home _ hn fails
+      obtain ⟨rfl, none_⟩ := garbage_none h hF (hF.allAlone h₀) hR home _ hn fails
       rw [List.map_append, ← refsOfList_val hF h₂, ← roots_val hF h₁, ← h.elems held hR] at none_
       rw [show Garbage.garbage home τ (Garbage.roots (F.env E).callers (F.env E).context (F.env E).agent ++ Val.refsOfList (M.elems τ (F.addr held))) = _ from none_]
       failed

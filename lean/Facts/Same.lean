@@ -58,7 +58,66 @@ theorem Filling.language?_both {S : Sorts} (F : Filling S) (both : F.both = true
 
 variable {R : M.Store → M.Store → Prop} {σ τ : M.Store}
 
-/-! ## The same value (§5.2.8) -/
+/-! ## The same value (§5.2.8)
+
+Two cells that are at one address there are two objects here, and one there. So whether two values are the same says something only where no two such cells are compared. -/
+
+/-- Whether two property keys aren't two Symbols that can be at one address (`Filling.shared`). -/
+def Knowledge.tellsKeys {S : Sorts} (K : Knowledge S) : Val S → Val S → Bool
+  | .sym a, .sym b => K.tells a b
+  | _, _ => true
+
+mutual
+/-- Whether two values don't lead to two different cells that can be at one address. -/
+def Knowledge.tellsApart {S : Sorts} (K : Knowledge S) : Val S → Val S → Bool
+  | .sym a, .sym b | .obj a, .obj b | .list a, .list b | .record a, .record b | .node a _, .node b _ => K.tells a b
+  | .prop o k, .prop o' k' => K.tells o o' && K.tellsKeys k k'
+  | .completion _ v w, .completion _ v' w' => K.tellsApart v v' && K.tellsApart w w'
+  | .closure _ vs, .closure _ ws => K.allApart vs ws
+  | _, _ => true
+/-- The same of the values of two lists, each with the one at its place. -/
+def Knowledge.allApart {S : Sorts} (K : Knowledge S) : List (Val S) → List (Val S) → Bool
+  | v :: vs, w :: ws => K.tellsApart v w && K.allApart vs ws
+  | _, _ => true
+end
+
+theorem tells_of_alone {S : Sorts} {K : Knowledge S} {a : Ref} (h : (!K.shares a) = true) (b : Ref) : K.tells a b = true := by
+  unfold Knowledge.tells; rw [h, Bool.or_true]; rfl
+
+mutual
+/-- A value that leads to no such cell can be compared with any other. -/
+theorem tellsApart_of_alone {S : Sorts} {K : Knowledge S} : ∀ {v : Val S}, K.alone v = true → ∀ w : Val S, K.tellsApart v w = true
+  | .sym a, h, w | .obj a, h, w | .list a, h, w | .record a, h, w | .node a _, h, w => by
+    cases w <;> first | rfl | exact tells_of_alone h _
+  | .prop o k, h, w => by
+    obtain ⟨h₁, h₂⟩ := Bool.and_eq_true_iff.1 (show (!K.shares o && K.alone k) = true from h)
+    cases w <;> first
+      | rfl
+      | (next o' k' =>
+         show (K.tells o o' && K.tellsKeys k k') = true
+         rw [tells_of_alone h₁, Bool.true_and]
+         cases k <;> first | rfl | (cases k' <;> first | rfl | exact tells_of_alone h₂ _))
+  | .completion _ v w, h, x => by
+    obtain ⟨h₁, h₂⟩ := Bool.and_eq_true_iff.1 (show (K.alone v && K.alone w) = true from h)
+    cases x <;> first
+      | rfl
+      | (show (K.tellsApart v _ && K.tellsApart w _) = true; rw [tellsApart_of_alone h₁, tellsApart_of_alone h₂]; rfl)
+  | .closure _ vs, h, x => by
+    cases x <;> first
+      | rfl
+      | exact allApart_of_alone (show K.allAlone vs = true from h) _
+  | .undefined, _, w | .null, _, w | .bool _, _, w | .str _, _, w | .num _, _, w | .big _, _, w | .math _, _, w | .enum _, _, w | .alg _, _, w | .text _, _, w | .real _, _, w
+  | .charSet _, _, w | .interval _ _ _, _, w | .rest _, _, w | .absent, _, w => by cases w <;> rfl
+theorem allApart_of_alone {S : Sorts} {K : Knowledge S} : ∀ {vs : List (Val S)}, K.allAlone vs = true → ∀ ws : List (Val S), K.allApart vs ws = true
+  | [], _, _ => by unfold Knowledge.allApart; rfl
+  | _ :: _, _, [] => by unfold Knowledge.allApart; rfl
+  | v :: vs, h, w :: ws => by
+    obtain ⟨h₁, h₂⟩ := K.allAlone_cons h
+    unfold Knowledge.allApart
+    rw [tellsApart_of_alone h₁, allApart_of_alone h₂]; rfl
+end
+
+theorem tellsApart_nothing {S : Sorts} (v w : Val S) : (Knowledge.nothing : Knowledge S).tellsApart v w = true := tellsApart_of_alone (alone_nothing v) w
 
 /-- Whether two property keys are the same, as `isSameFlat` asks it of two properties. -/
 def sameKeys : Value M → Value M → Bool
@@ -77,14 +136,15 @@ theorem isSameFlat_other (o : Ref) (k w : Value M) (h : ∀ o' k', w ≠ .prop o
     | rfl
     | exact absurd rfl (h _ _)
 
-theorem sameKeys_eq (hF : F.Knows K) (k k' : Value M) (hk : K.clear k = true) (hk' : K.clear k' = true) : sameKeys (F.val k) (F.val k') = sameKeys k k' := by
+theorem sameKeys_eq (hF : F.Knows K) (k k' : Value M) (hk : K.clear k = true) (hk' : K.clear k' = true)
+    (ha : K.tellsKeys k k' = true) : sameKeys (F.val k) (F.val k') = sameKeys k k' := by
   have hs := fun r (h : K.clear (.sym r : Value M) = true) => hF.sym (hF.clear_sym h)
   have hx := fun x (h : K.clear (.real x : Value M) = true) => hF.real (hF.clear_real h)
   cases k with
   | sym r =>
     rw [hs r hk]
     cases k' with
-    | sym r' => rw [hs r' hk']; exact F.beq_addr r r'
+    | sym r' => rw [hs r' hk']; exact hF.beq_addr ha
     | real x => rw [hx x hk']; rfl
     | _ => rfl
   | real x =>
@@ -98,81 +158,88 @@ theorem sameKeys_eq (hF : F.Knows K) (k k' : Value M) (hk : K.clear k = true) (h
     | real x => rw [hx x hk']; rfl
     | _ => rfl
 
-theorem isSameFlat_eq (hF : F.Knows K) (v w : Value M) (hv : K.clear v = true) (hw : K.clear w = true) : isSameFlat (F.val v) (F.val w) = isSameFlat v w := by
-  have hb := F.beq_addr
+theorem isSameFlat_eq (hF : F.Knows K) (v w : Value M) (hv : K.clear v = true) (hw : K.clear w = true) (ha : K.tellsApart v w = true) :
+    isSameFlat (F.val v) (F.val w) = isSameFlat v w := by
+  have hb {a b : Ref} (h : K.tells a b = true) := hF.beq_addr h
   have hs := fun r (h : K.clear (.sym r : Value M) = true) => hF.sym (hF.clear_sym h)
   have hx := fun x (h : K.clear (.real x : Value M) = true) => hF.real (hF.clear_real h)
   cases v with
   | prop o k => cases w with
     | prop o' k' =>
       show isSameFlat (.prop (F.addr o) (F.val k)) (.prop (F.addr o') (F.val k')) = _
-      rw [isSameFlat_prop, isSameFlat_prop, hb, sameKeys_eq hF k k' hv hw]
+      obtain ⟨h₁, h₂⟩ := Bool.and_eq_true_iff.1 ha
+      rw [isSameFlat_prop, isSameFlat_prop, hb h₁, sameKeys_eq hF k k' hv hw h₂]
     | sym r => rw [hs r hw]; exact (isSameFlat_other _ _ _ (fun _ _ h => by cases h)).trans (isSameFlat_other _ _ _ (fun _ _ h => by cases h)).symm
     | real x => rw [hx x hw]; exact (isSameFlat_other _ _ _ (fun _ _ h => by cases h)).trans (isSameFlat_other _ _ _ (fun _ _ h => by cases h)).symm
     | _ => exact (isSameFlat_other _ _ _ (fun _ _ h => by cases h)).trans (isSameFlat_other _ _ _ (fun _ _ h => by cases h)).symm
-  | sym r => rw [hs r hv]; cases w <;> first | rfl | (rw [hs _ hw]; exact hb r _) | (rw [hx _ hw]; rfl)
+  | sym r => rw [hs r hv]; cases w <;> first | rfl | (rw [hs _ hw]; exact hb ha) | (rw [hx _ hw]; rfl)
   | real x => rw [hx x hv]; cases w <;> first | rfl | (rw [hs _ hw]; rfl) | (rw [hx _ hw])
   | _ =>
     cases w <;> first
       | rfl
-      | (simp only [Filling.val, isSameFlat, hb]; done)
+      | exact hb ha
+      | exact congrArg (· && _) (hb ha)
       | (rw [hs _ hw]; rfl)
       | (rw [hx _ hw]; rfl)
 
 mutual
-theorem isSameDeep_eq (hF : F.Knows K) : ∀ v w : Value M, K.clear v = true → K.clear w = true → isSameDeep (F.val v) (F.val w) = isSameDeep v w
-  | .completion t v w, x, hv, hx => by
+theorem isSameDeep_eq (hF : F.Knows K) : ∀ v w : Value M, K.clear v = true → K.clear w = true → K.tellsApart v w = true → isSameDeep (F.val v) (F.val w) = isSameDeep v w
+  | .completion t v w, x, hv, hx, ha => by
     have hv := K.clear_completion hv
     cases x with
     | completion t' v' w' =>
       have hx := K.clear_completion hx
-      simp only [Filling.val, isSameDeep, isSameDeep_eq hF v v' hv.1 hx.1, isSameDeep_eq hF w w' hv.2 hx.2]
+      have ha := Bool.and_eq_true_iff.1 (show (K.tellsApart v v' && K.tellsApart w w') = true from ha)
+      simp only [Filling.val, isSameDeep, isSameDeep_eq hF v v' hv.1 hx.1 ha.1, isSameDeep_eq hF w w' hv.2 hx.2 ha.2]
     | sym r => rw [hF.sym (hF.clear_sym hx)]; rfl
     | real x => rw [hF.real (hF.clear_real hx)]; rfl
     | _ => rfl
-  | .closure a vs, x, hv, hx => by
+  | .closure a vs, x, hv, hx, ha => by
     cases x with
-    | closure b ws => simp only [Filling.val, isSameDeep, areSameDeep_eq hF vs ws hv hx]
+    | closure b ws => simp only [Filling.val, isSameDeep, areSameDeep_eq hF vs ws hv hx ha]
     | sym r => rw [hF.sym (hF.clear_sym hx)]; rfl
     | real x => rw [hF.real (hF.clear_real hx)]; rfl
     | _ => rfl
-  | .undefined, x, hv, hx | .null, x, hv, hx | .bool _, x, hv, hx | .str _, x, hv, hx | .num _, x, hv, hx | .big _, x, hv, hx | .obj _, x, hv, hx
-  | .math _, x, hv, hx | .enum _, x, hv, hx | .list _, x, hv, hx | .record _, x, hv, hx | .alg _, x, hv, hx | .node _ _, x, hv, hx | .text _, x, hv, hx
-  | .charSet _, x, hv, hx | .interval _ _ _, x, hv, hx | .prop _ _, x, hv, hx | .rest _, x, hv, hx | .absent, x, hv, hx => by
-    exact isSameFlat_eq hF _ x hv hx
-  | .sym r, x, hv, hx => by
-    have := isSameFlat_eq hF (.sym r) x hv hx
+  | .undefined, x, hv, hx, ha | .null, x, hv, hx, ha | .bool _, x, hv, hx, ha | .str _, x, hv, hx, ha | .num _, x, hv, hx, ha | .big _, x, hv, hx, ha | .obj _, x, hv, hx, ha
+  | .math _, x, hv, hx, ha | .enum _, x, hv, hx, ha | .list _, x, hv, hx, ha | .record _, x, hv, hx, ha | .alg _, x, hv, hx, ha | .node _ _, x, hv, hx, ha
+  | .text _, x, hv, hx, ha | .charSet _, x, hv, hx, ha | .interval _ _ _, x, hv, hx, ha | .prop _ _, x, hv, hx, ha | .rest _, x, hv, hx, ha | .absent, x, hv, hx, ha => by
+    exact isSameFlat_eq hF _ x hv hx ha
+  | .sym r, x, hv, hx, ha => by
+    have := isSameFlat_eq hF (.sym r) x hv hx ha
     rw [hF.sym (hF.clear_sym hv)] at this ⊢
     exact this
-  | .real y, x, hv, hx => by
-    have := isSameFlat_eq hF (.real y) x hv hx
+  | .real y, x, hv, hx, ha => by
+    have := isSameFlat_eq hF (.real y) x hv hx ha
     rw [hF.real (hF.clear_real hv)] at this ⊢
     exact this
-theorem areSameDeep_eq (hF : F.Knows K) : ∀ vs ws : List (Value M), K.clears vs = true → K.clears ws = true →
+theorem areSameDeep_eq (hF : F.Knows K) : ∀ vs ws : List (Value M), K.clears vs = true → K.clears ws = true → K.allApart vs ws = true →
     areSameDeep (F.vals vs) (F.vals ws) = areSameDeep vs ws
-  | [], [], _, _ => rfl
-  | [], _ :: _, _, _ => rfl
-  | _ :: _, [], _, _ => rfl
-  | v :: vs, w :: ws, hv, hw => by
+  | [], [], _, _, _ => rfl
+  | [], _ :: _, _, _, _ => rfl
+  | _ :: _, [], _, _, _ => rfl
+  | v :: vs, w :: ws, hv, hw, ha => by
     have hv := K.clears_cons hv
     have hw := K.clears_cons hw
-    simp only [Filling.vals, areSameDeep, isSameDeep_eq hF v w hv.1 hw.1, areSameDeep_eq hF vs ws hv.2 hw.2]
+    unfold Knowledge.allApart at ha
+    have ha := Bool.and_eq_true_iff.1 ha
+    simp only [Filling.vals, areSameDeep, isSameDeep_eq hF v w hv.1 hw.1 ha.1, areSameDeep_eq hF vs ws hv.2 hw.2 ha.2]
 end
 
-theorem isSame_eq (hF : F.Knows K) (v w : Value M) (hv : K.clear v = true) (hw : K.clear w = true) : isSame (F.val v) (F.val w) = isSame v w := by
+theorem isSame_eq (hF : F.Knows K) (v w : Value M) (hv : K.clear v = true) (hw : K.clear w = true) (ha : K.tellsApart v w = true) :
+    isSame (F.val v) (F.val w) = isSame v w := by
   cases v with
-  | completion t a b => exact isSameDeep_eq hF (.completion t a b) w hv hw
-  | closure a vs => exact isSameDeep_eq hF (.closure a vs) w hv hw
-  | sym r => have := isSameFlat_eq hF (.sym r) w hv hw; rw [hF.sym (hF.clear_sym hv)] at this ⊢; exact this
-  | real x => have := isSameFlat_eq hF (.real x) w hv hw; rw [hF.real (hF.clear_real hv)] at this ⊢; exact this
-  | _ => exact isSameFlat_eq hF _ w hv hw
+  | completion t a b => exact isSameDeep_eq hF (.completion t a b) w hv hw ha
+  | closure a vs => exact isSameDeep_eq hF (.closure a vs) w hv hw ha
+  | sym r => have := isSameFlat_eq hF (.sym r) w hv hw ha; rw [hF.sym (hF.clear_sym hv)] at this ⊢; exact this
+  | real x => have := isSameFlat_eq hF (.real x) w hv hw ha; rw [hF.real (hF.clear_real hv)] at this ⊢; exact this
+  | _ => exact isSameFlat_eq hF _ w hv hw ha
 
 /-- Whether an unknown of a shape is another value than one that has no unknowns in it. -/
 def Knowledge.differ {S : Sorts} (K : Knowledge S) (s : Shape) (w : Val S) : Bool := K.clear w && s.differs w
 
-/-- Whether two values are the same, when that is so whatever the unknowns are. -/
+/-- Whether two values are the same, when that is so whatever the unknowns are, and wherever the cells are. -/
 def Knowledge.same (K : Knowledge M.toSorts) (v w : Value M) : Option Bool :=
-  match K.clear v && K.clear w with
+  match K.clear v && K.clear w && K.tellsApart v w with
   | true => some (isSame v w)
   | false => match K.of v, K.of w with
     | some s, none => match K.differ s w with | true => some false | false => none
@@ -191,8 +258,8 @@ theorem Knowledge.same_sound (hF : F.Knows K) {v w : Value M} {b : Bool} (h : K.
   unfold Knowledge.same at h
   split at h
   · next hc =>
-    rw [Bool.and_eq_true] at hc
-    cases h; exact isSame_eq hF v w hc.1 hc.2
+    rw [Bool.and_eq_true, Bool.and_eq_true] at hc
+    cases h; exact isSame_eq hF v w hc.1.1 hc.1.2 hc.2
   · split at h
     · next s hs _ =>
       split at h
@@ -246,18 +313,19 @@ theorem Knowledge.same_here {v w : Value M} {b : Bool} (h : K.same v w = some b)
       · cases h
     · cases h
 
-theorem any_same (hF : F.Knows K) {v : Value M} (hv : K.clear v = true) : ∀ {vs : List (Value M)}, K.clears vs = true →
+theorem any_same (hF : F.Knows K) {v : Value M} (hv : K.clear v = true) (ha : K.alone v = true) : ∀ {vs : List (Value M)}, K.clears vs = true →
     (vs.map F.val).any (isSame (F.val v)) = vs.any (isSame v)
   | [], _ => rfl
   | w :: ws, h => by
     have h := K.clears_cons h
-    simp only [List.map_cons, List.any_cons, isSame_eq hF v w hv h.1, any_same hF hv h.2]
+    simp only [List.map_cons, List.any_cons, isSame_eq hF v w hv h.1 (tellsApart_of_alone ha w), any_same hF hv ha h.2]
 
-theorem hasDuplicates_eq (hF : F.Knows K) : ∀ {vs : List (Value M)}, K.clears vs = true → hasDuplicates isSame (vs.map F.val) = hasDuplicates isSame vs
-  | [], _ => rfl
-  | v :: vs, h => by
+theorem hasDuplicates_eq (hF : F.Knows K) : ∀ {vs : List (Value M)}, K.clears vs = true → K.allAlone vs = true → hasDuplicates isSame (vs.map F.val) = hasDuplicates isSame vs
+  | [], _, _ => rfl
+  | v :: vs, h, ha => by
     have h := K.clears_cons h
-    simp only [List.map_cons, hasDuplicates, any_same hF h.1 h.2, hasDuplicates_eq hF h.2]
+    have ha := K.allAlone_cons ha
+    simp only [List.map_cons, hasDuplicates, any_same hF h.1 ha.1 h.2, hasDuplicates_eq hF h.2 ha.2]
 
 /-! ## Primitives, when no argument is unknown -/
 

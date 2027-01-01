@@ -192,7 +192,7 @@ theorem pairs_alike (h : Fills M F R) : ∀ (fs : List (Name × Value M)) {σ τ
   | [], _, _, hR => ⟨rfl, hR⟩
   | (f, v) :: fs, σ, τ, hR => by
     have hr := h.alloc_ref n%"List" [] hR
-    have hs := h.setElems (M.alloc σ n%"List" []).1 [.enum f, v] (h.alloc n%"List" [] hR)
+    have hs := h.setElems (M.alloc σ n%"List" []).1 [.enum f, v] (h.alloc n%"List" [] hR) (h.alloc_alone n%"List" [] hR)
     rw [← hr] at hs
     have ih := pairs_alike h fs hs
     refine ⟨?_, ih.2⟩

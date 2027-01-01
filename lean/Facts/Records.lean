@@ -34,7 +34,7 @@ theorem extended_alike (h : Fills M F R) (hR : R σ τ) (r : Ref) (vs : List (Va
   show Alike F R F.val (.ok (.list (M.alloc σ n%"List" []).1) (M.extend (M.alloc σ n%"List" []).2 (M.alloc σ n%"List" []).1 r vs))
     (.ok (.list (M.alloc τ n%"List" []).1) (M.extend (M.alloc τ n%"List" []).2 (M.alloc τ n%"List" []).1 (F.addr r) (vs.map F.val)))
   rw [hr]
-  exact .ok (h.extend _ r vs hs)
+  exact .ok (h.extend _ r vs hs (h.alloc_alone n%"List" [] hR))
 
 /-- The slots of a new object are named by the specification: none of the names is an unknown. -/
 theorem slots_or : ∀ vs : List (Value M), Prim.slots (vs.map F.val) = (Prim.slots vs).map F.fields ∨ F.both = false ∧ Prim.slots vs = none

@@ -42,13 +42,15 @@ theorem OfMark.isIn_mono {n m r : Nat} (hn : n ≤ m) {o : OfMark} (h : o.isIn n
 
 /-- What is known of the unknowns: the shape of each, and which of them is the value that an operation gives for some others. `marks` says it of the marks: of one that
 nobody speaks of, nothing is known. `unsaid` has the names of the properties and bindings of which the store says nothing, for the cell at each address that has any: a step that looks for
-one of these is refused. The last three only help to find things again, so nobody has to trust them: `origin` says which operation an unknown is the value of, for which arguments,
+one of these is refused. `shared` are the cells that can be at one address with others: a step that changes one is refused, and so is one that compares two of them. The last three only help
+to find things again, so nobody has to trust them: `origin` says which operation an unknown is the value of, for which arguments,
 `is` which Number or String it is, where the answer to a question said so, and `near` which integers it was compared with last: one that is not greater, and one that is greater. -/
 structure Knowledge (S : Sorts) where
   shape : Ref → Option Shape
   make : Op → List (Val S) → Option (Val S)
   marks : Nat → OfMark := fun _ => .anything
   unsaid : Ref → Option (S.Str → Bool) := fun _ => none
+  shared : Option (Ref → Bool) := none
   origin : Ref → Option (Op × List (Val S)) := fun _ => none
   is : Ref → Option (Val S) := fun _ => none
   near : Val S → Option Int × Option Int := fun _ => (none, none)
@@ -67,6 +69,15 @@ def Knowledge.saysOf {S : Sorts} (K : Knowledge S) (r : Ref) (s : S.Str) : Bool 
   match K.unsaid r with
   | some names => !names s
   | none => true
+
+/-- Whether the cell at an address can be at one address with others. -/
+def Knowledge.shares {S : Sorts} (K : Knowledge S) (r : Ref) : Bool :=
+  match K.shared with
+  | some cells => cells r
+  | none => false
+
+/-- Whether no cell can. -/
+def Knowledge.sharesNone {S : Sorts} (K : Knowledge S) : Bool := K.shared.isNone
 
 /-- The same of a property key. -/
 def Knowledge.saysKey {S : Sorts} (K : Knowledge S) (r : Ref) : Val S → Bool
@@ -199,15 +210,69 @@ structure Filling.Knows (F : Filling M.toSorts) (K : Knowledge M.toSorts) : Prop
   made : ∀ op vs v w, K.make op vs = some v → op.value (vs.map F.val) = some w → F.val v = w
   marks : ∀ r, (K.marks r).Says (F.marks r) := by exact fun _ => trivial
   unsaid : ∀ r s, F.unsaid r s = true → K.saysOf r s = false := by exact nofun
+  shared : ∀ r, F.shared r = true → K.shares r = true := by exact nofun
   both : F.both = true → K = .nothing := by exact nofun
 
 variable {F : Filling M.toSorts} {K : Knowledge M.toSorts}
 
 theorem Filling.Pure.knows (hF : F.Pure) : F.Knows Knowledge.nothing := ⟨fun r _ => hF.unknown r, fun _ _ h => (by cases h), fun _ _ _ _ h => (by cases h), hF.marks,
-  fun r s h => (by rw [hF.unsaid] at h; cases h), fun _ => rfl⟩
+  fun r s h => (by rw [hF.unsaid] at h; cases h), fun r h => (by rw [hF.shared] at h; cases h), fun _ => rfl⟩
 
 /-- Where both runs have to fail alike, nothing is unknown. -/
-theorem Filling.both_knows (h : F.both = true) : F.Knows Knowledge.nothing := Filling.Pure.knows ⟨(F.pure h).1, (F.pure h).2.1, (F.pure h).2.2⟩
+theorem Filling.both_knows (h : F.both = true) : F.Knows Knowledge.nothing := Filling.Pure.knows ⟨(F.pure h).1, (F.pure h).2.1, (F.pure h).2.2.1, (F.pure h).2.2.2⟩
+
+/-! ## Cells that are alone -/
+
+/-- A cell that can change: it is alone at its address. -/
+theorem Filling.Knows.alone (hF : F.Knows K) {r : Ref} (h : K.shares r = false) : F.shared r = false := by
+  cases hs : F.shared r with
+  | false => rfl
+  | true => rw [hF.shared r hs] at h; cases h
+
+theorem Filling.Knows.may (hF : F.Knows K) {r : Ref} (h : (!K.shares r) = true) : F.shared r = false := hF.alone (by simpa only [Bool.not_eq_true'] using h)
+
+theorem Filling.Knows.allAlone (hF : F.Knows K) (h : K.sharesNone = true) (r : Ref) : F.shared r = false :=
+  hF.alone (by unfold Knowledge.shares; rw [Option.isNone_iff_eq_none.1 h])
+
+mutual
+/-- Whether no cell to which a value leads at once can be at one address with others. -/
+def Knowledge.alone {S : Sorts} (K : Knowledge S) : Val S → Bool
+  | .sym r | .obj r | .list r | .record r | .node r _ => !K.shares r
+  | .prop o k => !K.shares o && K.alone k
+  | .completion _ v w => K.alone v && K.alone w
+  | .closure _ vs | .rest vs => K.allAlone vs
+  | _ => true
+def Knowledge.allAlone {S : Sorts} (K : Knowledge S) : List (Val S) → Bool
+  | [] => true
+  | v :: vs => K.alone v && K.allAlone vs
+end
+
+mutual
+theorem alone_nothing {S : Sorts} : ∀ v : Val S, (Knowledge.nothing : Knowledge S).alone v = true
+  | .completion _ v w => by simp only [Knowledge.alone, alone_nothing v, alone_nothing w, Bool.and_self]
+  | .closure _ vs | .rest vs => by simp only [Knowledge.alone, allAlone_nothing vs]
+  | .prop _ k => by simp only [Knowledge.alone, alone_nothing k]; rfl
+  | .sym _ | .undefined | .null | .bool _ | .str _ | .num _ | .big _ | .obj _ | .math _ | .enum _ | .list _ | .record _ | .alg _ | .node _ _ | .text _
+  | .real _ | .charSet _ | .interval _ _ _ | .absent => rfl
+theorem allAlone_nothing {S : Sorts} : ∀ vs : List (Val S), (Knowledge.nothing : Knowledge S).allAlone vs = true
+  | [] => rfl
+  | v :: vs => by simp only [Knowledge.allAlone, alone_nothing v, allAlone_nothing vs, Bool.and_self]
+end
+
+theorem Knowledge.allAlone_cons {S : Sorts} {K : Knowledge S} {v : Val S} {vs : List (Val S)} (h : K.allAlone (v :: vs) = true) : K.alone v = true ∧ K.allAlone vs = true := by
+  simpa only [Knowledge.allAlone, Bool.and_eq_true] using h
+
+/-- Whether the cell at an address isn't another one that can be at one address with others. -/
+def Knowledge.tells {S : Sorts} (K : Knowledge S) (a b : Ref) : Bool := Nat.beq a b || !K.shares a || !K.shares b
+
+/-- Where that is so, comparing the two says the same of the cells as they are. -/
+theorem Filling.Knows.beq_addr (hF : F.Knows K) {a b : Ref} (h : K.tells a b = true) : Nat.beq (F.addr a) (F.addr b) = Nat.beq a b := by
+  simp only [Knowledge.tells, Bool.or_eq_true, Bool.not_eq_true', Nat.beq_eq] at h
+  exact F.beq_addr (h.elim (fun h => h.imp_right fun h => .inl (hF.alone h)) fun h => .inr (.inr (hF.alone h)))
+
+theorem tells_nothing {S : Sorts} (a b : Ref) : (Knowledge.nothing : Knowledge S).tells a b = true := by
+  show (Nat.beq a b || !false || !false) = true
+  simp
 
 /-! ## What the store says -/
 

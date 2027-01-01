@@ -50,7 +50,7 @@ theorem newLists_alike (h : Fills M F R) : ∀ (ss : List (List Nat)) {σ τ : M
   | [], _, _, hR => ⟨rfl, hR⟩
   | s :: ss, σ, τ, hR => by
     have hr := h.alloc_ref n%"List" [] hR
-    have hs := h.setElems (M.alloc σ n%"List" []).1 (s.map Prim.nat) (h.alloc n%"List" [] hR)
+    have hs := h.setElems (M.alloc σ n%"List" []).1 (s.map Prim.nat) (h.alloc n%"List" [] hR) (h.alloc_alone n%"List" [] hR)
     rw [← hr, List.map_map, show F.val ∘ Prim.nat = (Prim.nat : Nat → Value M) from rfl] at hs
     have ih := newLists_alike h ss hs
     refine ⟨?_, ih.2⟩
@@ -210,7 +210,7 @@ theorem emptyNode : Follows (M := M) Prim.emptyNode := by
     have hr := h.alloc_ref n%"Source Text" [(n%"Text", .text (M.strOfUnits []))] hR
     have hs := h.setField (M.alloc σ n%"Source Text" [(n%"Text", .text (M.strOfUnits []))]).1 n%"Root"
       (.node (M.alloc σ n%"Source Text" [(n%"Text", .text (M.strOfUnits []))]).1 (.node 0 alt 0 false 0 0 [] []))
-      (h.alloc n%"Source Text" [(n%"Text", .text (M.strOfUnits []))] hR)
+      (h.alloc n%"Source Text" [(n%"Text", .text (M.strOfUnits []))] hR) (h.alloc_alone n%"Source Text" [(n%"Text", .text (M.strOfUnits []))] hR)
     have hn := Alike.ok (F := F) (to := F.val) (a := Val.node (M.alloc σ n%"Source Text" [(n%"Text", .text (M.strOfUnits []))]).1 (.node 0 alt 0 false 0 0 [] [])) hs
     simp only [Filling.val, ← hr] at hn
     exact hn

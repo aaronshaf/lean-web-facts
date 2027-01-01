@@ -39,10 +39,44 @@ def Knowledge.clearFor (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) (cx 
     | _, _ => true
   | _, _ => true
 
-/-- An action does with the unknowns filled in what it did, when what it compares is known. -/
+/-- Whether the two contexts on top of the stack are alone at their addresses: no step looks at another one. -/
+def Knowledge.topAlone (K : Knowledge M.toSorts) (cx : List Ref) : Bool := (cx.take 2).all fun c => !K.shares c
+
+theorem topAlone_nothing (cx : List Ref) : (Knowledge.nothing : Knowledge M.toSorts).topAlone cx = true := List.all_eq_true.2 fun _ _ => rfl
+
+theorem topAlone_head (hF : F.Knows K) {c : Ref} {cx : List Ref} (h : K.topAlone (c :: cx) = true) : F.shared c = false := hF.may (Bool.and_eq_true_iff.1 h).1
+
+/-- Whether the cell that an action changes is alone at its address (`Filling.shared`), and so is a Symbol that gets to be the key of a property, and each context that it compares. -/
+def Knowledge.mayChange (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) (cx : List Ref) : Action → List (Value M) → Bool
+  | .append, _ :: .list r :: _ | .appendAll, _ :: .list r :: _ | .prepend, _ :: .list r :: _ | .insertAt, _ :: .list r :: _ | .remove, _ :: .list r :: _ | .replace, _ :: .list r :: _
+  | .removeFirst, .list r :: _ | .removeLast, .list r :: _ | .sortByKey, .list r :: _ | .setMethodsOf, .obj r :: _ | .setInternalMethod, .obj r :: _ | .setFieldNamed, .obj r :: _
+  | .setFieldNamed, .record r :: _ | .removeField, .record r :: _ | .createMutable, .record r :: _ | .createImmutable, .record r :: _ | .setBoundValue, .record r :: _
+  | .removeBinding, .record r :: _ | .createIndirect, .record r :: _ | .pushContext, .record r :: _ | .setComponent, .record r :: _ | .setResumption, .record r :: _
+  | .replaceEvaluation, .node r _ :: _ | .zeroBytes, .record r :: _ | .storeBytes, _ :: .record r :: _ | .removeOwnProperty, _ :: .obj r :: _ => !K.shares r
+  | .createDataProperty, k :: .obj r :: _ | .createAccessorProperty, k :: .obj r :: _ | .replaceWithAccessor, k :: .obj r :: _ | .replaceWithData, k :: .obj r :: _
+  | .setAttributes, k :: .obj r :: _ => !K.shares r && K.alone k
+  | .restoreContext, _ | .removeContext, _ | .discardResources, _ => K.topAlone cx
+  | .addSynchronization, _ :: .list r :: _ => !K.shares r && match M.field σ E.agent n%"EventsRecord" with
+    | .record record => !K.shares record
+    | _ => true
+  | _, _ => true
+
+theorem mayChange_nothing (E : Env M) (σ : M.Store) (cx : List Ref) (a : Action) (vs : List (Value M)) : (Knowledge.nothing : Knowledge M.toSorts).mayChange E σ cx a vs = true := by
+  unfold Knowledge.mayChange
+  split <;> first
+    | rfl
+    | (rw [alone_nothing]; rfl)
+    | exact topAlone_nothing cx
+    | (split <;> rfl)
+
+/-- A property key that is alone. -/
+theorem Filling.Knows.mayKey (hF : F.Knows K) {v : Value M} (h : K.alone v = true) {k : Key M.toSorts} (hk : v.key? = some k) : F.sharesKey k = false := by
+  cases v <;> cases hk <;> first | rfl | exact hF.may h
+
+/-- An action does with the unknowns filled in what it did, when what it compares is known, and what it changes is alone. -/
 def ActsAlike (a : Action) : Prop :=
   ∀ {F : Filling M.toSorts} {K : Knowledge M.toSorts} {R : M.Store → M.Store → Prop} (_ : Fills M F R) (_ : F.Knows K) {E : Env M} {σ τ : M.Store} (_ : R σ τ)
-    (vs : List (Value M)) (cx : List Ref), K.clearFor E σ cx a vs = true → AlikeA F R (Act.run a E vs σ cx) (Act.run a (F.env E) (vs.map F.val) τ (cx.map F.addr))
+    (vs : List (Value M)) (cx : List Ref), K.clearFor E σ cx a vs = true → K.mayChange E σ cx a vs = true → AlikeA F R (Act.run a E vs σ cx) (Act.run a (F.env E) (vs.map F.val) τ (cx.map F.addr))
 
 /-- Where nothing is unknown, all of it is known. -/
 theorem clearFor_nothing (E : Env M) (σ : M.Store) (cx : List Ref) (a : Action) (vs : List (Value M)) : (Knowledge.nothing : Knowledge M.toSorts).clearFor E σ cx a vs = true := by
@@ -265,15 +299,15 @@ theorem sortedByKey_none (h : Fills M F R) (hR : R σ τ) (both : F.both = true)
 
 /-! ## Objects and execution contexts -/
 
-theorem setMethods_keeps (h : Fills M F R) (o : Ref) : ∀ (ms : List (Name × AlgId)) {σ τ : M.Store}, R σ τ → R (Act.setFields o ms σ) (Act.setFields (F.addr o) ms τ)
+theorem setMethods_keeps (h : Fills M F R) {o : Ref} (alone : F.shared o = false) : ∀ (ms : List (Name × AlgId)) {σ τ : M.Store}, R σ τ → R (Act.setFields o ms σ) (Act.setFields (F.addr o) ms τ)
   | [], _, _, hR => hR
-  | (m, a) :: ms, _, _, hR => setMethods_keeps h o ms (h.setField o m (.alg a) hR)
+  | (m, a) :: ms, _, _, hR => setMethods_keeps h alone ms (h.setField o m (.alg a) hR alone)
 
 /-- What names a field is no unknown. -/
 theorem fieldName_sound {n : Value M} {f : Name} (hn : Prim.fieldName n = some f) : Prim.fieldName (F.val n) = some f := by
   cases n <;> first | exact hn | (cases hn; done)
 
-theorem forgetDepth_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {cx : List Ref} (hd : K.clearDepth σ cx = true) :
+theorem forgetDepth_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {cx : List Ref} (alone : K.topAlone cx = true) (hd : K.clearDepth σ cx = true) :
     R (Act.forgetDepth σ cx) (Act.forgetDepth τ (cx.map F.addr)) := by
   cases cx with
   | nil => exact hR
@@ -283,7 +317,7 @@ theorem forgetDepth_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {cx 
     simp only [Act.forgetDepth, hd]
     cases Act.depth? σ (c :: cs) with
     | none => exact hR
-    | some n => exact h.setField c _ .absent hR
+    | some n => exact h.setField c _ .absent hR (topAlone_head hF alone)
 
 /-! ## Each action -/
 
@@ -299,65 +333,65 @@ namespace Acts
 /-! ### Lists -/
 
 theorem append : ActsAlike (M := M) .append := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases
-  next v r => exact .ok (h.push r v hR)
+  next v r => exact .ok (h.push r v hR (hF.may alone))
 
 theorem appendAll : ActsAlike (M := M) .appendAll := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases
   next s r =>
-  have := h.setElems r (M.elems σ r ++ M.elems σ s) hR
+  have := h.setElems r (M.elems σ r ++ M.elems σ s) hR (hF.may alone)
   rw [List.map_append, ← h.elems r hR, ← h.elems s hR] at this
   exact .ok this
 
 theorem prepend : ActsAlike (M := M) .prepend := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases
   next v r =>
-  have := h.setElems r (v :: M.elems σ r) hR
+  have := h.setElems r (v :: M.elems σ r) hR (hF.may alone)
   rw [List.map_cons, ← h.elems r hR] at this
   exact .ok this
 
 theorem insertAt : ActsAlike (M := M) .insertAt := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases
   next v r i =>
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.insertAt, h.elems r hR, inserted_map]
   cases Act.inserted v i (M.elems σ r) with
   | none => exact .fail
-  | some ws => exact .ok (h.setElems r ws hR)
+  | some ws => exact .ok (h.setElems r ws hR (hF.may alone))
 
 theorem remove : ActsAlike (M := M) .remove := by
-  intro F K R h hF E σ τ hR vs cx hk
+  intro F K R h hF E σ τ hR vs cx hk alone
   act_cases
   next v more r =>
   simp only [List.map_cons, Filling.val, Act.run, Act.remove, h.elems r hR, List.isEmpty_map, without_eq hF hk]
-  exact .ok (h.setElems r _ hR)
+  exact .ok (h.setElems r _ hR (hF.may alone))
 
 theorem removeFirst : ActsAlike (M := M) .removeFirst := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases
   next r =>
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.removeFirst, h.elem r 0 hR]
   cases M.elem σ r 0 with
   | none => exact .fail
-  | some _ => exact .ok (h.removeFirst r hR)
+  | some _ => exact .ok (h.removeFirst r hR (hF.may alone))
 
 theorem removeLast : ActsAlike (M := M) .removeLast := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases
   next r =>
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.removeLast, h.elems r hR]
   cases M.elems σ r with
   | nil => exact .fail
   | cons v vs =>
-    have := h.setElems r (v :: vs).dropLast hR
+    have := h.setElems r (v :: vs).dropLast hR (hF.may alone)
     rw [List.map_dropLast] at this
     exact .ok this
 
 theorem replace : ActsAlike (M := M) .replace := by
-  intro F K R h hF E σ τ hR vs cx hk
+  intro F K R h hF E σ τ hR vs cx hk alone
   act_cases 4
   next v r w more =>
   have of (E : Env M) (v : Value M) (r : Ref) (w : Value M) (more : List (Value M)) (σ : M.Store) (cx : List Ref) :
@@ -379,10 +413,10 @@ theorem replace : ActsAlike (M := M) .replace := by
   simp only [List.map_cons, Filling.val, of, h.elems r hR, List.isEmpty_map, positionIn_eq hF 0 hk]
   cases positionIn (sameIn (!more.isEmpty) v) 0 (M.elems σ r) with
   | none => exact .ok hR
-  | some i => exact .ok (h.setElem r i w hR)
+  | some i => exact .ok (h.setElem r i w hR (hF.may alone))
 
 theorem sortByKey : ActsAlike (M := M) .sortByKey := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases
   next r =>
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.sortByKey, h.elems r hR]
@@ -390,87 +424,87 @@ theorem sortByKey : ActsAlike (M := M) .sortByKey := by
   | none => exact .fail fun both => by rw [show Act.sortedByKey τ ((M.elems σ r).map F.val) [] = none from sortedByKey_none h hR both hs]; failed
   | some ws =>
     rw [show Act.sortedByKey τ ((M.elems σ r).map F.val) [] = some (ws.map F.val) from sortedByKey_sound h hR hs]
-    exact .ok (h.setElems r ws hR)
+    exact .ok (h.setElems r ws hR (hF.may alone))
 
 /-! ### Objects -/
 
 /-- An object has the ordinary internal methods already. -/
 theorem setOrdinaryMethods : ActsAlike (M := M) .setOrdinaryMethods := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases
   exact .ok hR
 
 theorem setMethodsOf : ActsAlike (M := M) .setMethodsOf := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases
   next o kind =>
   show AlikeA F R (match E.prog.objects.find? kind with | some ms => .ok (Act.setFields o (ms.filter fun (m, _) => Act.isEssential m) σ) cx | none => .fail (.unsupported kind) σ)
     (match E.prog.objects.find? kind with | some ms => .ok (Act.setFields (F.addr o) (ms.filter fun (m, _) => Act.isEssential m) τ) (cx.map F.addr) | none => .fail (.unsupported kind) τ)
   cases E.prog.objects.find? kind with
   | none => exact .fail
-  | some ms => exact .ok (setMethods_keeps h o _ hR)
+  | some ms => exact .ok (setMethods_keeps h (hF.may alone) _ hR)
 
 theorem setInternalMethod : ActsAlike (M := M) .setInternalMethod := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases
-  next o m a => exact .ok (h.setField o m (.alg a) hR)
+  next o m a => exact .ok (h.setField o m (.alg a) hR (hF.may alone))
 
 theorem createDataProperty : ActsAlike (M := M) .createDataProperty := by
-  intro F K R h hF E σ τ hR vs cx hk
+  intro F K R h hF E σ τ hR vs cx hk alone
   act_cases 6
   next k o d =>
   obtain ⟨hk, ha⟩ := Bool.and_eq_true_iff.1 (show (K.clear k && [.obj o, .record d].all (K.knowsAttributes σ)) = true from hk)
   obtain ⟨hw, he, hc⟩ := knowsAttributes_field (List.all_eq_true.1 ha (.record d) (.tail _ (.head _)))
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.createDataProperty, hF.key? (v := k) hk, flag_eq h hF hR hw, flag_eq h hF hR he, flag_eq h hF hR hc]
-  cases k.key? with
+  cases hk' : k.key? with
   | none => exact .fail
   | some k => cases hv : Act.fieldOr σ d n%"Value" .undefined with
     | none => exact .fail
-    | some x => rw [fieldOr_undefined h hR hv]; exact .ok (h.setProp o k (.data x _ _ _) hR)
+    | some x => rw [fieldOr_undefined h hR hv]; exact .ok (h.setProp o k (.data x _ _ _) hR (hF.may (Bool.and_eq_true_iff.1 alone).1) (hF.mayKey (Bool.and_eq_true_iff.1 alone).2 hk'))
 
 theorem createAccessorProperty : ActsAlike (M := M) .createAccessorProperty := by
-  intro F K R h hF E σ τ hR vs cx hk
+  intro F K R h hF E σ τ hR vs cx hk alone
   act_cases 6
   next k o d =>
   obtain ⟨hk, ha⟩ := Bool.and_eq_true_iff.1 (show (K.clear k && [.obj o, .record d].all (K.knowsAttributes σ)) = true from hk)
   obtain ⟨_, he, hc⟩ := knowsAttributes_field (List.all_eq_true.1 ha (.record d) (.tail _ (.head _)))
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.createAccessorProperty, hF.key? (v := k) hk, flag_eq h hF hR he, flag_eq h hF hR hc]
-  cases k.key? with
+  cases hk' : k.key? with
   | none => exact .fail
   | some k => cases hg : Act.fieldOr σ d n%"Get" .undefined with
     | none => exact .fail
     | some g => cases hs : Act.fieldOr σ d n%"Set" .undefined with
       | none => exact .fail
-      | some s => rw [fieldOr_undefined h hR hg, fieldOr_undefined h hR hs]; exact .ok (h.setProp o k (.accessor g s _ _) hR)
+      | some s => rw [fieldOr_undefined h hR hg, fieldOr_undefined h hR hs]; exact .ok (h.setProp o k (.accessor g s _ _) hR (hF.may (Bool.and_eq_true_iff.1 alone).1) (hF.mayKey (Bool.and_eq_true_iff.1 alone).2 hk'))
 
 theorem replaceWithAccessor : ActsAlike (M := M) .replaceWithAccessor := by
-  intro F K R h hF E σ τ hR vs cx hk
+  intro F K R h hF E σ τ hR vs cx hk alone
   act_cases 10
   next k o c e d =>
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.replaceWithAccessor, hF.key? (v := k) hk]
-  cases k.key? with
+  cases hk' : k.key? with
   | none => exact .fail
   | some k => cases hg : Act.fieldOr σ d n%"Get" .undefined with
     | none => exact .fail
     | some g => cases hs : Act.fieldOr σ d n%"Set" .undefined with
       | none => exact .fail
-      | some s => rw [fieldOr_undefined h hR hg, fieldOr_undefined h hR hs]; exact .ok (h.setProp o k (.accessor g s e c) hR)
+      | some s => rw [fieldOr_undefined h hR hg, fieldOr_undefined h hR hs]; exact .ok (h.setProp o k (.accessor g s e c) hR (hF.may (Bool.and_eq_true_iff.1 alone).1) (hF.mayKey (Bool.and_eq_true_iff.1 alone).2 hk'))
 
 theorem replaceWithData : ActsAlike (M := M) .replaceWithData := by
-  intro F K R h hF E σ τ hR vs cx hk
+  intro F K R h hF E σ τ hR vs cx hk alone
   act_cases 10
   next k o c e d =>
   obtain ⟨hk, ha⟩ := Bool.and_eq_true_iff.1 (show (K.clear k && [.obj o, .record d, .bool c, .bool e].all (K.knowsAttributes σ)) = true from hk)
   obtain ⟨hw, _, _⟩ := knowsAttributes_field (List.all_eq_true.1 ha (.record d) (.tail _ (.head _)))
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.replaceWithData, hF.key? (v := k) hk, flag_eq h hF hR hw]
-  cases k.key? with
+  cases hk' : k.key? with
   | none => exact .fail
   | some k => cases hv : Act.fieldOr σ d n%"Value" .undefined with
     | none => exact .fail
-    | some x => rw [fieldOr_undefined h hR hv]; exact .ok (h.setProp o k (.data x _ e c) hR)
+    | some x => rw [fieldOr_undefined h hR hv]; exact .ok (h.setProp o k (.data x _ e c) hR (hF.may (Bool.and_eq_true_iff.1 alone).1) (hF.mayKey (Bool.and_eq_true_iff.1 alone).2 hk'))
 
 theorem setAttributes : ActsAlike (M := M) .setAttributes := by
-  intro F K R h hF E σ τ hR vs cx hk
+  intro F K R h hF E σ τ hR vs cx hk alone
   act_cases 6
   next k o d =>
   obtain ⟨hk, ha⟩ := Bool.and_eq_true_iff.1 (show (K.clear k && K.saysKey o k && K.knowsAttributes σ (.record d)) = true from hk)
@@ -486,19 +520,19 @@ theorem setAttributes : ActsAlike (M := M) .setAttributes := by
       simp only [Option.map_some]
       cases hq : Act.written σ d p with
       | none => exact .fail fun both => by rw [written_both h hR both, hq]; failed
-      | some q => rw [written_some h hF hR ha hq]; exact .ok (h.setProp o k q hR)
+      | some q => rw [written_some h hF hR ha hq]; exact .ok (h.setProp o k q hR (hF.may (Bool.and_eq_true_iff.1 alone).1) (hF.mayKey (Bool.and_eq_true_iff.1 alone).2 hk'))
 
 theorem removeOwnProperty : ActsAlike (M := M) .removeOwnProperty := by
-  intro F K R h hF E σ τ hR vs cx hk
+  intro F K R h hF E σ τ hR vs cx hk alone
   act_cases 4
   next k o =>
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.removeOwnProperty, hF.key? (v := k) hk]
   cases k.key? with
   | none => exact .fail
-  | some k => exact .ok (h.removeProp o k hR)
+  | some k => exact .ok (h.removeProp o k hR (hF.may alone))
 
 theorem setFieldNamed : ActsAlike (M := M) .setFieldNamed := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases 5
   next n v r =>
     simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.setFieldNamed]
@@ -508,33 +542,33 @@ theorem setFieldNamed : ActsAlike (M := M) .setFieldNamed := by
       rw [fieldName_sound hn]
       simp only [h.field r f hR, isThere_eq]
       cases isThere (M.field σ r f) with
-      | true => exact .ok (h.setField r f v hR)
+      | true => exact .ok (h.setField r f v hR (hF.may alone))
       | false => exact .fail
   next n v r =>
     simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.setFieldNamed]
     cases hn : Prim.fieldName n with
     | none => exact .fail
-    | some f => rw [fieldName_sound hn]; exact .ok (h.setField r f v hR)
+    | some f => rw [fieldName_sound hn]; exact .ok (h.setField r f v hR (hF.may alone))
 
 theorem removeField : ActsAlike (M := M) .removeField := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases
-  next r f => exact .ok (h.setField r f .absent hR)
+  next r f => exact .ok (h.setField r f .absent hR (hF.may alone))
 
 /-! ### Environments -/
 
 theorem createMutable : ActsAlike (M := M) .createMutable := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases
-  next env n b => exact .ok (h.setBinding env n (.uninitialized true false b) hR)
+  next env n b => exact .ok (h.setBinding env n (.uninitialized true false b) hR (hF.may alone))
 
 theorem createImmutable : ActsAlike (M := M) .createImmutable := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases
-  next env n b => exact .ok (h.setBinding env n (.uninitialized false b false) hR)
+  next env n b => exact .ok (h.setBinding env n (.uninitialized false b false) hR (hF.may alone))
 
 theorem setBoundValue : ActsAlike (M := M) .setBoundValue := by
-  intro F K R h hF E σ τ hR vs cx hk
+  intro F K R h hF E σ τ hR vs cx hk alone
   act_cases 6
   next env n x =>
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.setBoundValue, h.binding env n hR (hF.saysOf hk)]
@@ -545,12 +579,12 @@ theorem setBoundValue : ActsAlike (M := M) .setBoundValue := by
   | some x => rw [F.language? hx]; cases M.binding σ env n with
     | none => exact .fail
     | some b => cases b with
-      | direct u m s d => exact .ok (h.setBinding env n (.direct x m s d) hR)
-      | uninitialized m s d => exact .ok (h.setBinding env n (.direct x m s d) hR)
+      | direct u m s d => exact .ok (h.setBinding env n (.direct x m s d) hR (hF.may alone))
+      | uninitialized m s d => exact .ok (h.setBinding env n (.direct x m s d) hR (hF.may alone))
       | indirect a b => exact .fail
 
 theorem recordInitialized : ActsAlike (M := M) .recordInitialized := by
-  intro F K R h hF E σ τ hR vs cx hk
+  intro F K R h hF E σ τ hR vs cx hk alone
   act_cases
   next env n =>
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.recordInitialized, h.binding env n hR (hF.saysOf hk)]
@@ -559,61 +593,62 @@ theorem recordInitialized : ActsAlike (M := M) .recordInitialized := by
   | some b => cases b <;> first | exact .fail | exact .ok hR
 
 theorem removeBinding : ActsAlike (M := M) .removeBinding := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases
-  next env n => exact .ok (h.removeBinding env n hR)
+  next env n => exact .ok (h.removeBinding env n hR (hF.may alone))
 
 theorem createIndirect : ActsAlike (M := M) .createIndirect := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases
-  next env n m n' => exact .ok (h.setBinding env n (.indirect m n') hR)
+  next env n m n' => exact .ok (h.setBinding env n (.indirect m n') hR (hF.may alone))
 
 /-! ### Execution contexts -/
 
 theorem pushContext : ActsAlike (M := M) .pushContext := by
-  intro F K R h hF E σ τ hR vs cx hd
+  intro F K R h hF E σ τ hR vs cx hd alone
   act_cases 3
   next c =>
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.pushContext, depth?_eq h hF hR hd]
   cases Act.depth? σ cx with
   | none => exact AlikeA.ok (cx := c :: cx) hR
-  | some n => exact AlikeA.ok (cx := c :: cx) (h.setField c _ (.math (.int (.ofNat (n + 1)))) hR)
+  | some n => exact AlikeA.ok (cx := c :: cx) (h.setField c _ (.math (.int (.ofNat (n + 1)))) hR (hF.may alone))
 
 theorem restoreContext : ActsAlike (M := M) .restoreContext := by
-  intro F K R h hF E σ τ hR vs cx hd
+  intro F K R h hF E σ τ hR vs cx hd alone
   act_cases
   next a b c d cx =>
-  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.restoreContext, F.beq_addr]
+  have tells (x : Ref) {y : Ref} (hy : y ∈ [c, d]) := F.beq_addr (a := x) (b := y) (.inr (.inr (hF.may (List.all_eq_true.1 alone y hy))))
+  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.restoreContext, tells a (y := c) (by simp), tells b (y := d) (by simp)]
   cases Nat.beq a c && Nat.beq b d with
-  | true => exact AlikeA.ok (cx := d :: cx) (forgetDepth_alike h hF hR (cx := c :: d :: cx) hd)
+  | true => exact AlikeA.ok (cx := d :: cx) (forgetDepth_alike h hF hR (cx := c :: d :: cx) alone hd)
   | false => exact .fail
 
 theorem removeContext : ActsAlike (M := M) .removeContext := by
-  intro F K R h hF E σ τ hR vs cx hd
+  intro F K R h hF E σ τ hR vs cx hd alone
   act_cases
   next a c cx =>
-  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.removeContext, F.beq_addr]
+  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.removeContext, F.beq_addr (a := a) (.inr (.inr (topAlone_head hF alone)))]
   cases Nat.beq a c with
-  | true => exact .ok (forgetDepth_alike h hF hR (cx := c :: cx) hd)
+  | true => exact .ok (forgetDepth_alike h hF hR (cx := c :: cx) alone hd)
   | false => exact .fail
 
 theorem suspend : ActsAlike (M := M) .suspend := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases
   exact .ok hR
 
 theorem setComponent : ActsAlike (M := M) .setComponent := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases
-  next c f v => exact .ok (h.setField c f v hR)
+  next c f v => exact .ok (h.setField c f v hR (hF.may alone))
 
 theorem initializeContext : ActsAlike (M := M) .initializeContext := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases
   exact .ok hR
 
 theorem setResumption : ActsAlike (M := M) .setResumption := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases 5
   next c a cs =>
   simp only [List.map_cons, List.map_nil, Filling.val, F.vals_eq, Act.run, Act.setResumption]
@@ -631,24 +666,24 @@ theorem setResumption : ActsAlike (M := M) .setResumption := by
       cases hb with
       | fail => exact .fail
       | @ok vs σ τ hR =>
-        have := h.setSuspended c [.alg q.id 0 (initialLocals vs q.size) 0] hR
+        have := h.setSuspended c [.alg q.id 0 (initialLocals vs q.size) 0] hR (hF.may alone)
         simp only [Act.startOf, initialLocals_eq]
         exact .ok this
 
 theorem replaceEvaluation : ActsAlike (M := M) .replaceEvaluation := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases
   next t f a cs =>
-  have := h.setField t (evaluationOf f) (.closure a cs) hR
+  have := h.setField t (evaluationOf f) (.closure a cs) hR (hF.may alone)
   exact .ok this
 
 theorem resumeTopContext : ActsAlike (M := M) .resumeTopContext := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases
   next c cx => exact AlikeA.ok (cx := c :: cx) hR
 
 theorem discardResources : ActsAlike (M := M) .discardResources := by
-  intro F K R h hF E σ τ hR vs cx hd
+  intro F K R h hF E σ τ hR vs cx hd alone
   act_cases
   next => exact .ok hR
   next c cx =>
@@ -659,21 +694,22 @@ theorem discardResources : ActsAlike (M := M) .discardResources := by
     have hd := contextDepth_eq h hF hR (cx := c :: cx) hd
     rw [List.map_cons] at hd
     simp only [hd]
-    exact AlikeA.ok (cx := c :: cx) (h.setField c _ (.bool true) (h.setField c _ (.math (.int (.ofNat _))) hR))
+    have here := topAlone_head hF alone
+    exact AlikeA.ok (cx := c :: cx) (h.setField c _ (.bool true) (h.setField c _ (.math (.int (.ofNat _))) hR here) here)
 
 /-! ### Data Blocks and Memory events -/
 
 theorem zeroBytes : ActsAlike (M := M) .zeroBytes := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases
   next r =>
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.zeroBytes, h.length r hR]
-  have := h.setElems r (List.replicate (M.length σ r) (Prim.nat 0)) hR
+  have := h.setElems r (List.replicate (M.length σ r) (Prim.nat 0)) hR (hF.may alone)
   rw [List.map_replicate] at this
   exact .ok this
 
 theorem storeBytes : ActsAlike (M := M) .storeBytes := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   act_cases
   next bytes r i =>
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.storeBytes, h.elems bytes hR, h.length _ hR]
@@ -683,10 +719,10 @@ theorem storeBytes : ActsAlike (M := M) .storeBytes := by
     rw [natsOf_sound hn]
     cases Nat.ble (i + M.length σ bytes) (M.length σ r) with
     | false => exact .fail
-    | true => exact .ok (storeElems_keeps h r i _ hR)
+    | true => exact .ok (storeElems_keeps h r (hF.may alone) i _ hR)
 
 theorem addEvent : ActsAlike (M := M) .addEvent := by
-  intro F K R h hF E σ τ hR vs cx hc
+  intro F K R h hF E σ τ hR vs cx hc alone
   act_cases
   next e events =>
   have hr : M.field τ (F.env E).agent n%"EventsRecord" = F.val (M.field σ E.agent n%"EventsRecord") := h.field _ _ hR
@@ -707,16 +743,19 @@ theorem addEvent : ActsAlike (M := M) .addEvent := by
   | _ => exact fun _ => .fail
 
 theorem addSynchronization : ActsAlike (M := M) .addSynchronization := by
-  intro F K R h hF E σ τ hR vs cx hc
+  intro F K R h hF E σ τ hR vs cx hc alone
   act_cases
   next pair pairs =>
   have hr : M.field τ (F.env E).agent n%"EventsRecord" = F.val (M.field σ E.agent n%"EventsRecord") := h.field _ _ hR
   simp only [Knowledge.clearFor] at hc
+  obtain ⟨alone, there⟩ := Bool.and_eq_true_iff.1 (show (!K.shares pairs && match M.field σ E.agent n%"EventsRecord" with | .record record => !K.shares record | _ => true) = true from alone)
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.addSynchronization, hr]
-  revert hc
+  revert there hc
   cases M.field σ E.agent n%"EventsRecord" with
   | record record =>
     simp only [Filling.val, h.elem pair 0 hR]
+    intro hc there
+    revert hc
     cases M.elem σ pair 0 with
     | none => exact fun _ => .fail
     | some v => cases v with
@@ -724,15 +763,15 @@ theorem addSynchronization : ActsAlike (M := M) .addSynchronization := by
         intro hc
         obtain ⟨hs, he⟩ := Bool.and_eq_true_iff.1 hc
         simp only [Option.map_some, Filling.val, accessOf_eq h hF hR he]
-        exact .ok (h.push pairs (.list pair) (follow_keeps h hF hR hs _))
+        exact .ok (h.push pairs (.list pair) (follow_keeps h hF hR (hF.may there) hs _) (hF.may alone))
       | _ => exact fun _ => .fail
-  | _ => exact fun _ => .fail
+  | _ => exact fun _ _ => .fail
 
 /-! ### Calls -/
 
 /-- Lowering makes calls of four actions, so they have no meaning as a step. The machine stops there, and this says nothing of them. -/
 theorem lowered {a : Action} (ha : Act.run (M := M) a = Act.lowered) : ActsAlike (M := M) a := by
-  rintro F K R h hF E σ τ hR vs cx -
+  rintro F K R h hF E σ τ hR vs cx - alone
   rw [ha]
   exact .fail
 
@@ -740,9 +779,9 @@ end Acts
 
 /-! ## All of them -/
 
-/-- Does an action as the machine does it, when what it looks at is known. -/
+/-- Does an action as the machine does it, when what it looks at is known, and what it changes is alone at its address. -/
 def Knowledge.actClear (K : Knowledge M.toSorts) (a : Action) (E : Env M) (vs : List (Value M)) (σ : M.Store) (cx : List Ref) : Acted M :=
-  match K.clearFor E σ cx a vs with
+  match K.clearFor E σ cx a vs && K.mayChange E σ cx a vs with
   | true => Act.run a E vs σ cx
   | false => .fail unknownFault σ
 
@@ -757,8 +796,8 @@ theorem actClear_alike {a : Action} (ha : ActsAlike (M := M) a) (h : Fills M F R
     AlikeA F R (K.actClear a E vs σ cx) (Act.run a (F.env E) (vs.map F.val) τ (cx.map F.addr)) := by
   unfold Knowledge.actClear
   split
-  · next hk => exact ha h hF hR vs cx hk
-  · next hn => exact .fail fun both => by rw [hF.both both, clearFor_nothing] at hn; cases hn
+  · next hk => obtain ⟨hk, alone⟩ := Bool.and_eq_true_iff.1 hk; exact ha h hF hR vs cx hk alone
+  · next hn => exact .fail fun both => by rw [hF.both both, clearFor_nothing, mayChange_nothing] at hn; cases hn
 
 /-- spec 025 FR2: what an action does with unknowns is what it does with any values in their place. -/
 theorem act_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (a : Action) (vs : List (Value M)) (cx : List Ref) :

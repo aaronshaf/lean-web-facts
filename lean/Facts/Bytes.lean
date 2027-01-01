@@ -33,7 +33,7 @@ theorem elementsAt_eq (h : Fills M F R) (hR : R σ τ) (r : Ref) : ∀ n i : Nat
 
 /-- A new block is a Record, and there is one in both stores or none. -/
 theorem newBlock_cases (h : Fills M F R) (hR : R σ τ) (kind : Name) (args : List (Value M)) :
-    (∃ r ρ ρ', Prim.newBlock kind args σ = .ok (.record r) ρ ∧ Prim.newBlock kind (args.map F.val) τ = .ok (.record (F.addr r)) ρ' ∧ R ρ ρ') ∨
+    (∃ r ρ ρ', Prim.newBlock kind args σ = .ok (.record r) ρ ∧ Prim.newBlock kind (args.map F.val) τ = .ok (.record (F.addr r)) ρ' ∧ R ρ ρ' ∧ F.shared r = false) ∨
       ∃ why ρ, Prim.newBlock kind args σ = .fail why ρ ∧ (F.fails why = true → (Prim.newBlock kind (args.map F.val) τ).FailsWith why (R ρ)) := by
   unfold Prim.newBlock
   split
@@ -41,9 +41,9 @@ theorem newBlock_cases (h : Fills M F R) (hR : R σ τ) (kind : Name) (args : Li
     simp only [List.map_cons, List.map_nil, Filling.val]
     split
     · have hr := h.alloc_ref kind [] hR
-      have hs := h.setElems (M.alloc σ kind []).1 (List.replicate n (Prim.nat 0)) (h.alloc kind [] hR)
+      have hs := h.setElems (M.alloc σ kind []).1 (List.replicate n (Prim.nat 0)) (h.alloc kind [] hR) (h.alloc_alone kind [] hR)
       rw [List.map_replicate] at hs
-      refine .inl ⟨(M.alloc σ kind []).1, _, _, rfl, ?_, hs⟩
+      refine .inl ⟨(M.alloc σ kind []).1, _, _, rfl, ?_, hs, h.alloc_alone kind [] hR⟩
       rw [← hr]; rfl
     · exact .inr ⟨_, _, rfl, fun _ => ⟨rfl, hR⟩⟩
   · exact .inr ⟨_, _, rfl, by intro both; replace both : F.both = true := both; show_failure⟩
@@ -53,19 +53,19 @@ namespace Prims
 theorem newDataBlock : Follows (M := M) Prim.newDataBlock := by
   intro F R h E σ τ hR args hk
   unfold Prim.newDataBlock
-  rcases newBlock_cases h hR n%"Data Block" args with ⟨r, ρ, ρ', h₁, h₂, hR⟩ | ⟨why, ρ, h₁, h₂⟩
+  rcases newBlock_cases h hR n%"Data Block" args with ⟨r, ρ, ρ', h₁, h₂, hR, _⟩ | ⟨why, ρ, h₁, h₂⟩
   · rw [h₁, h₂]; exact .ok (a := Val.record r) hR
   · rw [h₁]; exact .fail h₂
 
 theorem newSharedDataBlock : Follows (M := M) Prim.newSharedDataBlock := by
   intro F R h E σ τ hR args hk
   unfold Prim.newSharedDataBlock
-  rcases newBlock_cases h hR n%"Shared Data Block" args with ⟨r, ρ, ρ', h₁, h₂, hR⟩ | ⟨why, ρ, h₁, h₂⟩
+  rcases newBlock_cases h hR n%"Shared Data Block" args with ⟨r, ρ, ρ', h₁, h₂, hR, alone⟩ | ⟨why, ρ, h₁, h₂⟩
   · rw [h₁, h₂]
     have hr : (M.alloc ρ' n%"List" []).1 = F.addr (M.alloc ρ n%"List" []).1 := h.alloc_ref n%"List" [] hR
     have hl : M.length (M.alloc ρ' n%"List" []).2 (F.addr r) = M.length (M.alloc ρ n%"List" []).2 r := h.length r (h.alloc n%"List" [] hR)
     have hs := h.setField r n%"Writes" (.list (M.alloc ρ n%"List" []).1)
-      (h.setElems (M.alloc ρ n%"List" []).1 (List.replicate (M.length (M.alloc ρ n%"List" []).2 r) (.rest [])) (h.alloc n%"List" [] hR))
+      (h.setElems (M.alloc ρ n%"List" []).1 (List.replicate (M.length (M.alloc ρ n%"List" []).2 r) (.rest [])) (h.alloc n%"List" [] hR) (h.alloc_alone n%"List" [] hR)) alone
     rw [List.map_replicate] at hs
     show Alike F R F.val (.ok (.record r) _) (.ok (.record (F.addr r)) (M.setField (M.setElems (M.alloc ρ' n%"List" []).2 (M.alloc ρ' n%"List" []).1
       (List.replicate (M.length (M.alloc ρ' n%"List" []).2 (F.addr r)) (.rest []))) (F.addr r) n%"Writes" (.list (M.alloc ρ' n%"List" []).1)))

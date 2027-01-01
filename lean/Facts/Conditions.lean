@@ -445,34 +445,45 @@ def isObjectAt (o : Ref) : Value M → Bool
   | .obj r => Nat.beq r o
   | _ => false
 
+/-- Whether the object that a value is isn't another one that can be at the same address as this one (`Filling.shared`). -/
+def Knowledge.tellsObject (K : Knowledge M.toSorts) (o : Ref) : Value M → Bool
+  | .obj r => K.tells r o
+  | _ => true
+
+/-- The same of a Record. -/
+def Knowledge.tellsRecord (K : Knowledge M.toSorts) (e : Ref) : Value M → Bool
+  | .record r => K.tells r e
+  | _ => true
+
 /-- Whether a value is the Record at an address. -/
 def isRecordAt (e : Ref) : Value M → Bool
   | .record r => Nat.beq r e
   | _ => false
 
-theorem isObjectAt_eq (hF : F.Knows K) (o : Ref) {v : Value M} (hk : K.hasKind v = true) : isObjectAt (F.addr o) (F.val v) = isObjectAt o v := by
+theorem isObjectAt_eq (hF : F.Knows K) (o : Ref) {v : Value M} (hk : K.hasKind v = true) (ht : K.tellsObject o v = true) : isObjectAt (F.addr o) (F.val v) = isObjectAt o v := by
   cases v with
-  | obj r => exact F.beq_addr r o
+  | obj r => exact hF.beq_addr ht
   | sym r => rcases hF.cases hk with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
   | real x => by_real (hF.hides (not_hidden hk))
   | _ => rfl
 
-theorem isRecordAt_eq (hF : F.Knows K) (e : Ref) {v : Value M} (hk : K.isHidden v = false) : isRecordAt (F.addr e) (F.val v) = isRecordAt e v := by
+theorem isRecordAt_eq (hF : F.Knows K) (e : Ref) {v : Value M} (hk : K.isHidden v = false) (ht : K.tellsRecord e v = true) : isRecordAt (F.addr e) (F.val v) = isRecordAt e v := by
   cases v with
-  | record r => exact F.beq_addr r e
+  | record r => exact hF.beq_addr ht
   | sym r => by_unknown
   | real x => by_real (hF.hides hk)
   | _ => rfl
 
-/-- Whether it is known, of each call that joins the elements of an object, which object that is. -/
-def Knowledge.knowsJoined (K : Knowledge M.toSorts) (P : Machine.Program) (fs : List (Frame M.toSorts)) : Bool :=
-  fs.all fun f => K.knowsSays P n%"%Array.prototype.join%" n%"O" f && K.knowsSays P n%"%Array.prototype.toLocaleString%" n%"array" f
+/-- Whether it is known, of each call that joins the elements of an object, whether it is the one at `o`. -/
+def Knowledge.knowsJoined (K : Knowledge M.toSorts) (P : Machine.Program) (o : Ref) (fs : List (Frame M.toSorts)) : Bool :=
+  fs.all fun f => (K.knowsSays P n%"%Array.prototype.join%" n%"O" f && K.knowsSays P n%"%Array.prototype.toLocaleString%" n%"array" f) &&
+    (K.tellsObject o (aliasOf P n%"O" f) && K.tellsObject o (aliasOf P n%"array" f))
 
 theorem any_eq {α : Type} {f g : α → Bool} : ∀ {l : List α}, (∀ a ∈ l, f a = g a) → l.any f = l.any g
   | [], _ => rfl
   | a :: l, h => by simp only [List.any_cons, h a (.head _), any_eq fun b hb => h b (.tail _ hb)]
 
-theorem isBeingJoined_eq (hF : F.Knows K) {P : Machine.Program} (o : Ref) {fs : List (Frame M.toSorts)} (hk : K.knowsJoined P fs = true) :
+theorem isBeingJoined_eq (hF : F.Knows K) {P : Machine.Program} (o : Ref) {fs : List (Frame M.toSorts)} (hk : K.knowsJoined P o fs = true) :
     isBeingJoined P (F.addr o) (fs.map F.frame) = isBeingJoined P o fs := by
   have of (o : Ref) (fs : List (Frame M.toSorts)) : isBeingJoined P o fs = fs.any fun f => match f with
       | .alg id .. => match Nat.beq id n%"%Array.prototype.join%", Nat.beq id n%"%Array.prototype.toLocaleString%" with
@@ -488,7 +499,9 @@ theorem isBeingJoined_eq (hF : F.Knows K) {P : Machine.Program} (o : Ref) {fs : 
     | alg id pc L d => simp only; cases Nat.beq id n%"%Array.prototype.join%" <;> cases Nat.beq id n%"%Array.prototype.toLocaleString%" <;> rfl
   rw [of, of, List.any_map]
   refine any_eq fun f hf => ?_
-  have hk := Bool.and_eq_true_iff.1 (List.all_eq_true.1 hk f hf)
+  obtain ⟨hk, ht⟩ := Bool.and_eq_true_iff.1 (List.all_eq_true.1 hk f hf)
+  have hk := Bool.and_eq_true_iff.1 hk
+  have ht := Bool.and_eq_true_iff.1 ht
   simp only [Function.comp, aliasOf_frame]
   cases f with
   | resumed c d => rfl
@@ -497,9 +510,9 @@ theorem isBeingJoined_eq (hF : F.Knows K) {P : Machine.Program} (o : Ref) {fs : 
     simp only [Filling.frame]
     revert hk
     cases Nat.beq id n%"%Array.prototype.join%" with
-    | true => exact fun hk => isObjectAt_eq hF o hk.1
+    | true => exact fun hk => isObjectAt_eq hF o hk.1 ht.1
     | false => cases Nat.beq id n%"%Array.prototype.toLocaleString%" with
-      | true => exact fun hk => isObjectAt_eq hF o hk.2
+      | true => exact fun hk => isObjectAt_eq hF o hk.2 ht.2
       | false => exact fun _ => rfl
 
 /-! ## The predicates of the text -/
@@ -516,7 +529,9 @@ def Knowledge.knowsRows (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) (by
 
 /-- Whether no unknown is in what a predicate looks at beside its arguments: in the store, in a table, or in what the implementation answers. -/
 def Knowledge.clearBehind (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) : Pred → List (Value M) → Bool
-  | .hasDuplicates, .list r :: _ => K.clears (M.elems σ r)
+  | .hasDuplicates, .list r :: _ => K.clears (M.elems σ r) && K.allAlone (M.elems σ r)
+  | .sameNode, [v, w] => K.tellsApart v w
+  | .isWithin, [.node t _, .node t' _] => K.tells t t'
   | .isInTable, .enum table :: v :: more => match E.prog.tables.find? table with
     | some rows => K.knowsRows E σ (!more.isEmpty) v rows
     | none => true
@@ -530,8 +545,8 @@ def Knowledge.clearBehind (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) :
   | .hasNoFields, [.record d] => K.knowsAsked σ d
   | .hasFieldNamed, [.record r, n] => K.knowsNamed σ r n
   | .isDirectEval, [] => K.knowsDirect E.prog E.callers
-  | .isBeingJoined, [.obj _] => K.knowsJoined E.prog E.callers
-  | .isForCatchClause, [.record _] => E.callers.all fun f => !K.isHidden (aliasOf E.prog n%"catchEnv" f)
+  | .isBeingJoined, [.obj o] => K.knowsJoined E.prog o E.callers
+  | .isForCatchClause, [.record e] => E.callers.all fun f => !K.isHidden (aliasOf E.prog n%"catchEnv" f) && K.tellsRecord e (aliasOf E.prog n%"catchEnv" f)
   | .isIntrinsicName, [.str _] => K.knowsIntrinsics E σ
   | .keepsPrefix, [.obj f] => !K.isHidden (M.field σ f n%"Behaviour")
   | .isUninitialized, vs | .isMutable, vs | .isStrictBinding, vs | .isDeletable, vs | .isIndirect, vs | .hasBinding, vs => K.saysBinding vs
@@ -566,20 +581,21 @@ def Knowledge.asks (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) (p : Pre
   | true => predicate E σ p vs
   | false => orRefuse (K.asksUnknown σ p vs).toOption
 
-theorem anySame_eq (hF : F.Knows K) (b : Bool) {v : Value M} (hv : K.clear v = true) : ∀ {vs : List (Value M)}, K.clears vs = true →
+theorem anySame_eq (hF : F.Knows K) (b : Bool) {v : Value M} (hv : K.clear v = true) (ha : K.alone v = true) : ∀ {vs : List (Value M)}, K.clears vs = true →
     (vs.map F.val).any (sameIn b (F.val v)) = vs.any (sameIn b v)
   | [], _ => rfl
   | w :: ws, h => by
     have h := K.clears_cons h
-    simp only [List.map_cons, List.any_cons, sameIn_eq hF b v w hv h.1, anySame_eq hF b hv h.2]
+    simp only [List.map_cons, List.any_cons, sameIn_eq hF b v w hv h.1 (tellsApart_of_alone ha w), anySame_eq hF b hv ha h.2]
 
-theorem hasDuplicatesByValue_eq (hF : F.Knows K) : ∀ {vs : List (Value M)}, K.clears vs = true →
+theorem hasDuplicatesByValue_eq (hF : F.Knows K) : ∀ {vs : List (Value M)}, K.clears vs = true → K.allAlone vs = true →
     hasDuplicates isSameByValue (vs.map F.val) = hasDuplicates isSameByValue vs
-  | [], _ => rfl
-  | v :: vs, h => by
+  | [], _, _ => rfl
+  | v :: vs, h, ha => by
     have h := K.clears_cons h
-    have this : (vs.map F.val).any (isSameByValue (F.val v)) = vs.any (isSameByValue v) := anySame_eq hF true h.1 h.2
-    simp only [List.map_cons, hasDuplicates, hasDuplicatesByValue_eq hF h.2, this]
+    have ha := K.allAlone_cons ha
+    have this : (vs.map F.val).any (isSameByValue (F.val v)) = vs.any (isSameByValue v) := anySame_eq hF true h.1 ha.1 h.2
+    simp only [List.map_cons, hasDuplicates, hasDuplicatesByValue_eq hF h.2 ha.2, this]
 
 theorem isInRows_same (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {byValue : Bool} {v : Value M} : ∀ {rows : List (Lit × Lit)},
     K.knowsRows E σ byValue v rows = true → SameAnswer F (Prim.isInRows E (sameIn byValue v) σ rows) (Prim.isInRows (F.env E) (sameIn byValue (F.val v)) τ rows)
@@ -618,13 +634,13 @@ theorem isIntegerIndex (hF : F.Knows K) (hc : K.clears vs = true) : AsksAlike F 
   | real x => rw [List.map_cons, hF.real (hF.clear_real (K.clears_cons hc).1)]; exact .of_eq rfl
   | _ => exact .of_eq rfl
 
-theorem sameNode (hF : F.Knows K) (hc : K.clears vs = true) : AsksAlike F E σ τ .sameNode vs := by
+theorem sameNode (hF : F.Knows K) (hc : K.clears vs = true) (hs : K.clearBehind E σ .sameNode vs = true) : AsksAlike F E σ τ .sameNode vs := by
   by_arguments
-  next v w => exact .of_eq (congrArg Except.ok (isSame_eq hF v w (K.clears_cons hc).1 (K.clears_cons (K.clears_cons hc).2).1))
+  next v w => exact .of_eq (congrArg Except.ok (isSame_eq hF v w (K.clears_cons hc).1 (K.clears_cons (K.clears_cons hc).2).1 hs))
 
-theorem isWithin : AsksAlike F E σ τ .isWithin vs := by
+theorem isWithin (hF : F.Knows K) (hs : K.clearBehind E σ .isWithin vs = true) : AsksAlike F E σ τ .isWithin vs := by
   by_arguments
-  next t n t' m => exact .of_eq (congrArg (fun b => Except.ok (b && n.isWithin m)) (F.beq_addr t t'))
+  next t n t' m => exact .of_eq (congrArg (fun b => Except.ok (b && n.isWithin m)) (hF.beq_addr hs))
 
 theorem contextStackEmpty : AsksAlike F E σ τ .contextStackEmpty vs := by
   by_arguments
@@ -654,7 +670,9 @@ theorem isForCatchClause (hF : F.Knows K) (hs : K.clearBehind E σ .isForCatchCl
   rw [List.any_map]
   refine any_eq fun f hf => ?_
   simp only [Function.comp, aliasOf_frame]
-  exact isRecordAt_eq hF r (by simpa only [Bool.not_eq_true'] using List.all_eq_true.1 (show (E.callers.all fun f => !K.isHidden (aliasOf E.prog n%"catchEnv" f)) = true from hs) f hf)
+  have said := List.all_eq_true.1 (show (E.callers.all fun f => !K.isHidden (aliasOf E.prog n%"catchEnv" f) && K.tellsRecord r (aliasOf E.prog n%"catchEnv" f)) = true from hs) f hf
+  obtain ⟨hh, ht⟩ := Bool.and_eq_true_iff.1 said
+  exact isRecordAt_eq hF r (by simpa only [Bool.not_eq_true'] using hh) ht
 
 /-! ### By the store -/
 
@@ -783,11 +801,13 @@ theorem hasDuplicates (hc : K.clearBehind E σ .hasDuplicates vs = true) : AsksA
   next r =>
     refine .of_eq ?_
     show Except.ok (Machine.hasDuplicates isSame (M.elems τ (F.addr r))) = Except.ok (Machine.hasDuplicates isSame (M.elems σ r))
-    rw [h.elems r hR, hasDuplicates_eq hF hc]
+    obtain ⟨hc, ha⟩ := Bool.and_eq_true_iff.1 hc
+    rw [h.elems r hR, hasDuplicates_eq hF hc ha]
   next r _ _ =>
     refine .of_eq ?_
     show Except.ok (Machine.hasDuplicates isSameByValue (M.elems τ (F.addr r))) = Except.ok (Machine.hasDuplicates isSameByValue (M.elems σ r))
-    rw [h.elems r hR, hasDuplicatesByValue_eq hF hc]
+    obtain ⟨hc, ha⟩ := Bool.and_eq_true_iff.1 hc
+    rw [h.elems r hR, hasDuplicatesByValue_eq hF hc ha]
 
 theorem hasNoFields (hs : K.clearBehind E σ .hasNoFields vs = true) : AsksAlike F E σ τ .hasNoFields vs := by
   by_arguments
@@ -998,10 +1018,18 @@ theorem knowsRows_nothing (byValue : Bool) (v : Value M) : ∀ rows : List (Lit 
       | true => rfl
       | false => exact knowsRows_nothing byValue v rows
 
+theorem tellsObject_nothing (o : Ref) (v : Value M) : (Knowledge.nothing : Knowledge M.toSorts).tellsObject o v = true := by
+  unfold Knowledge.tellsObject; split <;> first | exact tells_nothing _ _ | rfl
+
+theorem tellsRecord_nothing (e : Ref) (v : Value M) : (Knowledge.nothing : Knowledge M.toSorts).tellsRecord e v = true := by
+  unfold Knowledge.tellsRecord; split <;> first | exact tells_nothing _ _ | rfl
+
 theorem clearBehind_nothing (p : Pred) (vs : List (Value M)) : (Knowledge.nothing : Knowledge M.toSorts).clearBehind E σ p vs = true := by
   unfold Knowledge.clearBehind
   split
-  · exact clears_none _
+  · rw [clears_none, allAlone_nothing]; rfl
+  · exact tellsApart_nothing _ _
+  · exact tells_nothing _ _
   · split <;> first | exact knowsRows_nothing E σ _ _ _ | rfl
   · rw [clearElems_nothing, clearElems_nothing]; rfl
   · split <;> first | exact clear_none _ | rfl
@@ -1012,8 +1040,8 @@ theorem clearBehind_nothing (p : Pred) (vs : List (Value M)) : (Knowledge.nothin
     split
     · split <;> first | exact knowsSays_nothing _ _ _ _ | rfl
     · rfl
-  · exact List.all_eq_true.2 fun _ _ => by rw [knowsSays_nothing, knowsSays_nothing]; rfl
-  · exact List.all_eq_true.2 fun _ _ => by rw [isHidden_none]; rfl
+  · exact List.all_eq_true.2 fun _ _ => by rw [knowsSays_nothing, knowsSays_nothing, tellsObject_nothing, tellsObject_nothing]; rfl
+  · exact List.all_eq_true.2 fun _ _ => by rw [isHidden_none, tellsRecord_nothing]; rfl
   · exact knowsIntrinsics_nothing E σ
   · rw [isHidden_none]; rfl
   all_goals first
@@ -1046,8 +1074,8 @@ theorem Knowledge.asks_same (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (p
   -- turned into code by lowering
   | isReservedWord | hasDuplicateProto | duplicatesAreFunctions | hasPrivateNameConflict | areReplaceable | isInCriticalSection => by_arguments
   | isIntegerIndex => exact Preds.isIntegerIndex vs hF hc
-  | sameNode => exact Preds.sameNode vs hF hc
-  | isWithin => exact Preds.isWithin vs
+  | sameNode => exact Preds.sameNode vs hF hc hs
+  | isWithin => exact Preds.isWithin vs hF hs
   | contextStackEmpty => exact Preds.contextStackEmpty vs
   | isForParseJSON => exact Preds.isForParseJSON vs
   | isSortingTypedArray => exact Preds.isSortingTypedArray vs

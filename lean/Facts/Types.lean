@@ -385,8 +385,9 @@ theorem of_clear {v : Value M} (hv : K.clear v = true) : K.of v = none := by
     | exact Option.isNone_iff_eq_none.1 hv
     | exact congrArg OfMark.shape (eq_of_beq hv)
 
-theorem isSameByValue_eq (hF : F.Knows K) (v w : Value M) (hv : K.clear v = true) (hw : K.clear w = true) : isSameByValue (F.val v) (F.val w) = isSameByValue v w := by
-  have hs := isSame_eq hF v w hv hw
+theorem isSameByValue_eq (hF : F.Knows K) (v w : Value M) (hv : K.clear v = true) (hw : K.clear w = true) (ha : K.tellsApart v w = true) :
+    isSameByValue (F.val v) (F.val w) = isSameByValue v w := by
+  have hs := isSame_eq hF v w hv hw ha
   have hq := fun r (h : K.clear (.sym r : Value M) = true) => hF.sym (hF.clear_sym h)
   have hx := fun x (h : K.clear (.real x : Value M) = true) => hF.real (hF.clear_real h)
   cases v <;> cases w <;> first
@@ -401,10 +402,11 @@ theorem isSameByValue_eq (hF : F.Knows K) (v w : Value M) (hv : K.clear v = true
     | (rw [hx _ hv] at hs ⊢; exact hs)
     | (rw [hx _ hw] at hs ⊢; exact hs)
 
-theorem sameIn_eq (hF : F.Knows K) (b : Bool) (v w : Value M) (hv : K.clear v = true) (hw : K.clear w = true) : sameIn b (F.val v) (F.val w) = sameIn b v w := by
+theorem sameIn_eq (hF : F.Knows K) (b : Bool) (v w : Value M) (hv : K.clear v = true) (hw : K.clear w = true) (ha : K.tellsApart v w = true) :
+    sameIn b (F.val v) (F.val w) = sameIn b v w := by
   cases b
-  · exact isSame_eq hF v w hv hw
-  · exact isSameByValue_eq hF v w hv hw
+  · exact isSame_eq hF v w hv hw ha
+  · exact isSameByValue_eq hF v w hv hw ha
 
 /-- By value makes a difference only where a mathematical value is. -/
 theorem isSameByValue_other {v w : Value M} (hv : isMathematical v = false) (hw : isMathematical w = false) : isSameByValue v w = isSame v w := by
@@ -417,7 +419,7 @@ theorem isSameByValue_other {v w : Value M} (hv : isMathematical v = false) (hw 
 
 /-- Whether two values are the same, by value if `byValue`, when that is so whatever the unknowns are. An unknown Number can have any mathematical value. -/
 def Knowledge.sameIn (K : Knowledge M.toSorts) (byValue : Bool) (v w : Value M) : Option Bool :=
-  match K.clear v && K.clear w, byValue && (isMathematical v || isMathematical w) with
+  match K.clear v && K.clear w && K.tellsApart v w, byValue && (isMathematical v || isMathematical w) with
   | true, _ => some (Machine.sameIn byValue v w)
   | false, false => K.same v w
   | false, true => none
@@ -426,7 +428,7 @@ theorem Knowledge.sameIn_sound (hF : F.Knows K) {byValue : Bool} {v w : Value M}
     Machine.sameIn byValue (F.val v) (F.val w) = b := by
   unfold Knowledge.sameIn at h
   split at h
-  · next hc => rw [Bool.and_eq_true] at hc; cases h; exact sameIn_eq hF byValue v w hc.1 hc.2
+  · next hc => rw [Bool.and_eq_true, Bool.and_eq_true] at hc; cases h; exact sameIn_eq hF byValue v w hc.1.1 hc.1.2 hc.2
   · next hm =>
     cases byValue with
     | false => exact Knowledge.same_sound hF h
@@ -784,7 +786,7 @@ theorem Knowledge.isA_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {t
 /-! ## Where nothing is unknown, each question has its answer -/
 
 theorem sameIn_nothing (byValue : Bool) (v w : Value M) : (Knowledge.nothing : Knowledge M.toSorts).sameIn byValue v w = some (sameIn byValue v w) := by
-  simp only [Knowledge.sameIn, clear_none, Bool.and_self]
+  simp only [Knowledge.sameIn, clear_none, tellsApart_nothing, Bool.and_self]
 
 theorem amongIn_nothing (byValue : Bool) (v : Value M) : ∀ ws : List (Value M), ((Knowledge.nothing : Knowledge M.toSorts).amongIn byValue v ws).isSome = true
   | [] => rfl

@@ -80,7 +80,10 @@ theorem isNamed_none {S : Sorts} {names : S.Str → Bool} (h : ∀ s, names s = 
 that a program can get from outside, and what a property or a variable can have. `marks` says it of the marks, which can be anything that is there. -/
 structure Filling (S : Sorts) where
   addr : Ref → Ref
-  addr_inj : ∀ {a b}, addr a = addr b → a = b
+  /-- The cells that can be at one address with others: several here are one there. Nobody changes such a cell, and a step that compares two of them is refused. Every other cell is alone
+  at its address. -/
+  shared : Ref → Bool := fun _ => false
+  addr_inj : ∀ {a b}, addr a = addr b → a = b ∨ (shared a = true ∧ shared b = true)
   unknown : Ref → Option (LanguageValue S)
   marks : Nat → Option (Thing S) := fun _ => none
   /-- The names of which the store with unknowns says nothing, for the cell at each address: the real one can have a property or a binding with such a name, or none, whatever the store
@@ -88,7 +91,7 @@ structure Filling (S : Sorts) where
   unsaid : Ref → S.Str → Bool := fun _ _ => false
   /-- Whether both runs have to fail alike, too, whatever the reason is. That can only be asked where nothing is an unknown, and then it holds (`Facts.Relate.step_related`). -/
   both : Bool := false
-  pure : both = true → (∀ r, unknown r = none) ∧ (∀ r, marks r = none) ∧ ∀ r s, unsaid r s = false := by exact nofun
+  pure : both = true → (∀ r, unknown r = none) ∧ (∀ r, marks r = none) ∧ (∀ r s, unsaid r s = false) ∧ ∀ r, shared r = false := by exact nofun
 
 namespace Filling
 
@@ -97,6 +100,7 @@ variable (F : Filling S)
 /-- The same filling, where nothing is said of some more names. -/
 def silent (names : Ref → S.Str → Bool) : Filling S where
   addr := F.addr
+  shared := F.shared
   addr_inj := F.addr_inj
   unknown := F.unknown
   marks := F.marks
@@ -111,11 +115,12 @@ def isUnknown : Val S → Bool
   | .real x => (F.behind x).isSome
   | _ => false
 
-/-- Nothing is an unknown, and the store says everything: the cells are at other addresses, and that is all. -/
+/-- Nothing is an unknown, the store says everything, and each cell is alone at its address: the cells are at other addresses, and that is all. -/
 structure Pure : Prop where
   unknown : ∀ r, F.unknown r = none
   marks : ∀ r, F.marks r = none
   unsaid : ∀ r s, F.unsaid r s = false
+  shared : ∀ r, F.shared r = false
 
 mutual
 /-- A value with its unknowns filled in. -/
@@ -293,14 +298,28 @@ def fields (fs : List (Name × Val S)) : List (Name × Val S) := fs.map fun p =>
 
 /-! ## What stays as it is -/
 
-theorem key_inj {a b : Key S} (h : F.key a = F.key b) : a = b := by
+/-- A cell that is alone is at another address than any other one. -/
+theorem addr_alone {a b : Ref} (alone : F.shared b = false) (h : F.addr a = F.addr b) : a = b :=
+  (F.addr_inj h).resolve_right fun both => by rw [alone] at both; cases both.2
+
+/-- Whether a property key is a Symbol that can be at one address with others. -/
+def sharesKey : Key S → Bool
+  | .str _ => false
+  | .sym r => F.shared r
+
+theorem key_inj {a b : Key S} (alone : F.sharesKey b = false) (h : F.key a = F.key b) : a = b := by
   cases a <;> cases b <;> simp only [key, Key.str.injEq, Key.sym.injEq, reduceCtorEq] at h
   · rw [h]
-  · rw [F.addr_inj h]
+  · rw [F.addr_alone alone h]
 
-theorem beq_addr (a b : Ref) : Nat.beq (F.addr a) (F.addr b) = Nat.beq a b := by
+/-- Two addresses are the same there when they are here, unless both can be shared. -/
+theorem beq_addr {a b : Ref} (h : a = b ∨ F.shared a = false ∨ F.shared b = false) : Nat.beq (F.addr a) (F.addr b) = Nat.beq a b := by
   rw [Bool.eq_iff_iff, Nat.beq_eq, Nat.beq_eq]
-  exact ⟨F.addr_inj, congrArg _⟩
+  refine ⟨fun e => ?_, congrArg _⟩
+  rcases h with h | h | h
+  · exact h
+  · exact (F.addr_alone h e.symm).symm
+  · exact F.addr_alone h e
 
 theorem val_absent_iff (v : Val S) : F.val v = .absent ↔ v = .absent := by
   constructor

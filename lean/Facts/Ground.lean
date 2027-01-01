@@ -90,6 +90,7 @@ namespace Exact
 open EcmaEngine
 
 theorem CellFilled.same (r : Ref) (c : Cell) : CellFilled .same r c c where
+  keys p _ := by cases p.1 <;> rfl
   kind := rfl
   fields := ((List.map_congr_left fun p _ => by rw [Filling.same_val]; rfl).trans (List.map_id _)).symm
   elems := (Filling.same_map _).symm
@@ -99,6 +100,7 @@ theorem CellFilled.same (r : Ref) (c : Cell) : CellFilled .same r c c where
 
 theorem Filled.same (σ : Store) : Filled .same σ σ where
   next _ := rfl
+  alone _ := rfl
   cells r := by
     show AtFilled _ r (σ.cell? r) (σ.cell? r)
     cases σ.cell? r with
@@ -124,6 +126,7 @@ theorem allBut_knows {M : Model} (names : Ref → Option (M.Str → Bool)) : (Fi
   has _ _ h := by cases h
   made _ _ _ _ h := by cases h
   marks _ := rfl
+  shared r h := by cases h
   unsaid r s h := by
     have h : isAmongNames names r s = true := h
     unfold isAmongNames at h
@@ -204,7 +207,7 @@ theorem within (G : Ground) (K : Knowledge sorts) : withinStore K G.store.size G
 def itself (G : Ground) : G.Place where
   store := G.store
   filling := .same
-  pure := ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl⟩
+  pure := ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
   filled := .same G.store
   number r := r
   number_addr _ _ := rfl
@@ -216,7 +219,7 @@ def placed (G : Ground) (t : Table) (τ : Store) : Option G.Place :=
       some {
         store := τ
         filling := t.filling τ.size h fun _ => none
-        pure := ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl⟩
+        pure := ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
         filled := storeFits_spec h'.1 h h'.2
         number := fun s => t.back[s]?.getD G.store.size
         number_addr := fun r hr => by
@@ -244,7 +247,7 @@ theorem addr_inj {t : Table} {size : Nat} (h : t.goesBack (size - P.store.size) 
     rw [e] at h
     exact Nat.not_lt.2 (Nat.le_add_right P.store.size k) h
   by_cases ha : a < G.store.size <;> by_cases hb : b < G.store.size
-  · rw [P.addr_ground t size ha, P.addr_ground t size hb] at e; exact P.filling.addr_inj e
+  · rw [P.addr_ground t size ha, P.addr_ground t size hb] at e; exact P.filling.addr_alone (P.pure.shared b) e
   · obtain ⟨k, rfl⟩ : ∃ k, b = G.store.size + k := ⟨b - G.store.size, by omega⟩
     rw [P.addr_ground t size ha, P.addr_own] at e
     exact (apart ha e).elim
@@ -260,7 +263,7 @@ theorem addr_inj {t : Table} {size : Nat} (h : t.goesBack (size - P.store.size) 
 def fill (t : Table) (size : Nat) (h : t.goesBack (size - P.store.size) = true) (unknown : Ref → Option (LanguageValue sorts))
     (marks : Nat → Option (Thing sorts) := fun _ => none) (unsaid : Ref → Text → Bool := fun _ _ => false) : Filling sorts where
   addr := P.addr t size
-  addr_inj := P.addr_inj h
+  addr_inj e := .inl (P.addr_inj h e)
   unknown := unknown
   marks := marks
   unsaid := unsaid
@@ -281,12 +284,13 @@ theorem fits_sound {P : G.Place} {t : Table} {b τ : Store} {u : Ref → Option 
     show P.addr t τ.size (b.size + k) = τ.size + k
     have e := (Table.addr_after (t := t) (size := τ.size - P.store.size) (r := t.to.size + k) (Array.getElem?_eq_none_iff.2 (by omega))).2
     rw [hs, Nat.add_assoc, P.addr_own, e]; omega
+  have alone : ∀ r, (P.fill t τ.size h u m n).shared r = false := fun _ => rfl
   have same : Agree (Knowledge.nothing (S := sorts)) G.store.size P.filling (P.fill t τ.size h u m n) := by
     have at_ (r : Nat) (hr : r < G.store.size) : P.filling.addr r = (P.fill t τ.size h u m n).addr r := (P.addr_ground t τ.size hr).symm
-    refine ⟨at_, fun r hr => ?_, fun r h => (by cases h), fun r s h => (by rw [P.pure.unsaid] at h; cases h)⟩
+    refine ⟨at_, fun r hr => ?_, fun r h => (by cases h), fun r s h => by rw [P.pure.unsaid] at h; cases h⟩
     have hr : r < G.store.size := hr.resolve_left Bool.noConfusion
     rw [P.filling.val_sym (P.pure.unknown r), (P.fill t τ.size h u m n).val_sym (r := r) (hu r hr), at_ r hr]
-  refine ⟨next, fun (r : Nat) => ?_⟩
+  refine ⟨next, fun _ => alone _, fun (r : Nat) => ?_⟩
   by_cases hr : r < b.size
   · by_cases hg : r < G.store.size
     · rcases old r hg with e | h'
@@ -300,12 +304,12 @@ theorem fits_sound {P : G.Place} {t : Table} {b τ : Store} {u : Ref → Option 
           | some c =>
             intro hc
             cases hd : P.store.cell? (P.filling.addr r) <;> rw [hd] at hc <;> cases hc
-            next hc => exact .some (hc.agree same (withinStore_spec G.closed hσ))
+            next hc => exact .some (hc.agree same (fun p _ => by cases p.1 <;> rfl) (withinStore_spec G.closed hσ))
         · rw [P.number_addr r hg] at h'
           simp only [show Nat.blt r G.store.size = true from Nat.blt_eq ▸ hg, Bool.not_true, Bool.false_or] at h'
-          exact atFits_spec h'
-      · exact atFits_spec h'
-    · exact atFits_spec (new r (Nat.le_of_not_lt hg) hr)
+          exact atFits_spec alone h'
+      · exact atFits_spec alone h'
+    · exact atFits_spec alone (new r (Nat.le_of_not_lt hg) hr)
   · obtain ⟨k, rfl⟩ : ∃ k, r = b.size + k := ⟨r - b.size, by omega⟩
     rw [next, show b.cell? (b.size + k) = none from Memory.get?_none _ (Nat.le_add_right _ _),
       show τ.cell? (τ.size + k) = none from Memory.get?_none _ (Nat.le_add_right _ _)]
