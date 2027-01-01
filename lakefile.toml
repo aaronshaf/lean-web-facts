@@ -1,0 +1,25 @@
+# What holds in every run of a JavaScript program, proved on lean-web's machine (specs/).
+# lean-web is the only dependency; lake-manifest.json pins its commit.
+name = "lean-web-facts"
+defaultTargets = ["Facts", "Example"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+
+[[require]]
+name = "lean-web"
+git = "https://github.com/vjeux/lean-web"
+rev = "ec6bd7bffaf794a9cc1e0c697d147f6fa2e11df0"
+
+# The library: every module of lean/Facts.
+[[lean_lib]]
+name = "Facts"
+srcDir = "lean"
+globs = ["Facts.+"]
+
+# The examples of the README, so that the build checks them.
+[[lean_lib]]
+name = "Example"
+srcDir = "lean"
+globs = ["Example.+"]
