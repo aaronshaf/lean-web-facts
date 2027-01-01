@@ -91,6 +91,19 @@ theorem eval_integral {how : Name} {q : Rat} {n : Int} (hi : local? L i = .num x
   rw [eval_prim (evalArgs_two (v := .enum how) rfl (eval_var hi nofun))]
   exact hn x (by rw [M.laws.numMath_eq, hx]; exact Math.rat?_ofRat q)
 
+/-- "the Number value for the square root of ℝ(_x_)" -/
+theorem eval_root {q : Rat} (hi : local? L i = .num x) (hx : M.numView x = .real q) (pos : 0 ≤ q) :
+    eval E L (.prim .toNumber [.prim .realFunction [.lit (.enum n%"square root"), .prim .toMath [.var i]]]) σ = .ok (.num (M.numSqrt x)) σ := by
+  have number : M.numOf (Math.ofRat q) = x := eq_of_view (view_finite (Math.rat?_ofRat q) (M.laws.numView_finite x q hx)) hx
+  have math : eval E L (.prim .toMath [.var i]) σ = .ok (.math (Math.ofRat q)) σ := eval_math (eval_var hi nofun) (by rw [M.laws.numMath_eq, hx])
+  have inner : eval E L (.prim .realFunction [.lit (.enum n%"square root"), .prim .toMath [.var i]]) σ = .ok (.real (.apply n%"square root" (.rational q))) σ := by
+    rw [eval_prim (evalArgs_two (v := .enum n%"square root") rfl math)]
+    show (match ((Math.ofRat q).rat?.map RealTerm.rational) with | some x => Prim.pure (.real (.apply _ x)) σ | none => Prim.badArgs σ) = _
+    rw [Math.rat?_ofRat]; rfl
+  rw [eval_prim (evalArgs_one inner rfl)]
+  show (match Nat.beq n%"square root" n%"square root", decide (0 ≤ q) with | true, true => Prim.pure (.num (M.numSqrt (M.numOf (Math.ofRat q)))) σ | _, _ => Prim.badArgs σ) = _
+  rw [number, decide_eq_true pos]; rfl
+
 end
 
 /-! ## The integers that are close -/
@@ -294,6 +307,39 @@ theorem abs_steps (x : M.Number) : EndsIn P H cx ag σ n%"%Math.abs%" [this, new
     fun h => .ret (at_ 10) (v := .normal (.num x)) (fun E _ => rfl) ⟨value ?_, rfl⟩
   · rw [show v.isNeg = true by cases v <;> simp_all [isBelow, NumberView.isNeg]]
   · rw [show v.isNeg = false by cases v <;> simp_all [isBelow, NumberView.isNeg]]
+
+/-- Math.sqrt (§21.3.2.32) -/
+theorem sqrt_steps (x : M.Number) : EndsIn P H cx ag σ n%"%Math.sqrt%" [this, new, .num x] fun v σ' => v = .normal (.num (rootOf x)) ∧ σ' = σ := by
+  have at_ := has.fetch (a := n%"%Math.sqrt%") (by decide)
+  refine ⟨_, has.others n%"%Math.sqrt%" (by decide), rfl, rfl, .gives (at_ 0) (vs := [.num x]) (fun E _ => rfl) (number has.numbers) fun v σ₁ ⟨e, k⟩ => ?_⟩
+  subst e; subst k
+  refine .unwrap (at_ 1) rfl ?_
+  generalize hx : M.numView x = v
+  have itself (h : rootOf x = x) : (.normal (.num x) : Value M) = .normal (.num (rootOf x)) := by rw [h]
+  refine .branch (at_ 2) (b := decide (v = .nan) || v.isZero || decide (v = .posInf)) (fun E _ => ?_) (fun h => .ret (at_ 3) (v := .normal (.num x)) (fun E _ => rfl) ⟨itself ?_, rfl⟩) fun h₀ => ?_
+  · show aboutAll firstIsAmong (.ok [.num x, .num M.numNaN, .num (M.numOf (.int 0)), .num M.numNegZero, .num (M.numOf .posInf)] σ₁) = _
+    have same (y : M.Number) : isSame (.num x : Value M) (.num y) = M.numIs x y := rfl
+    show Res.ok (isAmong (.num x) [.num M.numNaN, .num (M.numOf (.int 0)), .num M.numNegZero, .num (M.numOf .posInf)]) σ₁ = _
+    simp only [isAmong, same, numIs_of_view hx M.laws.numView_nan, numIs_of_view hx view_zero, numIs_of_view hx M.laws.numView_negZero, numIs_of_view hx M.laws.numView_of_inf.1]
+    congr 1
+    cases v <;> simp [NumberView.isZero] <;> split <;> simp_all
+  · unfold rootOf; rw [hx]
+    cases v with
+    | real q =>
+      obtain rfl : q = 0 := by simpa [NumberView.isZero] using h
+      rfl
+    | _ => first | rfl | cases h
+  refine .branch (at_ 4) (fun E _ => test_below rfl hx) (fun h => .ret (at_ 5) (v := .normal (.num M.numNaN)) (fun E _ => rfl) ⟨?_, rfl⟩) fun h₁ => ?_
+  · unfold rootOf; rw [hx]
+    cases v with
+    | real q => simp only [if_pos (of_decide_eq_true h)]
+    | _ => first | rfl | cases h
+  obtain ⟨q, rfl⟩ : ∃ q, v = .real q := by cases v <;> simp_all [isBelow, NumberView.isZero]
+  have pos : ¬q < 0 := of_decide_eq_false h₁
+  have ne : q ≠ 0 := by rintro rfl; cases h₀
+  refine .ret (at_ 6) (v := .normal (.num (M.numSqrt x))) (fun E _ => eval_completed ?_) ⟨?_, rfl⟩
+  · exact eval_root rfl hx (Rat.not_lt.1 pos)
+  · unfold rootOf; rw [hx]; simp only [ite_eq_right pos, ite_eq_right ne]
 
 end
 

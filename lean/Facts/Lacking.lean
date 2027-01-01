@@ -29,7 +29,7 @@ def Knowledge.lacksFor (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) (σ 
   | .field e _ | .elements e | .asCompletion e => K.lacksFor E L σ e
   | .index e i => K.lacksFor E L σ e <|> K.lacksFor E L σ i
   | .prim p es => K.lacksForOne E L σ es <|> match K.evalArgs E L es σ with
-    | .ok vs σ => if K.clears vs then none else (K.ofTexts σ p vs).lacks
+    | .ok vs σ => if K.readsAll σ p vs then none else (K.ofTexts σ p vs).lacks
     | .fail _ _ => none
   | .same how a b => K.lacksFor E L σ a <|> K.lacksFor E L σ b <|> match K.evalAll E L [a, b] σ with
     | .ok [v, w] _ => (K.compared how v w).lacks
@@ -61,7 +61,10 @@ def Knowledge.lacksToTest (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) (
   | .implies c d => match K.test E L c σ with
     | .ok _ σ => K.lacksToTest E L σ d
     | .fail _ _ => K.lacksToTest E L σ c
-  | .isA e _ | .isPresent e | .hasField e _ | .hasSlot e _ | .hasInternalMethod e _ | .isInstanceOf e _ | .isAByValue e _ => K.lacksFor E L σ e
+  | .isA e t => K.lacksFor E L σ e <|> match K.eval E L e σ with
+    | .ok v σ => (K.isOf E σ t v).lacks
+    | .fail _ _ => none
+  | .isPresent e | .hasField e _ | .hasSlot e _ | .hasInternalMethod e _ | .isInstanceOf e _ | .isAByValue e _ => K.lacksFor E L σ e
   | .pred p es => K.lacksForOne E L σ es <|> match K.evalAll E L es σ with
     | .ok vs σ => if K.clears vs then none else (K.asksUnknown σ p vs).lacks
     | .fail _ _ => none

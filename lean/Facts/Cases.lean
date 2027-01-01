@@ -19,7 +19,7 @@ variable {M : Model}
 
 /-- Whether an operation gives a Boolean for values of these shapes. -/
 def Op.asks : Op → List Shape → Bool
-  | .isNaN, [.number] | .less, [.number, .number] | .less, [.string _, .string _] | .same _, [_, _] | .truth, [_] => true
+  | .isNaN, [.number] | .isWhole, [.number] | .less, [.number, .number] | .less, [.string _, .string _] | .same _, [_, _] | .truth, [_] => true
   | _, _ => false
 
 theorem Op.asks_sound {op : Op} {ss : List Shape} {vs : List (Value M)} (h : HaveShapes ss vs) (hs : op.asks ss = true) : ∃ b, op.value vs = some (.bool b) := by

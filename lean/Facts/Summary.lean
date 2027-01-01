@@ -338,13 +338,13 @@ def Summary.all : List (Summary M) :=
     .ofTwo n%"Number::remainder" .remainder, .ofOne n%"Number::bitwiseNOT" .bitNot, .ofTwo n%"Number::bitwiseAND" (.bits .and), .ofTwo n%"Number::bitwiseXOR" (.bits .xor),
     .ofTwo n%"Number::bitwiseOR" (.bits .or), .ofTwo n%"Number::leftShift" (.bits .left), .ofTwo n%"Number::signedRightShift" (.bits .right),
     .ofTwo n%"Number::unsignedRightShift" (.bits .rightZero), .ofMath n%"%Math.ceil%" (.rounded .ceil), .ofMath n%"%Math.floor%" (.rounded .floor),
-    .ofMath n%"%Math.round%" (.rounded .round), .ofMath n%"%Math.trunc%" (.rounded .trunc), .ofMath n%"%Math.abs%" .magnitude]
+    .ofMath n%"%Math.round%" (.rounded .round), .ofMath n%"%Math.trunc%" (.rounded .trunc), .ofMath n%"%Math.abs%" .magnitude, .ofMath n%"%Math.sqrt%" .root]
 
 /-- spec 025 FR5: they are right about every program with these steps, where a String has room for the text of a Number, and a BigInt for 64 bits, which is what a power of 2 is asked for. -/
 theorem Summary.all_right {P : Machine.Program} (has : HasSteps P) (room : 100 ≤ M.limits.stringLength) (bits : 64 ≤ M.limits.bigIntBits) : ∀ s ∈ Summary.all (M := M), s.Right P := by
   intro s hs
   simp only [Summary.all, List.mem_cons, List.not_mem_nil, or_false] at hs
-  rcases hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact Summary.ofTwo_right (fun _ _ => rfl) (EcmaEngine.ShortcutCorrect.Numbers.sum has.numbers)
   · exact Summary.text_right has.numbers room
   · exact Summary.numberText_right has.numbers room
@@ -367,6 +367,7 @@ theorem Summary.all_right {P : Machine.Program} (has : HasSteps P) (room : 100 �
   · exact Summary.ofMath_right (fun _ => rfl) (round_steps has)
   · exact Summary.ofMath_right (fun _ => rfl) (trunc_steps has)
   · exact Summary.ofMath_right (fun _ => rfl) (abs_steps has)
+  · exact Summary.ofMath_right (fun _ => rfl) (sqrt_steps has)
 
 /-- What a list of summaries says, or what would have to be known. -/
 def told (ss : List (Summary M)) (K : Knowledge M.toSorts) (a : AlgId) (vs : List (Value M)) : Told M.toSorts (Value M) :=
