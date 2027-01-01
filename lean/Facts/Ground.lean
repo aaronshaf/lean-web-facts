@@ -1,0 +1,312 @@
+import Facts.Changed
+
+/-!
+# What many stores have in common
+
+The states of a page are stores that have nearly all their cells in common: those of its realm, which were there before the first script. They are the *ground*. Each state has them
+at the same addresses, its own cells come after them, and hardly any cell of the ground is ever changed. So what is right of the ground is found once, and of a state only what is
+different has to be looked at: whether it leads out of its store (`withinSince_sound`), and whether it is another store with its unknowns filled in and its cells elsewhere
+(`Ground.Place.fits_sound`). Who says what is different doesn't matter (spec 020 FR2).
+-/
+
+namespace Facts
+
+open Ecma Ecma.Machine
+
+/-! ## More is known, and there are more cells -/
+
+section
+variable {S : Sorts} {K K' : Knowledge S} {n m : Nat} (hK : ∀ r, (K.shape r).isSome = true → (K'.shape r).isSome = true) (hn : n ≤ m)
+include hK hn
+
+mutual
+theorem Knowledge.within_mono : ∀ {v : Val S}, K.within n v = true → K'.within m v = true
+  | .sym r, h => by
+    simp only [Knowledge.within, Bool.or_eq_true, Nat.blt_eq] at h ⊢
+    exact h.imp (hK r) fun h => Nat.lt_of_lt_of_le h hn
+  | .obj r, h | .list r, h | .record r, h | .node r _, h => by
+    simp only [Knowledge.within, Nat.blt_eq] at h ⊢
+    exact Nat.lt_of_lt_of_le h hn
+  | .completion _ v w, h => by
+    simp only [Knowledge.within, Bool.and_eq_true] at h ⊢
+    exact ⟨Knowledge.within_mono h.1, Knowledge.within_mono h.2⟩
+  | .closure _ vs, h | .rest vs, h => by simp only [Knowledge.within] at h ⊢; exact Knowledge.withins_mono h
+  | .prop o k, h => by
+    simp only [Knowledge.within, Bool.and_eq_true, Nat.blt_eq] at h ⊢
+    exact ⟨Nat.lt_of_lt_of_le h.1 hn, Knowledge.within_mono h.2⟩
+  | .undefined, _ | .null, _ | .bool _, _ | .str _, _ | .num _, _ | .big _, _ | .math _, _ | .enum _, _ | .alg _, _ | .text _, _ | .real _, _ | .charSet _, _
+  | .interval _ _ _, _ | .absent, _ => rfl
+theorem Knowledge.withins_mono : ∀ {vs : List (Val S)}, K.withins n vs = true → K'.withins m vs = true
+  | [], _ => rfl
+  | v :: vs, h => by
+    simp only [Knowledge.withins, Bool.and_eq_true] at h ⊢
+    exact ⟨Knowledge.within_mono h.1, Knowledge.withins_mono h.2⟩
+end
+
+omit hK in
+theorem Knowledge.withinKey_mono {k : Key S} (h : Knowledge.withinKey n k = true) : Knowledge.withinKey m k = true := by
+  cases k with
+  | str => rfl
+  | sym r => simp only [Knowledge.withinKey, Nat.blt_eq] at h ⊢; exact Nat.lt_of_lt_of_le h hn
+
+theorem Knowledge.withinProperty_mono {p : Property S} (h : K.withinProperty n p = true) : K'.withinProperty m p = true := by
+  cases p with
+  | data => exact Knowledge.within_mono hK hn h
+  | accessor =>
+    simp only [Knowledge.withinProperty, Bool.and_eq_true] at h ⊢
+    exact ⟨Knowledge.within_mono hK hn h.1, Knowledge.within_mono hK hn h.2⟩
+
+theorem Knowledge.withinBinding_mono {b : Binding S} (h : K.withinBinding n b = true) : K'.withinBinding m b = true := by
+  cases b with
+  | direct => exact Knowledge.within_mono hK hn h
+  | uninitialized => rfl
+  | indirect => exact Knowledge.within_mono hK hn h
+
+theorem Knowledge.withinFrame_mono {f : Frame S} (h : K.withinFrame n f = true) : K'.withinFrame m f = true := by
+  cases f with
+  | alg => exact Knowledge.withins_mono hK hn h
+  | resumed => simp only [Knowledge.withinFrame, Nat.blt_eq] at h ⊢; exact Nat.lt_of_lt_of_le h hn
+
+end
+
+/-! ## The filling that changes nothing -/
+
+namespace Filling
+variable {S : Sorts}
+
+/-- Every cell is where it is, and nothing is unknown. -/
+def same : Filling S where
+  addr r := r
+  addr_inj h := h
+  unknown _ := none
+
+mutual
+theorem same_val : ∀ v : Val S, same.val v = v
+  | .sym _ | .obj _ | .list _ | .record _ | .node _ _ => rfl
+  | .completion _ v w => by simp only [val, same_val v, same_val w]
+  | .closure _ vs | .rest vs => by simp only [val, same_vals vs]
+  | .prop _ k => by simp only [val, same_val k]; rfl
+  | .undefined | .null | .bool _ | .str _ | .num _ | .big _ | .math _ | .enum _ | .alg _ | .text _ | .real _ | .charSet _ | .interval _ _ _ | .absent => rfl
+theorem same_vals : ∀ vs : List (Val S), same.vals vs = vs
+  | [] => rfl
+  | v :: vs => by simp only [vals, same_val v, same_vals vs]
+end
+
+theorem same_map (vs : List (Val S)) : vs.map same.val = vs := by rw [← vals_eq, same_vals]
+
+theorem same_lang (v : LanguageValue S) : same.lang v = v := LanguageValue.same (same_val v.val)
+
+theorem same_key (k : Key S) : same.key k = k := by cases k <;> rfl
+
+theorem same_property (p : Property S) : same.property p = p := by cases p <;> simp only [property, same_lang]
+
+theorem same_binding (b : Binding S) : same.binding b = b := by cases b <;> simp only [binding, same_lang, same_val]
+
+theorem same_frame (f : Frame S) : same.frame f = f := by
+  cases f with
+  | alg => simp only [frame, locals, same_map]
+  | resumed => rfl
+
+end Filling
+
+namespace Exact
+
+open EcmaEngine
+
+theorem CellFilled.same (c : Cell) : CellFilled .same c c where
+  kind := rfl
+  fields := ((List.map_congr_left fun p _ => by rw [Filling.same_val]; rfl).trans (List.map_id _)).symm
+  elems := (Filling.same_map _).symm
+  props := ((List.map_congr_left fun p _ => by rw [Filling.same_key, Filling.same_property]; rfl).trans (List.map_id _)).symm
+  bindings := ((List.map_congr_left fun p _ => by rw [Filling.same_binding]; rfl).trans (List.map_id _)).symm
+  suspended := ((List.map_congr_left fun f _ => Filling.same_frame f).trans (List.map_id _)).symm
+
+theorem Filled.same (σ : Store) : Filled .same σ σ where
+  next _ := rfl
+  cells r := by
+    show AtFilled _ (σ.cell? r) (σ.cell? r)
+    cases σ.cell? r with
+    | none => exact .none
+    | some c => exact .some (.same c)
+
+/-! ## Addresses -/
+
+variable {K K' : Knowledge sorts}
+
+theorem withinCell_mono {n m : Nat} (hK : ∀ r, (K.shape r).isSome = true → (K'.shape r).isSome = true) (hn : n ≤ m) {c : Cell} (h : withinCell K n c = true) :
+    withinCell K' m c = true := by
+  simp only [withinCell, Bool.and_eq_true, List.all_eq_true] at h ⊢
+  obtain ⟨⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩, h₅⟩ := h
+  exact ⟨⟨⟨⟨fun p hp => Knowledge.within_mono hK hn (h₁ p hp), Knowledge.withins_mono hK hn h₂⟩,
+    fun p hp => ⟨Knowledge.withinKey_mono hn (h₃ p hp).1, Knowledge.withinProperty_mono hK hn (h₃ p hp).2⟩⟩,
+    fun p hp => Knowledge.withinBinding_mono hK hn (h₄ p hp)⟩, fun f hf => Knowledge.withinFrame_mono hK hn (h₅ f hf)⟩
+
+/-- Whether no cell of a store leads out of it, when that is known of the cells of another store. -/
+def withinSince (K : Knowledge sorts) (σ τ : Store) : Bool := changed σ τ fun r => match τ.cell? r with | some c => withinCell K τ.size c | none => true
+
+/-- spec 020 FR2: then it is so of all cells, if no less is known now. -/
+theorem withinSince_sound {σ τ : Store} (hσ : withinStore K σ.size σ = true) (hK : ∀ r, (K.shape r).isSome = true → (K'.shape r).isSome = true)
+    (h : withinSince K' σ τ = true) : withinStore K' τ.size τ = true := by
+  obtain ⟨hs, old, new⟩ := changed_spec h
+  refine List.all_eq_true.2 fun r hr => ?_
+  rw [List.mem_range] at hr
+  by_cases hσr : r < σ.size
+  · rcases old r hσr with e | h
+    · rw [e]
+      have := List.all_eq_true.1 hσ r (List.mem_range.2 hσr)
+      revert this
+      cases σ.cell? r with
+      | none => exact fun _ => rfl
+      | some c => exact withinCell_mono hK hs
+    · exact h
+  · exact new r (Nat.le_of_not_lt hσr) hr
+
+/-! ## The ground -/
+
+theorem withinSince_size {σ τ : Store} (h : withinSince K σ τ = true) : σ.size ≤ τ.size := (changed_spec h).1
+
+/-- Cells that many stores have in common, with the same addresses in each. They lead to each other only, and no unknown is in them. -/
+structure Ground where
+  store : Store
+  closed : withinStore (Knowledge.nothing (S := sorts)) store.size store = true
+
+/-- The cells of a store as a ground, if they can be one. -/
+def Ground.of (σ : Store) : Option Ground := if h : withinStore Knowledge.nothing σ.size σ = true then some ⟨σ, h⟩ else none
+
+/-- A store in which the ground is, maybe at other addresses. -/
+structure Ground.Place (G : Ground) where
+  store : Store
+  filling : Filling sorts
+  pure : filling.Pure
+  filled : Filled filling G.store store
+  /-- The cell of the ground that is at an address, if one is. -/
+  number : Nat → Nat
+  number_addr : ∀ r : Nat, r < G.store.size → number (filling.addr r) = r
+
+namespace Ground
+variable {G : Ground}
+
+/-- Whatever is known, no cell of the ground leads out of it. -/
+theorem within (G : Ground) (K : Knowledge sorts) : withinStore K G.store.size G.store = true := by
+  refine List.all_eq_true.2 fun r hr => ?_
+  have := List.all_eq_true.1 G.closed r hr
+  revert this
+  cases G.store.cell? r with
+  | none => exact fun _ => rfl
+  | some c => exact withinCell_mono (fun _ h => Bool.noConfusion h) (Nat.le_refl _)
+
+/-- The ground is in itself. -/
+def itself (G : Ground) : G.Place where
+  store := G.store
+  filling := .same
+  pure _ := rfl
+  filled := .same G.store
+  number r := r
+  number_addr _ _ := rfl
+
+/-- The ground in a store where a table says, if that is so. -/
+def placed (G : Ground) (t : Table) (τ : Store) : Option G.Place :=
+  if h : t.goesBack τ.size = true then
+    if h' : t.to.size = G.store.size ∧ storeFits (t.filling τ.size h fun _ => none) G.store τ = true then
+      some {
+        store := τ
+        filling := t.filling τ.size h fun _ => none
+        pure := fun _ => rfl
+        filled := storeFits_spec h'.1 h h'.2
+        number := fun s => t.back[s]?.getD G.store.size
+        number_addr := fun r hr => by
+          have hr : t.to[r]? = some t.to[r] := Array.getElem?_eq_getElem (h'.1 ▸ hr)
+          show (t.back[t.addr τ.size r]?).getD _ = r
+          rw [Table.addr_of hr, (Table.goesBack_spec h hr).2]; rfl }
+    else none
+  else none
+
+namespace Place
+variable (P : G.Place)
+
+/-- Where the cells of a state are. Those of the ground are where the place has them. Of the others the table says it: it counts from the end of the ground, and of its place. -/
+def addr (t : Table) (size : Nat) (r : Nat) : Nat := if r < G.store.size then P.filling.addr r else P.store.size + t.addr (size - P.store.size) (r - G.store.size)
+
+theorem addr_ground (t : Table) (size : Nat) {r : Nat} (h : r < G.store.size) : P.addr t size r = P.filling.addr r := ite_eq_left h
+
+theorem addr_own (t : Table) (size k : Nat) : P.addr t size (G.store.size + k) = P.store.size + t.addr (size - P.store.size) k := by
+  unfold addr
+  rw [ite_eq_right (by omega), show G.store.size + k - G.store.size = k by omega]
+
+theorem addr_inj {t : Table} {size : Nat} (h : t.goesBack (size - P.store.size) = true) {a b : Nat} (e : P.addr t size a = P.addr t size b) : a = b := by
+  have apart {r k : Nat} (hr : r < G.store.size) (e : P.filling.addr r = P.store.size + k) : False := by
+    have h := P.filled.addr_lt hr
+    rw [e] at h
+    exact Nat.not_lt.2 (Nat.le_add_right P.store.size k) h
+  by_cases ha : a < G.store.size <;> by_cases hb : b < G.store.size
+  · rw [P.addr_ground t size ha, P.addr_ground t size hb] at e; exact P.filling.addr_inj e
+  · obtain ⟨k, rfl⟩ : ∃ k, b = G.store.size + k := ⟨b - G.store.size, by omega⟩
+    rw [P.addr_ground t size ha, P.addr_own] at e
+    exact (apart ha e).elim
+  · obtain ⟨k, rfl⟩ : ∃ k, a = G.store.size + k := ⟨a - G.store.size, by omega⟩
+    rw [P.addr_ground t size hb, P.addr_own] at e
+    exact (apart hb e.symm).elim
+  · obtain ⟨j, rfl⟩ : ∃ k, a = G.store.size + k := ⟨a - G.store.size, by omega⟩
+    obtain ⟨k, rfl⟩ : ∃ k, b = G.store.size + k := ⟨b - G.store.size, by omega⟩
+    rw [P.addr_own, P.addr_own] at e
+    rw [Table.addr_inj h (Nat.add_left_cancel e)]
+
+/-- The filling with these addresses, with what the unknowns are. -/
+def fill (t : Table) (size : Nat) (h : t.goesBack (size - P.store.size) = true) (unknown : Ref → Option (LanguageValue sorts)) : Filling sorts where
+  addr := P.addr t size
+  addr_inj := P.addr_inj h
+  unknown := unknown
+
+/-- Whether each cell of a state is in `τ` where the filling says. It looks at a cell of the ground only where the state or `τ` has another one. -/
+def fits (F : Filling sorts) (b τ : Store) : Bool :=
+  let here := fun r => atFits F (b.cell? r) (τ.cell? (F.addr r))
+  changed G.store b here && changed P.store τ fun s => !Nat.blt (P.number s) G.store.size || here (P.number s)
+
+/-- spec 020 FR2: then the store is the state with its unknowns filled in and its cells elsewhere, and garbage beside them. -/
+theorem fits_sound {P : G.Place} {t : Table} {b τ : Store} {u : Ref → Option (LanguageValue sorts)} (hu : ∀ r : Nat, r < G.store.size → u r = none)
+    (hs : b.size = G.store.size + t.to.size) (h : t.goesBack (τ.size - P.store.size) = true) (hf : P.fits (P.fill t τ.size h u) b τ = true) :
+    Filled (P.fill t τ.size h u) b τ := by
+  simp only [fits, Bool.and_eq_true] at hf
+  obtain ⟨-, old, new⟩ := changed_spec hf.1
+  obtain ⟨hle, there, -⟩ := changed_spec hf.2
+  have next (k : Nat) : (P.fill t τ.size h u).addr (b.size + k) = τ.size + k := by
+    show P.addr t τ.size (b.size + k) = τ.size + k
+    have e := (Table.addr_after (t := t) (size := τ.size - P.store.size) (r := t.to.size + k) (Array.getElem?_eq_none_iff.2 (by omega))).2
+    rw [hs, Nat.add_assoc, P.addr_own, e]; omega
+  have same : Agree (Knowledge.nothing (S := sorts)) G.store.size P.filling (P.fill t τ.size h u) := by
+    have at_ (r : Nat) (hr : r < G.store.size) : P.filling.addr r = (P.fill t τ.size h u).addr r := (P.addr_ground t τ.size hr).symm
+    refine ⟨at_, fun r hr => ?_⟩
+    have hr : r < G.store.size := hr.resolve_left Bool.noConfusion
+    rw [P.filling.val_sym (P.pure r), (P.fill t τ.size h u).val_sym (r := r) (hu r hr), at_ r hr]
+  refine ⟨next, fun (r : Nat) => ?_⟩
+  by_cases hr : r < b.size
+  · by_cases hg : r < G.store.size
+    · rcases old r hg with e | h'
+      · have addr : (P.fill t τ.size h u).addr r = P.filling.addr r := P.addr_ground t τ.size hg
+        rcases there _ (P.filled.addr_lt hg) with e' | h'
+        · rw [e, addr, e']
+          have hc := P.filled.cells r
+          revert hc
+          cases hσ : G.store.cell? r with
+          | none => intro hc; cases hd : P.store.cell? (P.filling.addr r) <;> rw [hd] at hc <;> cases hc; exact .none
+          | some c =>
+            intro hc
+            cases hd : P.store.cell? (P.filling.addr r) <;> rw [hd] at hc <;> cases hc
+            next hc => exact .some (hc.agree same (withinStore_spec G.closed hσ))
+        · rw [P.number_addr r hg] at h'
+          simp only [show Nat.blt r G.store.size = true from Nat.blt_eq ▸ hg, Bool.not_true, Bool.false_or] at h'
+          exact atFits_spec h'
+      · exact atFits_spec h'
+    · exact atFits_spec (new r (Nat.le_of_not_lt hg) hr)
+  · obtain ⟨k, rfl⟩ : ∃ k, r = b.size + k := ⟨r - b.size, by omega⟩
+    rw [next, show b.cell? (b.size + k) = none from Memory.get?_none _ (Nat.le_add_right _ _),
+      show τ.cell? (τ.size + k) = none from Memory.get?_none _ (Nat.le_add_right _ _)]
+    exact .none
+
+end Place
+
+end Ground
+
+end Exact
+
+end Facts

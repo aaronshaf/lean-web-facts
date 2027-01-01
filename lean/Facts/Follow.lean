@@ -1,5 +1,6 @@
 import Facts.Answers
 import Facts.Comes
+import Facts.Ground
 import Facts.Summary
 
 /-!
@@ -180,6 +181,17 @@ def within (K : Knowledge sorts) (host : Nat → H.State → Bool) (c : Config (
   let frames : List (Frame sorts) := c.frames
   withinStore K σ.size σ && frames.all (K.withinFrame σ.size) && c.context.all (fun r => Nat.blt r σ.size) && Nat.blt c.agent σ.size && host σ.size c.host
 
+/-- The same, when no cell of an earlier store leads out of that one: then only what has changed since is looked at. -/
+def withinFrom (K : Knowledge sorts) (host : Nat → H.State → Bool) (seen : Store) (c : Config (withAnswers p answers) H) : Bool :=
+  let σ : Store := c.store
+  let frames : List (Frame sorts) := c.frames
+  withinSince K seen σ && frames.all (K.withinFrame σ.size) && c.context.all (fun r => Nat.blt r σ.size) && Nat.blt c.agent σ.size && host σ.size c.host
+
+theorem withinFrom_sound {K K' : Knowledge sorts} {host : Nat → H.State → Bool} {seen : Store} {c : Config (withAnswers p answers) H} (hs : withinStore K seen.size seen = true)
+    (hK : ∀ r, (K.shape r).isSome = true → (K'.shape r).isSome = true) (h : withinFrom K' host seen c = true) : within K' host c = true := by
+  simp only [withinFrom, within, Bool.and_eq_true] at h ⊢
+  exact ⟨⟨⟨⟨withinSince_sound hs hK h.1.1.1.1, h.1.1.1.2⟩, h.1.1.2⟩, h.1.2⟩, h.2⟩
+
 theorem context_agree {K : Knowledge sorts} {n : Nat} {F G : Filling sorts} (h : Agree K n F G) {cx : List Ref} (hc : cx.all (fun r => Nat.blt r n) = true) :
     cx.map F.addr = cx.map G.addr :=
   List.map_congr_left fun r hm => h.addr r (by simpa only [Nat.blt_eq] using List.all_eq_true.1 hc r hm)
@@ -245,42 +257,45 @@ theorem call_goes [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk : 
 
 /-! ## The run -/
 
-/-- Where the run needs a choice, if it comes there within the budget. -/
+/-- Where the run needs a choice, if it comes there within the budget. No cell of `seen`, an earlier store, leads out of it. So after a call that has a summary only what has changed since
+then is looked at. -/
 def follow (K : Knowledge sorts) (ss : List (Summary (withAnswers p answers))) (P : Machine.Program) (H : HostOps (withAnswers p answers)) (host : Nat → H.State → Bool) :
-    (budget : Nat) → Config (withAnswers p answers) H → Option (Config (withAnswers p answers) H)
-  | 0, _ => none
-  | n + 1, c => match K.call ss P c with
-    | some c' => match within K host c' with
-      | true => follow K ss P H host n c'
+    (budget : Nat) → (seen : Store) → Config (withAnswers p answers) H → Option (Config (withAnswers p answers) H)
+  | 0, _, _ => none
+  | n + 1, seen, c => match K.call ss P c with
+    | some c' => match withinFrom K host seen c' with
+      | true => follow K ss P H host n c'.store c'
       | false => none
     | none => match K.step P H c with
-      | .next c' => follow K ss P H host n c'
+      | .next c' => follow K ss P H host n seen c'
       | .needs _ _ => some c
       | _ => none
 
 theorem follow_sound [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk : ∀ F, Lasts (HR F)) (ht : HostAgrees K host HR)
     (hK : Knowledge.Closed (M := withAnswers p answers) K)
     (hH : ∀ F : Filling sorts, Filling.Knows (M := withAnswers p answers) F K → HostGoes H H' (to F) F (Filled F) (HR F)) :
-    ∀ {n : Nat} {F : Filling sorts} {c w : Config (withAnswers p answers) H} {d : Config (withAnswers p answers) H'}, follow K ss P H host n c = some w →
-      Filling.Knows (M := withAnswers p answers) F K → Under (M := withAnswers p answers) F (Filled F) (HR F) c d →
+    ∀ {n : Nat} {seen : Store} {F : Filling sorts} {c w : Config (withAnswers p answers) H} {d : Config (withAnswers p answers) H'}, follow K ss P H host n seen c = some w →
+      withinStore K seen.size seen = true → Filling.Knows (M := withAnswers p answers) F K → Under (M := withAnswers p answers) F (Filled F) (HR F) c d →
       ∃ w' G, Comes P H' d w' ∧ G.unknown = F.unknown ∧ Filling.Knows (M := withAnswers p answers) G K ∧
         Under (M := withAnswers p answers) G (Filled G) (HR G) w w' ∧ ∃ x f, K.step P H w = .needs x f
-  | 0, _, _, _, _, h, _, _ => by cases h
-  | n + 1, F, c, w, d, h, hF, hu => by
+  | 0, _, _, _, _, _, h, _, _, _ => by cases h
+  | n + 1, seen, F, c, w, d, h, hs, hF, hu => by
     unfold follow at h
     split at h
     · next c' hc =>
       split at h
       · next hw =>
+        have hw := withinFrom_sound hs (fun _ h => h) hw
+        have hs' : withinStore K c'.store.size c'.store = true := by simp only [within, Bool.and_eq_true] at hw; exact hw.1.1.1.1
         obtain ⟨d', G, hd, hG, hGK, hu'⟩ := call_goes hss hk ht hK hF hc hw hu
-        obtain ⟨w', G', hw', hG', hGK', hu'', hn⟩ := follow_sound hss hk ht hK hH h hGK hu'
+        obtain ⟨w', G', hw', hG', hGK', hu'', hn⟩ := follow_sound hss hk ht hK hH h hs' hGK hu'
         exact ⟨w', G', hd.trans hw', hG'.trans hG, hGK', hu'', hn⟩
       · cases h
     · have hg := step_goes P (fills p answers F) hF (hH F hF) (hk _) hu
       split at h
       · next hc =>
         obtain ⟨d', hd, hu'⟩ := hg.next _ hc
-        obtain ⟨w', G, hw', hG, hGK, hu'', hn⟩ := follow_sound hss hk ht hK hH h hF hu'
+        obtain ⟨w', G, hw', hG, hGK, hu'', hn⟩ := follow_sound hss hk ht hK hH h hs hF hu'
         exact ⟨w', G, .next hd hw', hG, hGK, hu'', hn⟩
       · next hc => cases h; exact ⟨d, F, .here, rfl, hF, hu, _, _, hc⟩
       · cases h
