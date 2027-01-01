@@ -158,7 +158,9 @@ def Knowledge.exec (H : HostOps M) (h : H.State) (E : Env M) (σ : M.Store) : In
   | .first x r xs c skip => firstFound alg pc L dst fs cx ag h k p skip (K.lookForFirst E L x r xs c σ)
   | .search what d x xs c => searched alg pc L dst fs cx ag h k p what d x (K.lookFor E L what x xs c σ)
   | .assert t => assertThat alg pc L dst fs cx ag h k p (K.test E L t σ)
-  | .resume .. | .suspend .. | .unsupported _ => refuse alg pc L dst fs cx ag h k σ
+  | .resume d c v => resumeWith alg pc L dst fs cx ag h k p d (K.evalAll E L [c, v] σ)
+  | .suspend d r v c => suspendWith alg pc L dst fs cx ag h k p d (K.evalAll E L [r, v, c] σ)
+  | .unsupported _ => refuse alg pc L dst fs cx ag h k σ
 
 end
 
@@ -603,6 +605,89 @@ theorem callWith_goes (hs : Fills M F R) (hF : F.Knows K) (hH : HostGoes H H' to
         exact enter_goes alg pc L dst fs cx ag k k' p hs hH hk hR hh d σ₀ τ₀ t
       · exact stop_goes
 
+/-! ### Contexts that go on -/
+
+/-- The activations that wait in a context come on top of the run: the same ones, filled in. -/
+theorem runContext_goes (hs : Fills M F R) (hR : R σ τ) (hh : HR k k' h h') (c : Ref) (d : Nat) (above : Option (List (Frame M.toSorts))) :
+    Goes to F R HR (runContext alg pc L dst fs cx ag h k p c d σ above)
+      (runContext alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p (F.addr c) d τ (above.map (List.map F.frame))) := by
+  cases above with
+  | none => exact stop_goes
+  | some above => exact next_goes ⟨by simp only [List.map_append, List.map_cons, Filling.frame], rfl, rfl, hs.setSuspended c [] hR, hh⟩
+
+/-- spec 025 FR2: a generator goes on with unknowns as it does with the values in their place. Each function with a parameter has one, which binds its arguments (§8.6.3). -/
+theorem resumeWith_goes (hs : Fills M F R) (hh : HR k k' h h') (d : Nat) {x y : Res M (List (Value M))} (hx : Alike F R (List.map F.val) x y) :
+    Goes to F R HR (resumeWith alg pc L dst fs cx ag h k p d x) (resumeWith alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p d y) := by
+  cases hx with
+  | fail => exact stop_goes
+  | @ok vs σ τ hR =>
+    rcases vs with _ | ⟨c, _ | ⟨v, _ | ⟨_, _⟩⟩⟩
+    · exact stop_goes
+    · cases c <;> exact stop_goes
+    · cases c with
+      | record c =>
+        have goes := runContext_goes (to := to) alg pc L dst fs cx ag k k' p hs hR hh c d
+        show Goes to F R HR (match M.suspended σ c with
+            | .resumed _ d' :: above => runContext alg pc L dst fs cx ag h k p c d σ (deliver above d' v)
+            | .alg a pc' L' d' :: above => runContext alg pc L dst fs cx ag h k p c d σ (some (.alg a pc' L' d' :: above))
+            | [] => runContext alg pc L dst fs cx ag h k p c d σ none)
+          (match M.suspended τ (F.addr c) with
+            | .resumed _ d' :: above => runContext alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p (F.addr c) d τ (deliver above d' (F.val v))
+            | .alg a pc' L' d' :: above => runContext alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p (F.addr c) d τ (some (.alg a pc' L' d' :: above))
+            | [] => runContext alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p (F.addr c) d τ none)
+        rw [hs.suspended c hR]
+        cases M.suspended σ c with
+        | nil => exact goes none
+        | cons f above => cases f with
+          | alg a pc' L' d' => exact goes (some (.alg a pc' L' d' :: above))
+          | resumed c' d' =>
+            simp only [List.map_cons, Filling.frame]
+            rw [deliver_eq]; exact goes _
+      | _ => exact stop_goes
+    · cases c <;> exact stop_goes
+
+theorem isRunningContext_eq (c : Ref) : isRunningContext (cx.map F.addr) (F.addr c) = isRunningContext cx c := by
+  cases cx with
+  | nil => rfl
+  | cons top _ => exact F.beq_addr top c
+
+theorem split_eq : ∀ fs above : List (Frame M.toSorts),
+    split (fs.map F.frame) (above.map F.frame) = (split fs above).map fun q => (q.1.map F.frame, F.addr q.2.1, q.2.2.1, q.2.2.2.map F.frame)
+  | [], _ => rfl
+  | .resumed c d :: fs, above => by simp only [List.map_cons, Filling.frame, split, Option.map_some, List.map_reverse]
+  | .alg a pc L d :: fs, above => split_eq fs (.alg a pc L d :: above)
+
+theorem suspendWith_goes (hs : Fills M F R) (hh : HR k k' h h') (d : Nat) {x y : Res M (List (Value M))} (hx : Alike F R (List.map F.val) x y) :
+    Goes to F R HR (suspendWith alg pc L dst fs cx ag h k p d x) (suspendWith alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p d y) := by
+  cases hx with
+  | fail => exact stop_goes
+  | @ok vs σ τ hR =>
+    rcases vs with _ | ⟨caller, _ | ⟨v, _ | ⟨c, _ | ⟨_, _⟩⟩⟩⟩
+    · exact stop_goes
+    · cases caller <;> exact stop_goes
+    · cases caller <;> exact stop_goes
+    · cases caller with
+      | record caller => cases c with
+        | record c =>
+          have hsplit := split_eq (F := F) fs []
+          simp only [List.map_nil] at hsplit
+          simp only [List.map_cons, List.map_nil, Filling.val, suspendWith, isRunningContext_eq, hsplit]
+          cases isRunningContext cx caller with
+          | false => exact stop_goes
+          | true => cases split fs [] with
+            | none => exact stop_goes
+            | some q =>
+              obtain ⟨above, c', d', below⟩ := q
+              simp only [Option.map_some, F.beq_addr]
+              cases Nat.beq c c' with
+              | false => exact stop_goes
+              | true => exact returnValue_goes d' below cx ag k k' (hs.setSuspended c (.resumed c d :: .alg alg (pc + 1) L dst :: above) hR) hh v
+        | _ => exact stop_goes
+      | _ => exact stop_goes
+    · cases caller <;> first
+        | exact stop_goes
+        | (cases c <;> exact stop_goes)
+
 /-! ### All of them -/
 
 theorem exec_goes (hs : Fills M F R) (hF : F.Knows K) (hH : HostGoes H H' to F R HR) (hk : Lasts HR) (hR : R σ τ) (h₀ : HR k k' h h') (i : Instr) :
@@ -628,8 +713,8 @@ theorem exec_goes (hs : Fills M F R) (hF : F.Knows K) (hH : HostGoes H H' to F R
   | search what d x xs c => exact searched_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hh what d x (lookFor_alike hs hF what x xs c L hR)
   | branch t skip => exact branchOn_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hh skip (test_alike hs hF t hR)
   | assert t => exact assertThat_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hh (test_alike hs hF t hR)
-  | resume => exact stop_goes
-  | suspend => exact stop_goes
+  | resume d c v => exact resumeWith_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hs hh d (evalAll_alike hs hF _ hR)
+  | suspend d r v c => exact suspendWith_goes alg pc L dst fs cx ag (k + 1) (k' + 1) p hs hh d (evalAll_alike hs hF _ hR)
   | unsupported => exact stop_goes
 
 end

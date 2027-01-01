@@ -111,7 +111,9 @@ def Knowledge.lacksToStep {H : HostOps M} (K : Knowledge M.toSorts) (P : Machine
       | .first x _ xs c _ | .search _ _ x xs c => K.lacksFor E L σ xs <|> match allElements (K.eval E L (.elements xs) σ) with
         | .ok vs σ => K.lacksToFind E L σ x c vs
         | .fail _ _ => none
-      | .jump _ | .loop _ | .next .. | .resume .. | .suspend .. | .unsupported _ => none
+      | .resume _ c v => K.lacksForOne E L σ [c, v]
+      | .suspend _ r v c => K.lacksForOne E L σ [r, v, c]
+      | .jump _ | .loop _ | .next .. | .unsupported _ => none
   | _ => none
 
 end Facts

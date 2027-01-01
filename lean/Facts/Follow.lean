@@ -118,7 +118,9 @@ theorem exec_needs {P : Machine.Program} {σ : M.Store} {i : Instr} {x : Config 
   | first => simp only [Knowledge.exec] at hn; unfold firstFound at hn; (repeat' split at hn) <;> cases hn
   | search => simp only [Knowledge.exec] at hn; unfold searched at hn; (repeat' split at hn) <;> cases hn
   | assert => simp only [Knowledge.exec] at hn; unfold assertThat at hn; (repeat' split at hn) <;> cases hn
-  | jump | loop | resume | suspend | unsupported => cases hn
+  | resume => simp only [Knowledge.exec] at hn; unfold resumeWith runContext at hn; (repeat' split at hn) <;> cases hn
+  | suspend => simp only [Knowledge.exec] at hn; unfold suspendWith at hn; (repeat' split at hn) <;> first | exact returnValue_goes_on _ _ _ _ _ _ hn | cases hn
+  | jump | loop | unsupported => cases hn
 
 /-- A run that waits waits where it is. -/
 theorem needs_same {P : Machine.Program} {c x : Config M H} {f : H.Choice → Option (Config M H)} (hn : K.step P H c = .needs x f) : x = c := by
