@@ -550,12 +550,24 @@ theorem areBefore_sound {p q : Option Int × Option Int} {n k : Int} (hn : liesI
     · cases hd
   · cases h
 
+/-- Whether an integer is less than a known one, when that is known. -/
+def Knowledge.isLessThan (K : Knowledge M.toSorts) (v : Value M) (c : Int) : Told M.toSorts Bool :=
+  match K.place (K.root v) with
+  | (none, n) => .ok (decide (n < c))
+  | (some b, n) => K.isUnder b (c - n)
+
+theorem isLessThan_sound (hF : F.Knows K) {v : Value M} {n c : Int} {b : Bool} (hv : integerOf (F.val v) = some n) (h : K.isLessThan v c = .ok b) : decide (n < c) = b := by
+  have hn := place_sound hF (root_sound hF hv)
+  unfold Knowledge.isLessThan at h
+  split at h
+  · next k e => rw [e] at hn; cases h; rw [show n = k from hn]
+  · next d k e => rw [e] at hn; rw [← isUnder_sound hF hn h]; exact decide_eq_decide.2 (by omega)
+
 /-- Whether an integer is less than another one, when that is known. -/
 def Knowledge.isBefore (K : Knowledge M.toSorts) (v w : Value M) : Told M.toSorts Bool :=
   match K.place (K.root v), K.place (K.root w) with
-  | (none, n), (none, m) => .ok (decide (n < m))
-  | (some b, n), (none, m) => K.isUnder b (m - n)
-  | (none, n), (some c, m) => (K.isUnder c (n - m + 1)).map not
+  | (none, n), (_, _) => (K.isLessThan w (n + 1)).map not
+  | (some _, _), (none, m) => K.isLessThan v m
   | (some b, n), (some c, m) => match areOne b c with
     | true => .ok (decide (n < m))
     | false => match K.span v, K.span w with
@@ -571,21 +583,15 @@ theorem isBefore_sound (hF : F.Knows K) {v w : Value M} {n m : Int} (hv : intege
   have asked (h : K.answer .less [v, w] = .ok b) : decide (n < m) = b := hF.answer h (by rw [List.map_cons, List.map_cons, List.map_nil]; exact less_value hv hw kind)
   unfold Knowledge.isBefore at h
   split at h
-  · next k j e e' =>
-    rw [e] at hn; rw [e'] at hm
-    cases h
-    rw [show n = k from hn, show m = j from hm]
-  · next c k j e e' =>
-    rw [e] at hn; rw [e'] at hm
-    have hm : m = j := hm
-    rw [← isUnder_sound hF hn h, hm]
-    exact decide_eq_decide.2 (by omega)
-  · next k c j e e' =>
-    rw [e] at hn; rw [e'] at hm
+  · next k _ _ e _ =>
+    rw [e] at hn
     have hn : n = k := hn
     obtain ⟨b', hb, rfl⟩ := map_ok h
-    rw [← isUnder_sound hF hm hb, hn, ← decide_not]
+    rw [← isLessThan_sound hF hw hb, hn, ← decide_not]
     exact decide_eq_decide.2 (by omega)
+  · next _ _ j _ e' =>
+    rw [e'] at hm
+    rw [← isLessThan_sound hF hv h, show m = j from hm]
   · next c k d j e e' =>
     rw [e] at hn; rw [e'] at hm
     have hn : integerOf (F.val c) = some (n - k) := hn

@@ -298,10 +298,75 @@ theorem asMath_sound (hF : F.Knows K) {v w : Value M} {y : M.Number} (hv : F.val
 
 /-! ## The order of integers and infinities -/
 
+/-- How far an unknown integer is from another one. -/
+def Knowledge.gap (K : Knowledge M.toSorts) (v w : Value M) : Told M.toSorts (Value M) :=
+  match K.negative w with
+  | .ok u => K.sumOf v u
+  | .error q => .error q
+
+theorem gap_sound (hF : F.Knows K) {v w u : Value M} {n m : Int} (hv : F.val v = .math (.int n)) (hw : F.val w = .math (.int m)) (h : K.gap v w = .ok u) :
+    F.val u = .math (.int (n - m)) := by
+  unfold Knowledge.gap at h
+  split at h
+  · next t ht => rw [sumOf_sound hF hv (negative_sound hF hw ht) h, Int.sub_eq_add_neg]
+  · cases h
+
+/-- Whether an integer is less than another one, when both are mathematical values. Of two unknowns it is asked how far they are apart, and always of the same one from the other one. So
+`i < n` and `i + 1 <= n` are one question, and where the answer is yes, `i + 1` is a place in a String with `n` code units. -/
+def Knowledge.isAhead (K : Knowledge M.toSorts) (v w : Value M) : Told M.toSorts Bool :=
+  match K.place v, K.place w with
+  | (some b, n), (some c, m) => match areOne b c, (match K.span v, K.span w with | some p, some q => areBefore p q | _, _ => none) with
+    | true, _ => .ok (decide (n < m))
+    | false, some yes => .ok yes
+    | false, none => match areOne ((inOrder b c).headD b) b with
+      | true => match K.gap b c with
+        | .ok d => K.isLessThan d (m - n)
+        | .error q => .error q
+      | false => match K.gap c b with
+        | .ok d => (K.isLessThan d (n - m + 1)).map not
+        | .error q => .error q
+  | _, _ => K.isBefore v w
+
+theorem isAhead_sound (hF : F.Knows K) {v w : Value M} {n m : Int} (hv : F.val v = .math (.int n)) (hw : F.val w = .math (.int m)) {b : Bool} (h : K.isAhead v w = .ok b) :
+    decide (n < m) = b := by
+  have iv : integerOf (F.val v) = some n := by rw [hv]; rfl
+  have iw : integerOf (F.val w) = some m := by rw [hw]; rfl
+  have hn := place_math hF hv
+  have hm := place_math hF hw
+  unfold Knowledge.isAhead at h
+  split at h
+  · next c k d j e e' =>
+    rw [e] at hn; rw [e'] at hm
+    simp only at hn hm
+    split at h
+    · next ho =>
+      cases h
+      rw [areOne_eq ho, hm] at hn
+      have hn := Math.int.inj (Val.math.inj hn)
+      exact decide_eq_decide.2 (by omega)
+    · next yes _ hs =>
+      cases h
+      split at hs
+      · next p q hp hq => exact areBefore_sound (span_sound hF iv hp) (span_sound hF iw hq) hs
+      · cases hs
+    · split at h
+      · split at h
+        · next u hu =>
+          have gap := gap_sound hF hn hm hu
+          rw [← isLessThan_sound hF (by rw [gap]; rfl) h]; exact decide_eq_decide.2 (by omega)
+        · cases h
+      · split at h
+        · next u hu =>
+          have gap := gap_sound hF hm hn hu
+          obtain ⟨a, ha, rfl⟩ := map_ok h
+          rw [← isLessThan_sound hF (by rw [gap]; rfl) ha, ← decide_not]; exact decide_eq_decide.2 (by omega)
+        · cases h
+  · exact isBefore_sound hF iv iw (by rw [hv, hw]; exact .integers _ _) h
+
 /-- Whether a mathematical value is less than another one, when that is known: of two integers, or of an integer and an infinity (§5.2.6). -/
 def Knowledge.precedes (K : Knowledge M.toSorts) (v w : Value M) : Told M.toSorts Bool :=
   match K.isInteger v, K.isInteger w with
-  | true, true => K.isBefore v w
+  | true, true => K.isAhead v w
   | true, false => match w with
     | .math .posInf => .ok true
     | .math .negInf => .ok false
@@ -321,7 +386,7 @@ theorem precedes_sound (hF : F.Knows K) {v w : Value M} {a b : Math} (hv : F.val
     obtain ⟨n, hn⟩ := isInteger_sound hF h₁
     obtain ⟨m, hm⟩ := isInteger_sound hF h₂
     rw [hv] at hn; rw [hw] at hm; cases hn; cases hm
-    rw [← isBefore_sound hF (v := v) (w := w) (n := n) (m := m) (by rw [hv]; rfl) (by rw [hw]; rfl) (by rw [hv, hw]; exact .integers _ _) h]
+    rw [← isAhead_sound hF hv hw h]
     exact Math.intLt_eq n m
   · next h₁ _ =>
     obtain ⟨n, hn⟩ := isInteger_sound hF h₁
@@ -339,9 +404,9 @@ theorem precedes_sound (hF : F.Knows K) {v w : Value M} {a b : Math} (hv : F.val
 def Knowledge.coincide (K : Knowledge M.toSorts) (v w : Value M) : Told M.toSorts Bool :=
   match K.isInteger v, K.isInteger w with
   | true, true => match K.isEqual v w with
-    | .error none => match K.isBefore v w with
+    | .error none => match K.isAhead v w with
       | .ok true => .ok false
-      | .ok false => (K.isBefore w v).map not
+      | .ok false => (K.isAhead w v).map not
       | .error q => .error q
     | r => r
   | true, false => match w with
@@ -375,11 +440,11 @@ theorem coincide_sound (hF : F.Knows K) {v w : Value M} {a b : Math} (hv : F.val
     rw [same_integers]
     split at h
     · split at h
-      · next hb => cases h; have := of_decide_eq_true (isBefore_sound hF iv iw (by rw [hv, hw]; exact .integers _ _) hb); exact decide_eq_false (by omega)
+      · next hb => cases h; have := of_decide_eq_true (isAhead_sound hF hv hw hb); exact decide_eq_false (by omega)
       · next hb =>
-        have := of_decide_eq_false (isBefore_sound hF iv iw (by rw [hv, hw]; exact .integers _ _) hb)
+        have := of_decide_eq_false (isAhead_sound hF hv hw hb)
         obtain ⟨c, hc, rfl⟩ := map_ok h
-        rw [← isBefore_sound hF iw iv (by rw [hv, hw]; exact .integers _ _) hc, ← decide_not]
+        rw [← isAhead_sound hF hw hv hc, ← decide_not]
         exact decide_eq_decide.2 (by omega)
       · cases h
     · exact isEqual_sound hF iv iw h

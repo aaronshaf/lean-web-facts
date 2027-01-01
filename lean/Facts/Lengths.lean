@@ -66,12 +66,12 @@ theorem lengthOf_sound (hF : F.Knows K) {v n : Value M} {s : M.Str} (h : K.lengt
 /-! ## What is cut out -/
 
 /-- Whether an integer is not greater than another one, when that is known. -/
-def Knowledge.isUpTo (K : Knowledge M.toSorts) (v w : Value M) : Told M.toSorts Bool := (K.isBefore w v).map not
+def Knowledge.isUpTo (K : Knowledge M.toSorts) (v w : Value M) : Told M.toSorts Bool := (K.isAhead w v).map not
 
 theorem isUpTo_sound (hF : F.Knows K) {v w : Value M} {n m : Int} (hv : F.val v = .math (.int n)) (hw : F.val w = .math (.int m)) {b : Bool} (h : K.isUpTo v w = .ok b) :
     decide (n ≤ m) = b := by
   obtain ⟨c, hc, rfl⟩ := map_ok h
-  rw [← isBefore_sound hF (v := w) (w := v) (n := m) (m := n) (by rw [hw]; rfl) (by rw [hv]; rfl) (by rw [hv, hw]; exact .integers _ _) hc, ← decide_not]
+  rw [← isAhead_sound hF hw hv hc, ← decide_not]
   exact decide_eq_decide.2 Int.not_lt.symm
 
 /-- Whether the answer is yes, and known. -/

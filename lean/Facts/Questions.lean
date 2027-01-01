@@ -13,7 +13,7 @@ condition asks, so that two programs that want to know the same ask the same, an
 namespace Facts
 
 open Ecma Ecma.Machine
-open EcmaEngine.ShortcutCorrect.Numbers (numIs_of_view)
+open EcmaEngine.ShortcutCorrect.Numbers (numIs_of_view numLt_of_view)
 
 variable {M : Model} {F : Filling M.toSorts} {K : Knowledge M.toSorts}
 
@@ -185,6 +185,37 @@ theorem compared_integers {how : Sameness} (hh : how ≠ .type) {x y : M.Number}
     show (!M.numIs x M.numNaN && !M.numIs y M.numNaN && (M.numIs x y || isZero x && isZero y)) = _
     rw [numIs_nan hx, numIs_nan hy, numIs_integers hx hy, isZero_integer hx, isZero_integer hy, both]; rfl
 
+/-- Whether a comparison takes *-0* for 0. -/
+def joinsZeros : Sameness → Bool
+  | .value => false
+  | _ => true
+
+/-- A Number that is an integer, and one that is none, are only the same when both are zeros. -/
+theorem compared_other {how : Sameness} (hh : how ≠ .type) {x y : M.Number} {n : Int} (hx : M.numView x = .real n) (hy : wholeOf y = none) :
+    compared how (.num x : Value M) (.num y) = (joinsZeros how && isZero y && decide (n = 0)) := by
+  have is : M.numIs x y = false := by
+    rw [Bool.eq_false_iff]
+    intro h
+    rw [wholeOf_iff.2 (((M.laws.numIs_iff x y).1 h).symm.trans hx)] at hy
+    cases hy
+  have nan (h : isZero y = true) : M.numIs y M.numNaN = false := by
+    rw [Bool.eq_false_iff]
+    intro h'
+    rw [numIs_eq h'] at h
+    have ⟨_, h₁, h₂⟩ := EcmaEngine.ComparisonCorrect.numView_zero_ne (M := M)
+    unfold isZero at h
+    rw [h₁, h₂] at h; cases h
+  cases how with
+  | type => exact absurd rfl hh
+  | value => exact is
+  | valueZero => show (M.numIs x y || isZero x && isZero y) = _; rw [is, isZero_integer hx, Bool.false_or, Bool.and_comm]; rfl
+  | strict =>
+    show (!M.numIs x M.numNaN && !M.numIs y M.numNaN && (M.numIs x y || isZero x && isZero y)) = (true && isZero y && decide (n = 0))
+    rw [numIs_nan hx, is, isZero_integer hx]
+    cases h : isZero y with
+    | true => rw [nan h]; cases decide (n = 0) <;> rfl
+    | false => cases decide (n = 0) <;> cases M.numIs y M.numNaN <;> rfl
+
 /-! ### With unknowns -/
 
 /-- What is known, or what somebody else says where there is neither an answer nor a question. -/
@@ -239,11 +270,20 @@ def Knowledge.comparedOthers (K : Knowledge M.toSorts) (how : Sameness) (v w : V
     | _, .ok true => K.isNaN v
     | _, _ => K.askSame how v w
 
+/-- Whether a Number that is an integer is the same as a known one that is none. Only *-0* is taken for 0, and not by SameValue. -/
+def Knowledge.comparedToOther (K : Knowledge M.toSorts) (how : Sameness) (v : Value M) : Value M → Told M.toSorts Bool
+  | .num y => match K.limits v, wholeOf y with
+    | some _, none => match joinsZeros how && isZero y with
+      | true => K.isEqual v (.math (.int 0))
+      | false => .ok false
+    | _, _ => .error none
+  | _ => .error none
+
 /-- What an operation of §7.2 says of two values of one type, not both of them known, when that is known. -/
 def Knowledge.comparedUnknown (K : Knowledge M.toSorts) (how : Sameness) (v w : Value M) : Told M.toSorts Bool :=
   match how with
   | .type => .ok true
-  | how => otherwise (K.ofIntegers v w (K.isEqual v w)) (K.comparedOthers how v w)
+  | how => otherwise (K.ofIntegers v w (K.isEqual v w)) <| otherwise (K.comparedToOther how v w) <| otherwise (K.comparedToOther how w v) <| K.comparedOthers how v w
 
 theorem isPlain_sound (hF : F.Knows K) {v : Value M} (h : K.isPlain v = true) : Facts.isPlain (F.val v) = true := by
   cases v <;> first
@@ -317,10 +357,33 @@ theorem comparedOthers_sound (hF : F.Knows K) {how : Sameness} {v w : Value M} {
       · next hn _ => cases h; rw [compared_nan ht (isNaN_sound hF hn)]
       · exact askSame_sound (how := .strict) hF nofun h
 
+theorem comparedToOther_sound (hF : F.Knows K) {how : Sameness} (hh : how ≠ .type) {v w : Value M} {b : Bool} (ht : areOfOneType (F.val v) (F.val w) = true)
+    (h : K.comparedToOther how v w = .ok b) : compared how (F.val v) (F.val w) = b := by
+  unfold Knowledge.comparedToOther at h
+  split at h
+  case h_2 => cases h
+  next y =>
+  split at h
+  case h_2 => cases h
+  next p hl hy =>
+  obtain ⟨l, m⟩ := p
+  obtain ⟨n, hn, _⟩ := limits_sound hF hl
+  rcases integerOf_cases hn with e | ⟨x, e, hx⟩
+  · rw [e] at ht; cases ht
+  rw [e]
+  rw [show F.val (.num y) = .num y from rfl, compared_other hh hx hy]
+  split at h
+  · next hz => rw [hz, Bool.true_and]; exact isEqual_sound hF hn (m := 0) rfl h
+  · next hz => cases h; rw [hz]; rfl
+
 theorem comparedUnknown_sound (hF : F.Knows K) {how : Sameness} {v w : Value M} {b : Bool} (ht : areOfOneType (F.val v) (F.val w) = true)
     (h : K.comparedUnknown how v w = .ok b) : compared how (F.val v) (F.val w) = b := by
-  have others {how : Sameness} (hh : how ≠ .type) (h : otherwise (K.ofIntegers v w (K.isEqual v w)) (K.comparedOthers how v w) = .ok b) :
-      compared how (F.val v) (F.val w) = b := by
+  have ht' : areOfOneType (F.val w) (F.val v) = true := by
+    have := compared_comm .type (F.val v) (F.val w)
+    simp only [compared, Bool.and_true] at this
+    rw [← this]; exact ht
+  have others {how : Sameness} (hh : how ≠ .type) (h : otherwise (K.ofIntegers v w (K.isEqual v w)) (otherwise (K.comparedToOther how v w) (otherwise (K.comparedToOther how w v)
+      (K.comparedOthers how v w))) = .ok b) : compared how (F.val v) (F.val w) = b := by
     rcases otherwise_ok h with h | h
     · obtain ⟨h, n, m, hn, hm⟩ := ofIntegers_ok hF h
       rw [← isEqual_sound hF hn hm h]
@@ -329,6 +392,10 @@ theorem comparedUnknown_sound (hF : F.Knows K) {how : Sameness} {v w : Value M} 
       · rcases integerOf_cases hm with e' | ⟨y, e', hy⟩ <;> rw [e'] at ht ⊢
         · cases ht
         · exact compared_integers hh hx hy
+    rcases otherwise_ok h with h | h
+    · exact comparedToOther_sound hF hh ht h
+    rcases otherwise_ok h with h | h
+    · rw [compared_comm]; exact comparedToOther_sound hF hh ht' h
     · exact comparedOthers_sound hF ht h
   cases how with
   | type => cases h; simp only [compared, ht, Bool.and_self]
@@ -414,9 +481,29 @@ theorem isKey_sound (hF : F.Knows K) {v : Value M} {s : M.Str} (hv : F.val v = .
 
 /-! ## The order of Numbers -/
 
+/-- Whether a Number that is an integer is less than a known one, which can be an infinity or have a fraction. -/
+def Knowledge.isLessThanNumber (K : Knowledge M.toSorts) (v : Value M) : Value M → Told M.toSorts Bool
+  | .num y => match K.limits v, M.numView y with
+    | none, _ => .error none
+    | some _, .nan | some _, .negInf => .ok false
+    | some _, .posInf => .ok true
+    | some _, .negZero => K.isLessThan v 0
+    | some _, .real q => K.isLessThan v q.ceil
+  | _ => .error none
+
+/-- Whether it is greater. -/
+def Knowledge.isMoreThanNumber (K : Knowledge M.toSorts) (v : Value M) : Value M → Told M.toSorts Bool
+  | .num y => match K.limits v, M.numView y with
+    | none, _ => .error none
+    | some _, .nan | some _, .posInf => .ok false
+    | some _, .negInf => .ok true
+    | some _, .negZero => (K.isLessThan v 1).map not
+    | some _, .real q => (K.isLessThan v (q.floor + 1)).map not
+  | _ => .error none
+
 /-- Whether a Number is less than another one, when that is known. It is not when one of them is *NaN*. -/
 def Knowledge.isLess (K : Knowledge M.toSorts) (v w : Value M) : Told M.toSorts Bool :=
-  otherwise (K.ofIntegers v w (K.isBefore v w)) <| match K.isNaN v, K.isNaN w with
+  otherwise (K.isLessThanNumber v w) <| otherwise (K.isMoreThanNumber w v) <| otherwise (K.ofIntegers v w (K.isBefore v w)) <| match K.isNaN v, K.isNaN w with
     | .ok true, _ | _, .ok true => .ok false
     | _, _ => K.answer .less [v, w]
 
@@ -443,9 +530,73 @@ theorem numLt_nan {x y : M.Number} (h : M.numIs x M.numNaN = true ∨ M.numIs y 
   · rw [numIs_eq h, M.laws.numView_nan] at hl; exact hl
   · rw [numIs_eq h, M.laws.numView_nan] at hl; revert hl; cases M.numView x <;> exact id
 
+theorem isLessThanNumber_sound (hF : F.Knows K) {v w : Value M} {x y : M.Number} {b : Bool} (hv : F.val v = .num x) (hw : F.val w = .num y) (h : K.isLessThanNumber v w = .ok b) :
+    M.numLt x y = b := by
+  unfold Knowledge.isLessThanNumber at h
+  split at h
+  case h_2 => cases h
+  next y' =>
+  cases hw
+  cases hl : K.limits v with
+  | none => rw [hl] at h; cases h
+  | some p =>
+    obtain ⟨l, m⟩ := p
+    obtain ⟨n, hn, _⟩ := limits_sound hF hl
+    rw [hl] at h
+    have hx : M.numView x = .real n := by rw [hv] at hn; exact wholeOf_iff.1 hn
+    generalize hy : M.numView y = u at h
+    refine numLt_of_view hx hy ?_
+    cases u with
+    | nan => cases h; exact ⟨nofun, nofun⟩
+    | negInf => cases h; exact ⟨nofun, nofun⟩
+    | posInf => cases h; exact ⟨fun _ => rfl, fun _ => trivial⟩
+    | negZero =>
+      rw [← isLessThan_sound hF hn h, decide_eq_true_eq]
+      show (n : Rat) < 0 ↔ _
+      rw [← Rat.intCast_zero, Rat.intCast_lt_intCast]
+    | real q =>
+      rw [← isLessThan_sound hF hn h, decide_eq_true_eq]
+      show (n : Rat) < q ↔ _
+      rw [Rat.lt_ceil_iff]
+
+theorem isMoreThanNumber_sound (hF : F.Knows K) {v w : Value M} {x y : M.Number} {b : Bool} (hv : F.val v = .num x) (hw : F.val w = .num y) (h : K.isMoreThanNumber v w = .ok b) :
+    M.numLt y x = b := by
+  unfold Knowledge.isMoreThanNumber at h
+  split at h
+  case h_2 => cases h
+  next y' =>
+  cases hw
+  cases hl : K.limits v with
+  | none => rw [hl] at h; cases h
+  | some p =>
+    obtain ⟨l, m⟩ := p
+    obtain ⟨n, hn, _⟩ := limits_sound hF hl
+    rw [hl] at h
+    have hx : M.numView x = .real n := by rw [hv] at hn; exact wholeOf_iff.1 hn
+    generalize hy : M.numView y = u at h
+    refine numLt_of_view hy hx ?_
+    cases u with
+    | nan => cases h; exact ⟨nofun, nofun⟩
+    | posInf => cases h; exact ⟨nofun, nofun⟩
+    | negInf => cases h; exact ⟨fun _ => rfl, fun _ => nofun⟩
+    | negZero =>
+      obtain ⟨c, hc, rfl⟩ := map_ok h
+      rw [← isLessThan_sound hF hn hc, ← decide_not, decide_eq_true_eq]
+      show (0 : Rat) < (n : Rat) ↔ _
+      rw [← Rat.intCast_zero, Rat.intCast_lt_intCast]; omega
+    | real q =>
+      obtain ⟨c, hc, rfl⟩ := map_ok h
+      rw [← isLessThan_sound hF hn hc, ← decide_not, decide_eq_true_eq]
+      show q < (n : Rat) ↔ _
+      rw [← Rat.floor_lt_iff]; omega
+
 theorem isLess_sound (hF : F.Knows K) {v w : Value M} {x y : M.Number} {b : Bool} (hv : F.val v = .num x) (hw : F.val w = .num y) (h : K.isLess v w = .ok b) : M.numLt x y = b := by
   have nan {v : Value M} {x : M.Number} {b : Bool} (e : F.val v = .num x) (h : K.isNaN v = .ok b) : M.numIs x M.numNaN = b := by
     have := isNaN_sound hF h; rw [e] at this; exact this
+  rcases otherwise_ok h with h | h
+  · exact isLessThanNumber_sound hF hv hw h
+  rcases otherwise_ok h with h | h
+  · exact isMoreThanNumber_sound hF hw hv h
   rcases otherwise_ok h with h | h
   · obtain ⟨h, n, m, hn, hm⟩ := ofIntegers_ok hF h
     rw [← isBefore_sound hF hn hm (by rw [hv, hw]; exact .numbers _ _) h]
