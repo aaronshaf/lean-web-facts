@@ -1,5 +1,6 @@
 import EcmaEngine.StringCorrect
 import Facts.Digits
+import Facts.Trimming
 import Facts.Within
 
 /-!
@@ -27,11 +28,12 @@ def mostTogether : List Shape → Option Nat
 /-- What is known of the value that an operation gives, from what is known of its arguments. -/
 def Op.shape : Op → List Shape → Option Shape
   | .sum, [.number, .number] | .product, [.number, .number] | .quotient, [.number, .number] | .remainder, [.number, .number] | .bits _, [.number, .number] => some .number
-  | .minus, [.number] | .bitNot, [.number] | .rounded _, [.number] | .magnitude, [.number] => some .number
+  | .minus, [.number] | .bitNot, [.number] | .rounded _, [.number] | .magnitude, [.number] | .root, [.number] => some .number
   | .text, [.number] => some (.string 100)
   | .concat, ss => (mostTogether ss).map .string
   | .length, [.string _] => some .number
   | .part, [.string most, .number, .number] => some (.string most)
+  | .trim _, [.string most] => some (.string most)
   | _, _ => none
 
 /-- Each value has the shape at its place. -/
@@ -65,7 +67,7 @@ theorem Op.shape_sound {op : Op} {ss : List Shape} {vs : List (Value M)} {s : Sh
       | cons h₂ h => cases h with
         | nil => cases h₁ <;> cases h₂ <;> cases hs; exact ⟨_, rfl, .number _⟩
         | cons h₃ h => cases h₁ <;> cases h₂ <;> cases hs
-  | minus | bitNot | rounded | magnitude =>
+  | minus | bitNot | rounded | magnitude | root =>
     cases h with
     | nil => cases hs
     | cons h₁ h => cases h with
@@ -113,7 +115,16 @@ theorem Op.shape_sound {op : Op} {ss : List Shape} {vs : List (Value M)} {s : Sh
             rw [M.laws.strLength_eq] at hl ⊢
             rw [M.laws.strUnits_sub, List.length_drop, List.length_take]; omega
           | cons h₄ h => cases h₁ <;> cases h₂ <;> cases h₃ <;> cases hs
-  | isNaN | less | same | truth => cases hs
+  | trim side =>
+    cases h with
+    | nil => cases hs
+    | cons h₁ h => cases h with
+      | nil =>
+        cases h₁ with
+        | number => cases hs
+        | string s hl => cases hs; exact ⟨_, rfl, .string _ (Nat.le_trans (trimmed_length side s) hl)⟩
+      | cons h₂ h => cases h₁ <;> cases hs
+  | isNaN | isWhole | less | same | truth => cases hs
 
 theorem Shape.Has.isLanguageValue {s : Shape} {v : Value M} (h : s.Has v) : v.isLanguageValue = true := by cases h <;> rfl
 
@@ -146,7 +157,8 @@ variable [DecidableEq (Value M)]
 def Knowledge.also (K : Knowledge M.toSorts) (t : Term M.toSorts) : Knowledge M.toSorts where
   shape r := if (r : Nat) = t.ref then some t.shape else K.shape r
   make op vs := if op = t.op ∧ vs = t.args then some (.sym t.ref) else K.make op vs
-  pieces r := if (r : Nat) = t.ref then (if t.op = .concat then some t.args else none) else K.pieces r
+  origin r := if (r : Nat) = t.ref then some (t.op, t.args) else K.origin r
+  is := K.is
 
 /-- Whether a term fits what is known before it: its Symbol is new, its arguments are not, and it has the shape that its operation gives. -/
 def Term.fits (K : Knowledge M.toSorts) (t : Term M.toSorts) : Bool :=
@@ -376,7 +388,6 @@ end
 def Knowledge.free (us : List (Nat × Shape)) : Knowledge M.toSorts where
   shape r := (us.find? fun u => Nat.beq u.1 r).map (·.2)
   make _ _ := none
-  pieces _ := none
 
 theorem free_closed (us : List (Nat × Shape)) : (Knowledge.free us : Knowledge M.toSorts).Closed := fun _ _ _ h => by cases h
 

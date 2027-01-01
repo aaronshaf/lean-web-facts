@@ -1,8 +1,10 @@
 import Facts.Carried
 import Facts.Concat
 import Facts.Conditions
+import Facts.Joining
 import Facts.Lengths
 import Facts.Parsing
+import Facts.Trimming
 
 /-!
 # Expressions with unknowns
@@ -27,6 +29,11 @@ def Knowledge.only (K : Knowledge M.toSorts) : Res M (Value M) → Res M (Value 
     | some _ => .fail unknownFault σ
   | r => r
 
+/-- The result, or the Number or String that it is known to be. -/
+def Knowledge.actually (K : Knowledge M.toSorts) : Res M (Value M) → Res M (Value M)
+  | .ok v σ => .ok (K.actual v) σ
+  | .fail why σ => .fail why σ
+
 /-- A part of a concatenation as a String or an unknown, and how many code units it has at most. -/
 def Knowledge.part (K : Knowledge M.toSorts) (σ : M.Store) (v : Value M) : Option (Value M × Nat) :=
   match K.of v with
@@ -49,6 +56,11 @@ def Knowledge.ofTexts (K : Knowledge M.toSorts) (σ : M.Store) (p : Notation.Pri
       | true => K.join ps
       | false => .error none
     | none => .error none
+  | .join, [.list r, separator] => match (M.elems σ r).all K.isText, separatorOf separator, K.parts σ (between separator (M.elems σ r)) with
+    | true, some _, some (ps, n) => match Nat.ble n M.limits.stringLength with
+      | true => K.join ps
+      | false => .error none
+    | _, _, _ => .error none
   | .stringLength, [v] => match K.isText v with
     | true => (K.lengthOf v).map Prim.nat
     | false => .error none
@@ -59,11 +71,22 @@ def Knowledge.ofTexts (K : Knowledge M.toSorts) (σ : M.Store) (p : Notation.Pri
     | true, .ok n => K.substring v a n
     | true, .error q => .error q
     | false, _ => .error none
+  | .trim, [v, .enum w] => match K.of v with
+    | some (.string most) => match Nat.ble most M.limits.stringLength with
+      | true => K.valueOf (.trim (sideOf w)) [v]
+      | false => .error none
+    | _ => .error none
   | _, _ => .error none
+
+/-- Whether all Strings that a primitive looks at are known: its arguments, and the elements of a List that it puts together. -/
+def Knowledge.readsAll (K : Knowledge M.toSorts) (σ : M.Store) (p : Notation.Prim) (vs : List (Value M)) : Bool :=
+  K.clears vs && match p, vs with
+    | .join, .list r :: _ => K.clears (M.elems σ r)
+    | _, _ => true
 
 /-- A primitive of evaluated arguments: what is known of Strings, and otherwise what stands for it in a run with unknowns (`carried`). -/
 def Knowledge.runPrim (K : Knowledge M.toSorts) (p : Notation.Prim) (E : Env M) : Res M (List (Value M)) → Res M (Value M)
-  | .ok vs σ => match K.clears vs, K.ofTexts σ p vs with
+  | .ok vs σ => match K.readsAll σ p vs, K.ofTexts σ p vs with
     | false, .ok v => .ok v σ
     | _, _ => (carried M p).run K E vs σ
   | .fail why σ => .fail why σ
@@ -110,13 +133,13 @@ def Knowledge.compareTwo (K : Knowledge M.toSorts) (how : Sameness) : Res M (Lis
 mutual
 /-- The value of an expression, and the store after it. -/
 def Knowledge.eval (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) : Exp → M.Store → Res M (Value M)
-  | .var i, σ => readLocal (local? L i) σ
+  | .var i, σ => readLocal (K.actual (local? L i)) σ
   | .lit l, σ => readLiteral (Prim.literal E σ l) σ
   | .list es, σ => makeList (K.evalAll E L es σ)
   | .record s fs es, σ => makeRecord s fs (K.evalAll E L es σ)
-  | .field e f, σ => getField E f (K.only (K.eval E L e σ))
-  | .index e i, σ => getElement (K.eval E L i) (K.eval E L e σ)
-  | .prim p es, σ => K.runPrim p E (K.evalArgs E L es σ)
+  | .field e f, σ => K.actually (getField E f (K.only (K.eval E L e σ)))
+  | .index e i, σ => K.actually (getElement (K.eval E L i) (K.eval E L e σ))
+  | .prim p es, σ => K.actually (K.runPrim p E (K.evalArgs E L es σ))
   | .closure a is, σ => .ok (.closure a (capture L is)) σ
   | .elements e, σ => elementsOf (K.eval E L e σ)
   | .childNodes es, σ => childNodesOf (K.evalArgs E L es σ)
@@ -132,7 +155,7 @@ def Knowledge.evalAll (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) : Lis
 /-- The values of arguments. An optional parameter that is not present can be passed on. -/
 def Knowledge.evalArgs (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) : List Exp → M.Store → Res M (List (Value M))
   | [], σ => .ok [] σ
-  | .var i :: es, σ => prependTo (local? L i) (K.evalArgs E L es σ)
+  | .var i :: es, σ => prependTo (K.actual (local? L i)) (K.evalArgs E L es σ)
   | e :: es, σ => andThen (K.evalArgs E L es) (K.eval E L e σ)
 end
 
@@ -197,13 +220,20 @@ def Knowledge.compareOrderByValue (K : Knowledge M.toSorts) (op : Compare) (vs :
     | true => orRefuse (K.isOrdered op v w).toOption
     | false => .error unknownFault
   | .error _, _ => .error unknownFault
+/-- Whether a value is of a type, when that is known. Whether an unknown Number is an integral one is a question. -/
+def Knowledge.isOf (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) (t : Ty) (v : Value M) : Told M.toSorts Bool :=
+  match K.isA E σ t v with
+  | some b => .ok b
+  | none => match t, K.isNumber v with
+    | .kind .integralNumber, true => K.answer .isWhole [v]
+    | _, _ => .error none
 
 mutual
 /-- Whether a condition holds, and the store after it. -/
 def Knowledge.test (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) : Test → M.Store → Res M Bool
   | .is a b, σ => aboutAll K.areSame (K.evalAll E L [a, b] σ)
   | .isOneOf a bs, σ => aboutAll K.firstIsAmong (K.evalAll E L (a :: bs) σ)
-  | .isA e t, σ => about (fun v σ => orRefuse (K.isA E σ t v)) (K.eval E L e σ)
+  | .isA e t, σ => about (fun v σ => orRefuse (K.isOf E σ t v).toOption) (K.eval E L e σ)
   | .compare op a b, σ => aboutAll (K.compareOrder op) (K.evalAll E L [a, b] σ)
   | .not c, σ => negate (K.test E L c σ)
   | .and cs, σ => K.testAll E L cs σ
@@ -268,6 +298,11 @@ theorem makeList_alike (h : Fills M F R) {x y : Res M (List (Value M))} (hx : Al
   cases hx with
   | ok hR => exact newList_alike h hR _
   | fail => exact .fail
+
+theorem actually_alike (hF : F.Knows K) {x y : Res M (Value M)} (hx : Alike F R F.val x y) : Alike F R F.val (K.actually x) y := by
+  cases hx with
+  | fail => exact .fail
+  | @ok v σ τ hR => rw [← hF.actual v]; exact .ok (a := K.actual v) hR
 
 theorem only_alike {x y : Res M (Value M)} (hx : Alike F R F.val x y) : Alike F R F.val (K.only x) y ∧ ∀ v σ, K.only x = .ok v σ → K.of v = none := by
   cases hx with
@@ -452,6 +487,14 @@ theorem parts_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : ∀ {vs 
       · simp only [List.map_cons, Prim.strsOfParts, ho, hos]
     · cases hp
 
+theorem all_texts (hF : F.Knows K) : ∀ {vs : List (Value M)}, vs.all K.isText = true → ∃ ss : List M.Str, vs.map F.val = ss.map .str
+  | [], _ => ⟨[], rfl⟩
+  | v :: vs, ht => by
+    rw [List.all_cons, Bool.and_eq_true] at ht
+    obtain ⟨s, hs⟩ := isText_sound hF ht.1
+    obtain ⟨ss, hss⟩ := all_texts hF ht.2
+    exact ⟨s :: ss, by rw [List.map_cons, List.map_cons, hs, hss]⟩
+
 /-- spec 025 FR4, FR6: what is said of Strings that are unknown is what the primitive gives for the values that they have. -/
 theorem ofTexts_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {p : Notation.Prim} {vs : List (Value M)} {v : Value M} (hv : K.ofTexts σ p vs = .ok v) (E' : Env M) :
     Prim.run p E' (vs.map F.val) τ = .ok (F.val v) τ := by
@@ -470,6 +513,22 @@ theorem ofTexts_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {p : Not
         show Machine.Prim.stringConcat E' (vs.map F.val) τ = _
         unfold Machine.Prim.stringConcat
         rw [few, ho, join_sound hF hv hs]; rfl
+      · cases hv
+    · cases hv
+  · next r separator =>
+    split at hv
+    · next t ps n ht hsep hp =>
+      obtain ⟨ss, hs, ho, hl⟩ := parts_sound h hF hR hp
+      split at hv
+      · next hn =>
+        rw [Nat.ble_eq] at hn
+        have same : F.val separator = separator := by cases separator <;> first | rfl | cases hsep
+        obtain ⟨ts, hts⟩ := all_texts hF ht
+        rw [between_map, hts, same] at ho hl
+        have := (between_parts (σ := τ) hsep ts).1.symm.trans ho
+        cases this
+        rw [List.map_cons, List.map_cons, List.map_nil, same, join_sound hF hv hs]
+        exact join_gives E' hsep ((h.elems r hR).trans hts) (Nat.le_trans hl hn)
       · cases hv
     · cases hv
   · next w =>
@@ -503,6 +562,19 @@ theorem ofTexts_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {p : Not
       show (match Nat.ble a (M.strLength s) with | true => Prim.pure (.str (M.strSub s a (M.strLength s))) τ | false => _) = _
       rw [show Nat.ble a (M.strLength s) = true by rw [Nat.ble_eq]; exact h₁]; rfl
     · cases hv
+    · cases hv
+  · next w how =>
+    split at hv
+    · next most hs =>
+      split at hv
+      · next hl =>
+        have has := hF.val_has hs
+        cases e : F.val w <;> rw [e] at has <;> cases has
+        next s short =>
+        rw [Nat.ble_eq] at hl
+        rw [List.map_cons, List.map_cons, List.map_nil, e, hF.valueOf hv (w := .str (trimmed (sideOf how) s)) (by rw [List.map_cons, List.map_nil, e]; rfl)]
+        exact trim_gives E' τ how (Nat.le_trans short hl)
+      · cases hv
     · cases hv
   · cases hv
 
@@ -606,7 +678,7 @@ theorem compareTwo_alike (hF : F.Knows K) (how : Sameness) {x y : Res M (List (V
 mutual
 /-- spec 025 FR2: what an expression gives with unknowns is what it gives with any values in their place. -/
 theorem eval_alike (h : Fills M F R) (hF : F.Knows K) : ∀ (e : Exp) {σ τ : M.Store}, R σ τ → Alike F R F.val (K.eval E L e σ) (Machine.eval (F.env E) (F.locals L) e τ)
-  | .var i, _, _, hR => by simp only [Knowledge.eval, Machine.eval, F.local?_locals]; exact readLocal_alike hR _
+  | .var i, _, _, hR => by simp only [Knowledge.eval, Machine.eval, F.local?_locals]; rw [← hF.actual (local? L i)]; exact readLocal_alike hR _
   | .lit l, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact readLiteral_alike h hF hR l
   | .closure a is, σ, _, hR => by
     simp only [Knowledge.eval, Machine.eval, capture_eq, ← F.vals_eq]
@@ -616,10 +688,11 @@ theorem eval_alike (h : Fills M F R) (hF : F.Knows K) : ∀ (e : Exp) {σ τ : M
   | .field e f, _, _, hR => by
     simp only [Knowledge.eval, Machine.eval]
     have := only_alike (K := K) (eval_alike h hF e hR)
-    exact getField_alike h hF f this.1 this.2
+    exact actually_alike hF (getField_alike h hF f this.1 this.2)
   | .index e i, _, _, hR => by
     have he : Alike F R F.val (K.eval E L e _) (Machine.eval (F.env E) (F.locals L) e _) := eval_alike h hF e hR
     simp only [Knowledge.eval, Machine.eval]
+    refine actually_alike hF ?_
     revert he
     generalize K.eval E L e _ = x, Machine.eval (F.env E) (F.locals L) e _ = y
     intro he
@@ -630,7 +703,7 @@ theorem eval_alike (h : Fills M F R) (hF : F.Knows K) : ∀ (e : Exp) {σ τ : M
       cases elements? v with
       | none => exact .fail
       | some r => exact elementAt_alike h r (eval_alike h hF i hR)
-  | .prim p es, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact runPrim_alike h hF (evalArgs_alike h hF es hR)
+  | .prim p es, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact actually_alike hF (runPrim_alike h hF (evalArgs_alike h hF es hR))
   | .elements e, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact elementsOf_alike h (eval_alike h hF e hR)
   | .childNodes es, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact childNodesOf_alike (evalArgs_alike h hF es hR)
   | .asCompletion e, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact toCompletion_alike hF (eval_alike h hF e hR)
@@ -654,11 +727,22 @@ theorem evalArgs_alike (h : Fills M F R) (hF : F.Knows K) : ∀ (es : List Exp) 
   | e :: es, _, _, hR => by
     have rest {σ τ : M.Store} (hR : R σ τ) : Alike F R (List.map F.val) (K.evalArgs E L es σ) (Machine.evalArgs (F.env E) (F.locals L) es τ) := evalArgs_alike h hF es hR
     cases e with
-    | var i => simp only [Knowledge.evalArgs, Machine.evalArgs, F.local?_locals]; exact prependTo_alike (rest hR)
+    | var i => simp only [Knowledge.evalArgs, Machine.evalArgs, F.local?_locals]; rw [← hF.actual (local? L i)]; exact prependTo_alike (rest hR)
     | _ =>
       simp only [Knowledge.evalArgs, Machine.evalArgs]
       exact andThen_alike (eval_alike h hF _ hR) fun hR => rest hR
 end
+
+theorem isOf_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {t : Ty} {v : Value M} {b : Bool} (hb : K.isOf E σ t v = .ok b) : Machine.isA (F.env E) τ t (F.val v) = b := by
+  unfold Knowledge.isOf at hb
+  split at hb
+  · next hs => cases hb; exact Knowledge.isA_sound h hF hR hs
+  · split at hb
+    · next hn _ =>
+      obtain ⟨x, hx⟩ := isNumber_sound hF hn
+      rw [hx]
+      exact hF.answer hb (by rw [List.map_cons, List.map_nil, hx]; rfl)
+    · cases hb
 
 /-! ## Conditions -/
 
@@ -883,7 +967,7 @@ theorem test_alike (h : Fills M F R) (hF : F.Knows K) : ∀ (c : Test) {σ τ : 
   | .isOneOf a bs, _, _, hR => by simp only [Knowledge.test, Machine.test]; exact aboutAll_alike (evalAll_alike h hF _ hR) (firstIsAmong_says hF)
   | .isA e t, _, _, hR => by
     simp only [Knowledge.test, Machine.test, isAOf]
-    exact about_alike (eval_alike h hF e hR) fun v _ _ _ hR hb => congrArg Except.ok (Knowledge.isA_sound h hF hR (orRefuse_ok hb))
+    exact about_alike (eval_alike h hF e hR) fun v _ _ _ hR hb => congrArg Except.ok (isOf_sound h hF hR (toOption_ok (orRefuse_ok hb)))
   | .compare op a b, _, _, hR => by simp only [Knowledge.test, Machine.test]; exact aboutAll_alike (evalAll_alike h hF _ hR) (compareOrder_says hF op)
   | .not c, _, _, hR => by simp only [Knowledge.test, Machine.test]; exact negate_alike (test_alike h hF c hR)
   | .and cs, _, _, hR => by simp only [Knowledge.test, Machine.test]; exact testAll_alike h hF cs hR

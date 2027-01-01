@@ -23,6 +23,11 @@ inductive Rounding where
   | ceil | floor | round | trunc
 deriving DecidableEq, Repr
 
+/-- Where white space is taken away from a String (§22.1.3.32.1): where it begins, where it ends, or at both ends. -/
+inductive Side where
+  | start | stop | both
+deriving DecidableEq, Repr
+
 /-- An operation on values of the language. -/
 inductive Op where
   /-- Number::add (§6.1.6.1.7) -/
@@ -43,6 +48,8 @@ inductive Op where
   | rounded (how : Rounding)
   /-- a Number without its sign (§21.3.2.1) -/
   | magnitude
+  /-- the square root of a Number (§21.3.2.32) -/
+  | root
   /-- the text of a Number (§6.1.6.1.20) with the radix 10 -/
   | text
   /-- the concatenation of some Strings (§6.1.4) -/
@@ -51,8 +58,12 @@ inductive Op where
   | length
   /-- what is in a String from one place up to another one (§6.1.4, substring) -/
   | part
+  /-- a String without the white space at an end, or at both -/
+  | trim (side : Side)
   /-- whether a Number is *NaN* -/
   | isNaN
+  /-- whether a Number is an integral one (§6.1.6.1) -/
+  | isWhole
   /-- whether a Number is less than another one (§6.1.6.1.12), and not when one of them is *NaN*; or whether a String comes before another one (§7.2.12) -/
   | less
   /-- whether two Numbers or two Strings are the same, for one of the operations of §7.2 that say it -/
@@ -64,7 +75,7 @@ deriving DecidableEq, Repr
 /-- All of them, for whoever looks for one. -/
 def Op.all : List Op :=
   [.sum, .minus, .product, .quotient, .remainder, .bits .and, .bits .xor, .bits .or, .bits .left, .bits .right, .bits .rightZero, .bitNot, .rounded .ceil, .rounded .floor, .rounded .round,
-    .rounded .trunc, .magnitude, .text, .concat, .length, .part, .isNaN, .less,
+    .rounded .trunc, .magnitude, .root, .text, .concat, .length, .part, .trim .start, .trim .stop, .trim .both, .isNaN, .isWhole, .less,
     .same .type, .same .value, .same .valueZero, .same .strict, .truth]
 
 theorem Op.mem_all (op : Op) : op ∈ Op.all := by cases op <;> first | (rename_i k; cases k <;> decide) | decide
@@ -151,6 +162,24 @@ def Bits.value (op : Bits) (x y : M.Number) : Int :=
   | .right => Int.fdiv (int32 x) (2 ^ (bits32 y % 32) : Nat)
   | .rightZero => (bits32 x / 2 ^ (bits32 y % 32) : Nat)
 
+/-- The side that an enum of the text means. -/
+def sideOf (w : Name) : Side :=
+  match Nat.beq w n%"start", Nat.beq w n%"end" with
+  | true, _ => .start
+  | false, true => .stop
+  | false, false => .both
+
+/-- Some code units without the white space that is there. They are read as code points (§22.1.3.32.1). -/
+def trimUnits (spaces : Chars) (side : Side) (us : List Nat) : List Nat :=
+  let cs := Prim.codePointsOf us
+  Prim.encode (match side with
+    | .start => Prim.trimStart spaces cs
+    | .stop => (Prim.trimStart spaces cs.reverse).reverse
+    | .both => (Prim.trimStart spaces (Prim.trimStart spaces cs).reverse).reverse)
+
+/-- A String without the white space at an end, or at both. -/
+def trimmed (side : Side) (s : M.Str) : M.Str := M.strOfUnits (trimUnits M.unicode.spaceSeparators side (M.strUnits s))
+
 /-- The integer that is close to a rational number. -/
 def Rounding.of : Rounding → Rat → Int
   | .ceil, q => q.ceil
@@ -170,6 +199,13 @@ def magnitudeOf (x : M.Number) : M.Number :=
   | true => M.numNeg x
   | false => x
 
+/-- Math.sqrt (§21.3.2.32) -/
+def rootOf (x : M.Number) : M.Number :=
+  match M.numView x with
+  | .real q => if q < 0 then M.numNaN else if q = 0 then x else M.numSqrt x
+  | .negInf => M.numNaN
+  | _ => x
+
 /-- The natural number that a Number is, and 0 for one that is none. -/
 def naturalOf (x : M.Number) : Nat :=
   match Prim.intOfNum x with
@@ -187,11 +223,14 @@ def Op.value : Op → List (Value M) → Option (Value M)
   | .bitNot, [.num x] => some (.num (M.numOf (.int (-int32 x - 1))))
   | .rounded how, [.num x] => some (.num (roundedOf how x))
   | .magnitude, [.num x] => some (.num (magnitudeOf x))
+  | .root, [.num x] => some (.num (rootOf x))
   | .text, [.num x] => some (.str (M.strOfUnits (numberUnits x)))
   | .concat, vs => (strings vs).map fun ss => .str (Prim.concatAll 64 ss)
   | .length, [.str s] => some (.num (M.numOf (.int (M.strLength s))))
   | .part, [.str s, .num x, .num y] => some (.str (M.strSub s (naturalOf x) (naturalOf y)))
+  | .trim side, [.str s] => some (.str (trimmed side s))
   | .isNaN, [.num x] => some (.bool (M.numIs x M.numNaN))
+  | .isWhole, [.num x] => some (.bool (Prim.intOfNum x).isSome)
   | .less, [.num x, .num y] => some (.bool (M.numLt x y))
   | .less, [.str s, .str t] => some (.bool (unitsLess (M.strUnits s) (M.strUnits t)))
   | .same how, [v, w] => some (.bool (compared how v w))

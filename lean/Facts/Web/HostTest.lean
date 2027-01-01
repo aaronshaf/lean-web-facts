@@ -28,7 +28,6 @@ def K : Knowledge M.toSorts where
     | false, true => some (.string 100)
     | false, false => none
   make _ _ := none
-  pieces _ := none
 
 idl_fragment ofAPage := "[Exposed=Window] interface Switch { undefined turn(DOMString to, optional long steps = 2); };"
 
