@@ -22,8 +22,7 @@ structure Reach (M : Model) where
   alloc : ∀ {σ k fs}, Good σ → (∀ t ∈ Holds.refs (present fs), Has σ t) →
     Good (M.alloc σ k fs).2 ∧ Has (M.alloc σ k fs).2 (M.alloc σ k fs).1 ∧ ∀ t, Has σ t → Has (M.alloc σ k fs).2 t
   /-- Such an object can have any of them in it, and nothing goes away. -/
-  change : ∀ {σ τ r} {f : Cell M → Cell M}, Good σ → Has σ r → (∀ c, (∀ t ∈ Holds.refs c, Has σ t) → ∀ t ∈ Holds.refs (f c), Has σ t) →
-    (∀ r', cellAt τ r' = if r' = r then (cellAt σ r').map f else cellAt σ r') → Good τ ∧ ∀ t, Has σ t → Has τ t
+  change : ∀ {σ τ r} {f : Cell M → Cell M}, Good σ → Has σ r → (∀ c, (∀ t ∈ Holds.refs c, Has σ t) → ∀ t ∈ Holds.refs (f c), Has σ t) → Changes σ τ r f → Good τ ∧ ∀ t, Has σ t → Has τ t
   /-- The implementation gets no further either. -/
   answers : ∀ {σ τ what args v}, Good σ → (∀ t ∈ Holds.refs args, Has σ t) → M.implementation what args σ = some (.ok (v, τ)) →
     Good τ ∧ (∀ t, Has σ t → Has τ t) ∧ ∀ t ∈ v.refs, Has τ t
@@ -289,14 +288,7 @@ theorem push_goes {v : Value M} (hσ : G.Good σ) (hr : G.Has σ r) (hv : G.In �
 theorem removeFirst_goes (hσ : G.Good σ) (hr : G.Has σ r) : G.Goes σ (M.removeFirst σ r) :=
   G.change hσ hr (fun _ hc => by rw [cell_in] at hc ⊢; exact ⟨hc.1, in_tail hc.2.1, hc.2.2⟩) (G.laws.removeFirst σ r)
 theorem setProp_goes {k : Key M.toSorts} {p : Ecma.Property M.toSorts} (hσ : G.Good σ) (hr : G.Has σ r) (hk : G.In σ k) (hp : G.In σ p) : G.Goes σ (M.setProp σ r k p) := by
-  obtain ⟨f, hf, h⟩ : ∃ f : Cell M → List (Key M.toSorts × Ecma.Property M.toSorts), (∀ c, ∀ q ∈ f c, q ∈ c.props ∨ q.2 = p ∧ (q.1 = k ∨ ∃ p', (q.1, p') ∈ c.props)) ∧
-      ∀ r', cellAt (M.setProp σ r k p) r' = if r' = r then (cellAt σ r').map fun c => { c with props := f c } else cellAt σ r' := by
-    obtain ⟨f, hf, h⟩ := G.laws.setProp σ r k p r
-    refine ⟨f, hf, fun r' => ?_⟩
-    by_cases hr' : r' = r
-    · rw [hr']; exact h
-    · obtain ⟨_, _, h'⟩ := G.laws.setProp σ r k p r'
-      rw [h', ite_eq_right hr', ite_eq_right hr']
+  obtain ⟨f, hf, h⟩ := G.laws.setProp σ r k p
   refine G.change hσ hr (fun c hc => ?_) h
   rw [cell_in] at hc ⊢
   refine ⟨hc.1, hc.2.1, in_list.2 fun q hq => ?_, hc.2.2.2⟩
@@ -311,26 +303,12 @@ theorem setProp_goes {k : Key M.toSorts} {p : Ecma.Property M.toSorts} (hσ : G.
     · rw [h₁]; exact hk
     · exact ((in_pair (G := G) (x := q.1) (y := p')).mp (in_list.1 hc.2.2.1 _ h₁)).1
 theorem removeProp_goes {k : Key M.toSorts} (hσ : G.Good σ) (hr : G.Has σ r) : G.Goes σ (M.removeProp σ r k) := by
-  obtain ⟨f, hf, h⟩ : ∃ f : Cell M → List (Key M.toSorts × Ecma.Property M.toSorts), (∀ c, ∀ q ∈ f c, q ∈ c.props) ∧
-      ∀ r', cellAt (M.removeProp σ r k) r' = if r' = r then (cellAt σ r').map fun c => { c with props := f c } else cellAt σ r' := by
-    obtain ⟨f, hf, h⟩ := G.laws.removeProp σ r k r
-    refine ⟨f, hf, fun r' => ?_⟩
-    by_cases hr' : r' = r
-    · rw [hr']; exact h
-    · obtain ⟨_, _, h'⟩ := G.laws.removeProp σ r k r'
-      rw [h', ite_eq_right hr', ite_eq_right hr']
+  obtain ⟨f, hf, h⟩ := G.laws.removeProp σ r k
   refine G.change hσ hr (fun c hc => ?_) h
   rw [cell_in] at hc ⊢
   exact ⟨hc.1, hc.2.1, in_sub hc.2.2.1 (hf c), hc.2.2.2⟩
 theorem setBinding_goes {n : M.Str} {b : Binding M.toSorts} (hσ : G.Good σ) (hr : G.Has σ r) (hb : G.In σ b) : G.Goes σ (M.setBinding σ r n b) := by
-  obtain ⟨f, hf, h⟩ : ∃ f : Cell M → List (M.Str × Binding M.toSorts), (∀ c, ∀ q ∈ f c, q ∈ c.bindings ∨ q.2 = b) ∧
-      ∀ r', cellAt (M.setBinding σ r n b) r' = if r' = r then (cellAt σ r').map fun c => { c with bindings := f c } else cellAt σ r' := by
-    obtain ⟨f, hf, h⟩ := G.laws.setBinding σ r n b r
-    refine ⟨f, hf, fun r' => ?_⟩
-    by_cases hr' : r' = r
-    · rw [hr']; exact h
-    · obtain ⟨_, _, h'⟩ := G.laws.setBinding σ r n b r'
-      rw [h', ite_eq_right hr', ite_eq_right hr']
+  obtain ⟨f, hf, h⟩ := G.laws.setBinding σ r n b
   refine G.change hσ hr (fun c hc => ?_) h
   rw [cell_in] at hc ⊢
   refine ⟨hc.1, hc.2.1, hc.2.2.1, in_list.2 fun q hq => ?_, hc.2.2.2.2⟩
@@ -339,14 +317,7 @@ theorem setBinding_goes {n : M.Str} {b : Binding M.toSorts} (hσ : G.Good σ) (h
   · show G.In σ q.2
     rw [h₂]; exact hb
 theorem removeBinding_goes {n : M.Str} (hσ : G.Good σ) (hr : G.Has σ r) : G.Goes σ (M.removeBinding σ r n) := by
-  obtain ⟨f, hf, h⟩ : ∃ f : Cell M → List (M.Str × Binding M.toSorts), (∀ c, ∀ q ∈ f c, q ∈ c.bindings) ∧
-      ∀ r', cellAt (M.removeBinding σ r n) r' = if r' = r then (cellAt σ r').map fun c => { c with bindings := f c } else cellAt σ r' := by
-    obtain ⟨f, hf, h⟩ := G.laws.removeBinding σ r n r
-    refine ⟨f, hf, fun r' => ?_⟩
-    by_cases hr' : r' = r
-    · rw [hr']; exact h
-    · obtain ⟨_, _, h'⟩ := G.laws.removeBinding σ r n r'
-      rw [h', ite_eq_right hr', ite_eq_right hr']
+  obtain ⟨f, hf, h⟩ := G.laws.removeBinding σ r n
   refine G.change hσ hr (fun c hc => ?_) h
   rw [cell_in] at hc ⊢
   exact ⟨hc.1, hc.2.1, hc.2.2.1, in_sub hc.2.2.2.1 (hf c), hc.2.2.2.2⟩

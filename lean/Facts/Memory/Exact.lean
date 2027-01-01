@@ -60,16 +60,17 @@ theorem cellAt_exact (σ : EcmaEngine.Store) (r : Ref) : cellAt (M := withAnswer
     have hs : (withAnswers p answers).suspended σ r = c.suspended := by show EcmaEngine.Store.suspended σ r = _; unfold EcmaEngine.Store.suspended; rw [h]
     rw [hf, he, hp, hb, hs]
 
-theorem cellAt_change {f : EcmaEngine.Cell → EcmaEngine.Cell} {g : Memory.Cell (withAnswers p answers) → Memory.Cell (withAnswers p answers)} (h : ∀ c, shown (f c) = g (shown c))
-    (σ : EcmaEngine.Store) (r r' : Ref) :
-    cellAt (M := withAnswers p answers) (σ.change f r) r' = if r' = r then (cellAt (M := withAnswers p answers) σ r').map g else cellAt (M := withAnswers p answers) σ r' := by
-  refine (cellAt_exact (σ.change f r) r').trans ?_
-  rw [EcmaEngine.Store.cell?_change]
-  have hc := cellAt_exact (p := p) (answers := answers) σ r'
-  split
-  · refine .trans ?_ (congrArg (Option.map g) hc).symm
-    rw [Option.map_map, Option.map_map]; exact congrArg (Option.map · _) (funext h)
-  · exact hc.symm
+theorem changes {f : EcmaEngine.Cell → EcmaEngine.Cell} {g : Memory.Cell (withAnswers p answers) → Memory.Cell (withAnswers p answers)} (h : ∀ c, shown (f c) = g (shown c))
+    (σ : EcmaEngine.Store) (r : Ref) : Changes (M := withAnswers p answers) σ (σ.change f r) r g where
+  next := rfl
+  cells r' := by
+    refine (cellAt_exact (σ.change f r) r').trans ?_
+    rw [EcmaEngine.Store.cell?_change]
+    have hc := cellAt_exact (p := p) (answers := answers) σ r'
+    split
+    · refine .trans ?_ (congrArg (Option.map g) hc).symm
+      rw [Option.map_map, Option.map_map]; exact congrArg (Option.map · _) (funext h)
+    · exact hc.symm
 
 theorem elems_eq (c : EcmaEngine.Cell) {vs ws : List (Val sorts)} (h : vs = ws) :
     ({ shown c with elems := vs } : Memory.Cell (withAnswers p answers)) = { shown c with elems := ws } := by rw [h]
@@ -87,7 +88,10 @@ theorem exact_cells : CellLaws (withAnswers p answers) where
     split at h
     · cases h
     · rfl
-  alloc_new σ k fs := (cellAt_exact (p := p) (answers := answers) σ _).trans (congrArg (Option.map _) (EcmaEngine.Store.cell?_new σ _))
+  below {σ r} h := Classical.byContradiction fun hn => h <| (cellAt_exact (p := p) (answers := answers) σ r).trans <|
+    congrArg (Option.map _) (EcmaEngine.Memory.get?_none σ.cells (Nat.le_of_not_lt hn))
+  alloc_next _ _ _ := rfl
+  next_alloc _ _ _ := rfl
   alloc σ k fs r := by
     refine (cellAt_exact (p := p) (answers := answers) _ r).trans ?_
     refine (congrArg (Option.map _) (EcmaEngine.Store.cell?_add σ _ r)).trans ?_
@@ -95,23 +99,21 @@ theorem exact_cells : CellLaws (withAnswers p answers) where
     split
     · rfl
     · exact (cellAt_exact σ r).symm
-  setField σ r f v r' := cellAt_change (fun _ => rfl) σ r r'
-  setElems σ r vs r' := cellAt_change (f := (·.withElems (.ofList vs))) (g := fun c => { c with elems := vs }) (fun c => elems_eq c (Row.toList_ofList vs)) σ r r'
-  extend σ r other vs r' := cellAt_change (f := (·.withElems ((EcmaEngine.Store.elems σ other).pushAll vs))) (g := fun c => { c with elems := (withAnswers p answers).elems σ other ++ vs })
-    (fun c => elems_eq c (Row.toList_pushAll vs (EcmaEngine.Store.elems σ other))) σ r r'
-  setElem σ r i v r' := cellAt_change (f := fun c => c.withElems (c.elems.set i v)) (g := fun c => { c with elems := c.elems.set i v })
-    (fun c => elems_eq c (Row.toList_set c.elems i v)) σ r r'
-  push σ r v r' := cellAt_change (f := fun c => c.withElems (c.elems.push v)) (g := fun c => { c with elems := c.elems ++ [v] }) (fun c => elems_eq c (Row.toList_push c.elems v)) σ r r'
-  removeFirst σ r r' := cellAt_change (f := fun c => c.withElems c.elems.removeFirst) (g := fun c => { c with elems := c.elems.tail })
-    (fun c => elems_eq c (Row.toList_removeFirst c.elems)) σ r r'
-  setProp σ r k q r' := ⟨fun c => write (Hashed.same (κ := Key sorts)) k q c.props, fun _ _ h => mem_write h,
-    cellAt_change (fun c => congrArg (fun ps => ({ shown c with props := ps } : Memory.Cell (withAnswers p answers))) (Pairs.toList_set c.props k q)) σ r r'⟩
-  removeProp σ r k r' := ⟨fun c => erase (Hashed.same (κ := Key sorts)) k c.props, fun _ _ h => mem_erase h,
-    cellAt_change (fun c => congrArg (fun ps => ({ shown c with props := ps } : Memory.Cell (withAnswers p answers))) (Pairs.toList_remove c.props k)) σ r r'⟩
-  setBinding σ r n b r' := ⟨fun c => write (Hashed.same (κ := Text)) n b c.bindings, fun _ _ h => (mem_write h).imp id (·.1),
-    cellAt_change (fun c => congrArg (fun bs => ({ shown c with bindings := bs } : Memory.Cell (withAnswers p answers))) (Pairs.toList_set c.bindings n b)) σ r r'⟩
-  removeBinding σ r n r' := ⟨fun c => erase (Hashed.same (κ := Text)) n c.bindings, fun _ _ h => mem_erase h,
-    cellAt_change (fun c => congrArg (fun bs => ({ shown c with bindings := bs } : Memory.Cell (withAnswers p answers))) (Pairs.toList_remove c.bindings n)) σ r r'⟩
-  setSuspended σ r fs r' := cellAt_change (fun _ => rfl) σ r r'
+  setField σ r f v := changes (fun _ => rfl) σ r
+  setElems σ r vs := changes (f := (·.withElems (.ofList vs))) (g := fun c => { c with elems := vs }) (fun c => elems_eq c (Row.toList_ofList vs)) σ r
+  extend σ r other vs := changes (f := (·.withElems ((EcmaEngine.Store.elems σ other).pushAll vs))) (g := fun c => { c with elems := (withAnswers p answers).elems σ other ++ vs })
+    (fun c => elems_eq c (Row.toList_pushAll vs (EcmaEngine.Store.elems σ other))) σ r
+  setElem σ r i v := changes (f := fun c => c.withElems (c.elems.set i v)) (g := fun c => { c with elems := c.elems.set i v }) (fun c => elems_eq c (Row.toList_set c.elems i v)) σ r
+  push σ r v := changes (f := fun c => c.withElems (c.elems.push v)) (g := fun c => { c with elems := c.elems ++ [v] }) (fun c => elems_eq c (Row.toList_push c.elems v)) σ r
+  removeFirst σ r := changes (f := fun c => c.withElems c.elems.removeFirst) (g := fun c => { c with elems := c.elems.tail }) (fun c => elems_eq c (Row.toList_removeFirst c.elems)) σ r
+  setProp σ r k q := ⟨fun c => write (Hashed.same (κ := Key sorts)) k q c.props, fun _ _ h => mem_write h,
+    changes (fun c => congrArg (fun ps => ({ shown c with props := ps } : Memory.Cell (withAnswers p answers))) (Pairs.toList_set c.props k q)) σ r⟩
+  removeProp σ r k := ⟨fun c => erase (Hashed.same (κ := Key sorts)) k c.props, fun _ _ h => mem_erase h,
+    changes (fun c => congrArg (fun ps => ({ shown c with props := ps } : Memory.Cell (withAnswers p answers))) (Pairs.toList_remove c.props k)) σ r⟩
+  setBinding σ r n b := ⟨fun c => write (Hashed.same (κ := Text)) n b c.bindings, fun _ _ h => (mem_write h).imp id (·.1),
+    changes (fun c => congrArg (fun bs => ({ shown c with bindings := bs } : Memory.Cell (withAnswers p answers))) (Pairs.toList_set c.bindings n b)) σ r⟩
+  removeBinding σ r n := ⟨fun c => erase (Hashed.same (κ := Text)) n c.bindings, fun _ _ h => mem_erase h,
+    changes (fun c => congrArg (fun bs => ({ shown c with bindings := bs } : Memory.Cell (withAnswers p answers))) (Pairs.toList_remove c.bindings n)) σ r⟩
+  setSuspended σ r fs := changes (fun _ => rfl) σ r
 
 end Facts.Memory

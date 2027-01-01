@@ -325,12 +325,11 @@ instance : Holds (Cell M) where
 def cellAt (σ : M.Store) (r : Ref) : Option (Cell M) :=
   (M.kind σ r).map fun kind => { kind, fields := M.fields σ r, elems := M.elems σ r, props := M.props σ r, bindings := M.bindings σ r, suspended := M.suspended σ r }
 
-/-- There is something at the address. -/
-def Has (σ : M.Store) (r : Ref) : Prop := M.kind σ r ≠ none
+/-- The address that the next cell gets. -/
+def next (σ : M.Store) : Ref := (M.alloc σ 0 []).1
 
-theorem has_iff {σ : M.Store} {r : Ref} : Has σ r ↔ cellAt σ r ≠ none := by
-  unfold Has cellAt
-  cases M.kind σ r <;> simp
+/-- The store has given out this address. There is a cell at it in every store that a run makes. -/
+def Has (σ : M.Store) (r : Ref) : Prop := r < next σ
 
 end
 

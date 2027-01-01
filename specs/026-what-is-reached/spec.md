@@ -13,6 +13,7 @@ A function can change only what it can get to: its arguments, its variables, wha
 - **FR1 — What is in a cell.** `Facts.Memory` MUST say which addresses are in a value, a property, a binding, an activation and a cell of the store, and that each operation of the store changes the cell that it is about, and no other one. That is a structure of laws that a model has to keep, and a theorem for lean-web's exact model.
 - **FR2 — No step gets further.** Take any set of objects with no way out of it: what is in one of them is one of them. When the activations, the contexts, the agent and the host have only these, then a step MUST leave every other object as it was, and after it those again MUST have only these and new ones. That holds for all primitives, actions, expressions, conditions and instructions, for the answers that are known without the steps, for CreateIntrinsics, and for the search for garbage, which finds only what somebody holds weakly.
 - **FR3 — What is asked of others.** What the steps can't say has to be shown by whoever brings it: an implementation (`Facts.Memory.AnswersInside`) and a host (`Facts.Memory.Reach.HostKeeps`) MUST neither keep nor give away an object that they didn't get. For lean-web's calendars and for the time zones of its engines there MUST be a theorem.
+- **FR5 — More garbage.** A store that has the cells of another one where they were, and maybe others behind them, MUST be related to it as a world with its cells elsewhere is (spec 020 FR2), when nothing leads out of the first one. So no step can tell whether somebody has left more behind.
 - **FR4 — What is refused.** For an implementation and a host that do something else there MUST be an example that isn't one of these.
 
 ## Verification plan
@@ -22,6 +23,7 @@ A function can change only what it can get to: its arguments, its variables, wha
 | FR1 | `class Facts.Memory.Holds`, `structure Facts.Memory.CellLaws`, `theorem Facts.Memory.exact_cells` | proof |
 | FR2 | `theorem Facts.Memory.came`, which is `theorem Facts.Memory.Reach.step_ends` for one set; its parts are `run_gives` (primitives), `act_acts` (actions), `eval_gives`, `test_keeps`, `answer_goes` (answers without the steps), `createIntrinsics_keeps`, `garbage_in` and `collect_goes` in `Facts.Memory.Reach` | proof |
 | FR3 | `theorem Facts.Memory.answers_inside`, `instance Facts.Memory.zones_own` | proof |
+| FR5 | `theorem Facts.Memory.more` for the exact store; `theorem Facts.step_goes` goes on from there | proof |
 | FR4 | `lean/Example/Memory.lean` | conformance |
 
 ## Decision log
@@ -29,6 +31,10 @@ A function can change only what it can get to: its arguments, its variables, wha
 ### DEC-1 — For any notion of what can be reached
 
 The lemmas speak of a `Facts.Memory.Reach`: which objects somebody can get to in a store, and in which stores that makes sense, with the few things that have to hold when something is made or changed. So one proof serves for all such notions, and a new primitive in lean-web needs one new lemma.
+
+### DEC-3 — What is there
+
+An object is there when the store has given out its address. In a store that a run makes there is a cell at each of these. lean-web's type of stores doesn't say so, but then nothing here needs to ask for it.
 
 ### DEC-2 — A stop counts, too
 

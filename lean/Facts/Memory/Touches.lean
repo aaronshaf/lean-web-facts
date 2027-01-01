@@ -60,31 +60,38 @@ theorem mem_local {L : Array (Value M)} {i : Nat} {t : Ref} (h : t ∈ (local? L
 
 /-! ## What the operations of a store change -/
 
-/-- spec 026 FR1: each operation of the store changes the cell that it is about, and that one only. Where there is none, none comes. -/
+/-- The store `τ` has another cell at `r`, if there is one in `σ`, and is the same otherwise. -/
+structure Changes (σ τ : M.Store) (r : Ref) (f : Cell M → Cell M) : Prop where
+  next : next τ = next σ
+  cells : ∀ r', cellAt τ r' = if r' = r then (cellAt σ r').map f else cellAt σ r'
+
+/-- spec 026 FR1: each operation of the store changes the cell that it is about, and that one only. Where there is none, none comes. A new cell gets the next address, whatever is in it. -/
 structure CellLaws (M : Model) : Prop where
   /-- The keys are those of the properties. -/
   keys : ∀ (σ : M.Store) r, M.propKeys σ r = (M.props σ r).map (·.1)
   bindings_none : ∀ (σ : M.Store) r, M.kind σ r = none → M.bindings σ r = []
-  alloc_new : ∀ (σ : M.Store) k fs, cellAt σ (M.alloc σ k fs).1 = none
+  /-- There is no cell at an address that wasn't given out. -/
+  below : ∀ {σ : M.Store} {r}, cellAt σ r ≠ none → Has σ r
+  alloc_next : ∀ (σ : M.Store) k fs, (M.alloc σ k fs).1 = next σ
+  next_alloc : ∀ (σ : M.Store) k fs, next (M.alloc σ k fs).2 = next σ + 1
   alloc : ∀ (σ : M.Store) k fs r, cellAt (M.alloc σ k fs).2 r =
-    if r = (M.alloc σ k fs).1 then some { kind := k, fields := present fs, elems := [], props := [], bindings := [], suspended := [] } else cellAt σ r
-  setField : ∀ (σ : M.Store) r f v r', cellAt (M.setField σ r f v) r' = if r' = r then (cellAt σ r').map fun c => { c with fields := setIn f v c.fields } else cellAt σ r'
-  setElems : ∀ (σ : M.Store) r vs r', cellAt (M.setElems σ r vs) r' = if r' = r then (cellAt σ r').map fun c => { c with elems := vs } else cellAt σ r'
-  extend : ∀ (σ : M.Store) r other vs r', cellAt (M.extend σ r other vs) r' = if r' = r then (cellAt σ r').map fun c => { c with elems := M.elems σ other ++ vs } else cellAt σ r'
-  setElem : ∀ (σ : M.Store) r i v r', cellAt (M.setElem σ r i v) r' = if r' = r then (cellAt σ r').map fun c => { c with elems := c.elems.set i v } else cellAt σ r'
-  push : ∀ (σ : M.Store) r v r', cellAt (M.push σ r v) r' = if r' = r then (cellAt σ r').map fun c => { c with elems := c.elems ++ [v] } else cellAt σ r'
-  removeFirst : ∀ (σ : M.Store) r r', cellAt (M.removeFirst σ r) r' = if r' = r then (cellAt σ r').map fun c => { c with elems := c.elems.tail } else cellAt σ r'
+    if r = next σ then some { kind := k, fields := present fs, elems := [], props := [], bindings := [], suspended := [] } else cellAt σ r
+  setField : ∀ (σ : M.Store) r f v, Changes σ (M.setField σ r f v) r fun c => { c with fields := setIn f v c.fields }
+  setElems : ∀ (σ : M.Store) r vs, Changes σ (M.setElems σ r vs) r fun c => { c with elems := vs }
+  extend : ∀ (σ : M.Store) r other vs, Changes σ (M.extend σ r other vs) r fun c => { c with elems := M.elems σ other ++ vs }
+  setElem : ∀ (σ : M.Store) r i v, Changes σ (M.setElem σ r i v) r fun c => { c with elems := c.elems.set i v }
+  push : ∀ (σ : M.Store) r v, Changes σ (M.push σ r v) r fun c => { c with elems := c.elems ++ [v] }
+  removeFirst : ∀ (σ : M.Store) r, Changes σ (M.removeFirst σ r) r fun c => { c with elems := c.elems.tail }
   /-- A property has its key and its value, or is one that was there. -/
-  setProp : ∀ (σ : M.Store) r k p r', ∃ f : Cell M → List (Key M.toSorts × Ecma.Property M.toSorts),
-    (∀ c, ∀ q ∈ f c, q ∈ c.props ∨ q.2 = p ∧ (q.1 = k ∨ ∃ p', (q.1, p') ∈ c.props)) ∧
-      cellAt (M.setProp σ r k p) r' = if r' = r then (cellAt σ r').map fun c => { c with props := f c } else cellAt σ r'
-  removeProp : ∀ (σ : M.Store) r k r', ∃ f : Cell M → List (Key M.toSorts × Ecma.Property M.toSorts),
-    (∀ c, ∀ q ∈ f c, q ∈ c.props) ∧ cellAt (M.removeProp σ r k) r' = if r' = r then (cellAt σ r').map fun c => { c with props := f c } else cellAt σ r'
-  setBinding : ∀ (σ : M.Store) r n b r', ∃ f : Cell M → List (M.Str × Binding M.toSorts),
-    (∀ c, ∀ q ∈ f c, q ∈ c.bindings ∨ q.2 = b) ∧ cellAt (M.setBinding σ r n b) r' = if r' = r then (cellAt σ r').map fun c => { c with bindings := f c } else cellAt σ r'
-  removeBinding : ∀ (σ : M.Store) r n r', ∃ f : Cell M → List (M.Str × Binding M.toSorts),
-    (∀ c, ∀ q ∈ f c, q ∈ c.bindings) ∧ cellAt (M.removeBinding σ r n) r' = if r' = r then (cellAt σ r').map fun c => { c with bindings := f c } else cellAt σ r'
-  setSuspended : ∀ (σ : M.Store) r fs r', cellAt (M.setSuspended σ r fs) r' = if r' = r then (cellAt σ r').map fun c => { c with suspended := fs } else cellAt σ r'
+  setProp : ∀ (σ : M.Store) r k p, ∃ f : Cell M → List (Key M.toSorts × Ecma.Property M.toSorts),
+    (∀ c, ∀ q ∈ f c, q ∈ c.props ∨ q.2 = p ∧ (q.1 = k ∨ ∃ p', (q.1, p') ∈ c.props)) ∧ Changes σ (M.setProp σ r k p) r fun c => { c with props := f c }
+  removeProp : ∀ (σ : M.Store) r k, ∃ f : Cell M → List (Key M.toSorts × Ecma.Property M.toSorts),
+    (∀ c, ∀ q ∈ f c, q ∈ c.props) ∧ Changes σ (M.removeProp σ r k) r fun c => { c with props := f c }
+  setBinding : ∀ (σ : M.Store) r n b, ∃ f : Cell M → List (M.Str × Binding M.toSorts),
+    (∀ c, ∀ q ∈ f c, q ∈ c.bindings ∨ q.2 = b) ∧ Changes σ (M.setBinding σ r n b) r fun c => { c with bindings := f c }
+  removeBinding : ∀ (σ : M.Store) r n, ∃ f : Cell M → List (M.Str × Binding M.toSorts),
+    (∀ c, ∀ q ∈ f c, q ∈ c.bindings) ∧ Changes σ (M.removeBinding σ r n) r fun c => { c with bindings := f c }
+  setSuspended : ∀ (σ : M.Store) r fs, Changes σ (M.setSuspended σ r fs) r fun c => { c with suspended := fs }
 
 /-! ## What somebody touches who has only some objects -/
 
@@ -123,47 +130,37 @@ theorem Touches.trans {σ τ υ : M.Store} (h : Touches T σ τ) (h' : Touches (
 
 /-- One cell of these is another one now, which has only these in it. -/
 theorem Touches.change {σ τ : M.Store} {r : Ref} {f : Cell M → Cell M} (hs : Shut T σ) (hr : T r) (hf : ∀ c, (∀ t ∈ Holds.refs c, T t) → ∀ t ∈ Holds.refs (f c), T t)
-    (h : ∀ r', cellAt τ r' = if r' = r then (cellAt σ r').map f else cellAt σ r') : Touches T σ τ := by
-  have has : ∀ r', Has τ r' ↔ Has σ r' := fun r' => by
-    rw [has_iff, has_iff, h r']
-    split
-    · cases cellAt σ r' <;> simp
-    · exact Iff.rfl
+    (h : Changes σ τ r f) : Touches T σ τ := by
+  have has : ∀ r', Has τ r' ↔ Has σ r' := fun r' => by unfold Has; rw [h.next]
   have new : AndNew T σ τ = T := funext fun r' => propext ⟨fun h => h.elim id fun h => absurd ((has r').1 h.2) h.1, .inl⟩
   refine ⟨fun r' => (has r').2, fun r' _ ht => ?_, ?_⟩
-  · rw [h r', ite_eq_right fun e : r' = r => ht (e ▸ hr)]
+  · rw [h.cells r', ite_eq_right fun e : r' = r => ht (e ▸ hr)]
   · rw [new]
     intro r' x hr' hx
-    rw [h r'] at hx
+    rw [h.cells r'] at hx
     split at hx
     · obtain ⟨c, hc, rfl⟩ := Option.map_eq_some_iff.1 hx
       exact hf c (hs hr' hc)
     · exact hs hr' hx
 
+theorem has_alloc (hM : CellLaws M) (σ : M.Store) (k : Name) (fs : List (Name × Value M)) :
+    ¬Has σ (M.alloc σ k fs).1 ∧ Has (M.alloc σ k fs).2 (M.alloc σ k fs).1 := by
+  rw [hM.alloc_next]
+  exact ⟨Nat.lt_irrefl _, by unfold Has; rw [hM.next_alloc]; exact Nat.lt_succ_self _⟩
+
 /-- A new cell. -/
 theorem Touches.alloc (hM : CellLaws M) {σ : M.Store} {k : Name} {fs : List (Name × Value M)} (hs : Shut T σ) (hf : ∀ t ∈ Holds.refs (present fs), T t) :
     Touches T σ (M.alloc σ k fs).2 := by
-  have hn : ¬Has σ (M.alloc σ k fs).1 := fun h => has_iff.1 h (hM.alloc_new σ k fs)
-  have other : ∀ r, Has σ r → cellAt (M.alloc σ k fs).2 r = cellAt σ r := fun r hr => by
-    rw [hM.alloc]
-    split
-    · next e => rw [e] at hr; exact absurd hr hn
-    · rfl
-  have has : ∀ r, Has σ r → Has (M.alloc σ k fs).2 r := fun r hr => by rw [has_iff, other r hr]; exact has_iff.1 hr
-  refine ⟨has, fun r hr _ => other r hr, fun {r x} hr hx t ht => ?_⟩
-  rw [hM.alloc] at hx
-  split at hx
-  · cases hx
-    exact .inl (hf t (by simpa [Holds.refs] using ht))
-  · rename_i hne
-    rcases hr with hr | ⟨_, hr⟩
-    · exact .inl (hs hr hx t ht)
-    · rename_i hh
-      exact absurd (has_iff.2 (by rw [hx]; exact Option.some_ne_none _)) hh
-
-theorem has_alloc (hM : CellLaws M) (σ : M.Store) (k : Name) (fs : List (Name × Value M)) :
-    ¬Has σ (M.alloc σ k fs).1 ∧ Has (M.alloc σ k fs).2 (M.alloc σ k fs).1 :=
-  ⟨fun h => has_iff.1 h (hM.alloc_new σ k fs), by rw [has_iff, hM.alloc, ite_eq_left rfl]; exact Option.some_ne_none _⟩
+  refine ⟨fun r hr => ?_, fun r hr _ => ?_, fun {r x} hr hx t ht => ?_⟩
+  · unfold Has; rw [hM.next_alloc]; exact Nat.lt_succ_of_lt hr
+  · rw [hM.alloc, ite_eq_right (Nat.ne_of_lt hr)]
+  · rw [hM.alloc] at hx
+    split at hx
+    · cases hx
+      exact .inl (hf t (by simpa [Holds.refs] using ht))
+    · rcases hr with hr | ⟨hn, _⟩
+      · exact .inl (hs hr hx t ht)
+      · exact absurd (hM.below (by rw [hx]; exact Option.some_ne_none _)) hn
 
 theorem Touches.setElems (hM : CellLaws M) {σ : M.Store} {r : Ref} {vs : List (Value M)} (hs : Shut T σ) (hr : T r) (hv : ∀ t ∈ Holds.refs vs, T t) : Touches T σ (M.setElems σ r vs) :=
   .change hs hr (fun c hc t ht => by
