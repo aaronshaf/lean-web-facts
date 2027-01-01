@@ -72,7 +72,7 @@ theorem Filling.Knows.assume (hF : F.Knows K) (nb : F.both = false) (hK : K.Clos
     split at h
     · next e => cases h; exact .inl ⟨e.1, e.2, rfl⟩
     · exact .inr h
-  refine ⟨⟨hF.known, hF.has, fun o vs v w hm hw => ?_, hF.marks, hF.unsaid, hF.shared, hF.stays, fun both => by rw [nb] at both; cases both⟩, fun o vs v hm => ?_⟩
+  refine ⟨⟨hF.known, hF.has, fun o vs v w hm hw => ?_, hF.marks, hF.unsaid, hF.shared, hF.stays, hF.secret, fun both => by rw [nb] at both; cases both⟩, fun o vs v hm => ?_⟩
   · rcases cases_ hm with ⟨rfl, rfl, rfl⟩ | hm
     · rw [hv] at hw; cases hw; rfl
     · exact hF.made o vs v w hm hw
