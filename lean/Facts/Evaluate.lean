@@ -27,6 +27,11 @@ def Knowledge.only (K : Knowledge M.toSorts) : Res M (Value M) → Res M (Value 
     | some _ => .fail unknownFault σ
   | r => r
 
+/-- The result, or the Number or String that it is known to be. -/
+def Knowledge.actually (K : Knowledge M.toSorts) : Res M (Value M) → Res M (Value M)
+  | .ok v σ => .ok (K.actual v) σ
+  | .fail why σ => .fail why σ
+
 /-- A part of a concatenation as a String or an unknown, and how many code units it has at most. -/
 def Knowledge.part (K : Knowledge M.toSorts) (σ : M.Store) (v : Value M) : Option (Value M × Nat) :=
   match K.of v with
@@ -110,13 +115,13 @@ def Knowledge.compareTwo (K : Knowledge M.toSorts) (how : Sameness) : Res M (Lis
 mutual
 /-- The value of an expression, and the store after it. -/
 def Knowledge.eval (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) : Exp → M.Store → Res M (Value M)
-  | .var i, σ => readLocal (local? L i) σ
+  | .var i, σ => readLocal (K.actual (local? L i)) σ
   | .lit l, σ => readLiteral (Prim.literal E σ l) σ
   | .list es, σ => makeList (K.evalAll E L es σ)
   | .record s fs es, σ => makeRecord s fs (K.evalAll E L es σ)
-  | .field e f, σ => getField E f (K.only (K.eval E L e σ))
-  | .index e i, σ => getElement (K.eval E L i) (K.eval E L e σ)
-  | .prim p es, σ => K.runPrim p E (K.evalArgs E L es σ)
+  | .field e f, σ => K.actually (getField E f (K.only (K.eval E L e σ)))
+  | .index e i, σ => K.actually (getElement (K.eval E L i) (K.eval E L e σ))
+  | .prim p es, σ => K.actually (K.runPrim p E (K.evalArgs E L es σ))
   | .closure a is, σ => .ok (.closure a (capture L is)) σ
   | .elements e, σ => elementsOf (K.eval E L e σ)
   | .childNodes es, σ => childNodesOf (K.evalArgs E L es σ)
@@ -132,7 +137,7 @@ def Knowledge.evalAll (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) : Lis
 /-- The values of arguments. An optional parameter that is not present can be passed on. -/
 def Knowledge.evalArgs (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) : List Exp → M.Store → Res M (List (Value M))
   | [], σ => .ok [] σ
-  | .var i :: es, σ => prependTo (local? L i) (K.evalArgs E L es σ)
+  | .var i :: es, σ => prependTo (K.actual (local? L i)) (K.evalArgs E L es σ)
   | e :: es, σ => andThen (K.evalArgs E L es) (K.eval E L e σ)
 end
 
@@ -245,6 +250,11 @@ theorem makeList_alike (h : Fills M F R) {x y : Res M (List (Value M))} (hx : Al
   cases hx with
   | ok hR => exact newList_alike h hR _
   | fail => exact .fail
+
+theorem actually_alike (hF : F.Knows K) {x y : Res M (Value M)} (hx : Alike F R F.val x y) : Alike F R F.val (K.actually x) y := by
+  cases hx with
+  | fail => exact .fail
+  | @ok v σ τ hR => rw [← hF.actual v]; exact .ok (a := K.actual v) hR
 
 theorem only_alike {x y : Res M (Value M)} (hx : Alike F R F.val x y) : Alike F R F.val (K.only x) y ∧ ∀ v σ, K.only x = .ok v σ → K.of v = none := by
   cases hx with
@@ -583,7 +593,7 @@ theorem compareTwo_alike (hF : F.Knows K) (how : Sameness) {x y : Res M (List (V
 mutual
 /-- spec 025 FR2: what an expression gives with unknowns is what it gives with any values in their place. -/
 theorem eval_alike (h : Fills M F R) (hF : F.Knows K) : ∀ (e : Exp) {σ τ : M.Store}, R σ τ → Alike F R F.val (K.eval E L e σ) (Machine.eval (F.env E) (F.locals L) e τ)
-  | .var i, _, _, hR => by simp only [Knowledge.eval, Machine.eval, F.local?_locals]; exact readLocal_alike hR _
+  | .var i, _, _, hR => by simp only [Knowledge.eval, Machine.eval, F.local?_locals]; rw [← hF.actual (local? L i)]; exact readLocal_alike hR _
   | .lit l, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact readLiteral_alike h hF hR l
   | .closure a is, σ, _, hR => by
     simp only [Knowledge.eval, Machine.eval, capture_eq, ← F.vals_eq]
@@ -593,10 +603,11 @@ theorem eval_alike (h : Fills M F R) (hF : F.Knows K) : ∀ (e : Exp) {σ τ : M
   | .field e f, _, _, hR => by
     simp only [Knowledge.eval, Machine.eval]
     have := only_alike (K := K) (eval_alike h hF e hR)
-    exact getField_alike h hF f this.1 this.2
+    exact actually_alike hF (getField_alike h hF f this.1 this.2)
   | .index e i, _, _, hR => by
     have he : Alike F R F.val (K.eval E L e _) (Machine.eval (F.env E) (F.locals L) e _) := eval_alike h hF e hR
     simp only [Knowledge.eval, Machine.eval]
+    refine actually_alike hF ?_
     revert he
     generalize K.eval E L e _ = x, Machine.eval (F.env E) (F.locals L) e _ = y
     intro he
@@ -607,7 +618,7 @@ theorem eval_alike (h : Fills M F R) (hF : F.Knows K) : ∀ (e : Exp) {σ τ : M
       cases elements? v with
       | none => exact .fail
       | some r => exact elementAt_alike h r (eval_alike h hF i hR)
-  | .prim p es, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact runPrim_alike h hF (evalArgs_alike h hF es hR)
+  | .prim p es, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact actually_alike hF (runPrim_alike h hF (evalArgs_alike h hF es hR))
   | .elements e, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact elementsOf_alike h (eval_alike h hF e hR)
   | .childNodes es, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact childNodesOf_alike (evalArgs_alike h hF es hR)
   | .asCompletion e, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact toCompletion_alike hF (eval_alike h hF e hR)
@@ -631,7 +642,7 @@ theorem evalArgs_alike (h : Fills M F R) (hF : F.Knows K) : ∀ (es : List Exp) 
   | e :: es, _, _, hR => by
     have rest {σ τ : M.Store} (hR : R σ τ) : Alike F R (List.map F.val) (K.evalArgs E L es σ) (Machine.evalArgs (F.env E) (F.locals L) es τ) := evalArgs_alike h hF es hR
     cases e with
-    | var i => simp only [Knowledge.evalArgs, Machine.evalArgs, F.local?_locals]; exact prependTo_alike (rest hR)
+    | var i => simp only [Knowledge.evalArgs, Machine.evalArgs, F.local?_locals]; rw [← hF.actual (local? L i)]; exact prependTo_alike (rest hR)
     | _ =>
       simp only [Knowledge.evalArgs, Machine.evalArgs]
       exact andThen_alike (eval_alike h hF _ hR) fun hR => rest hR

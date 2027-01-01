@@ -62,7 +62,9 @@ def Knowledge.lacksToTest (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) (
     | .ok _ σ => K.lacksToTest E L σ d
     | .fail _ _ => K.lacksToTest E L σ c
   | .isA e _ | .isPresent e | .hasField e _ | .hasSlot e _ | .hasInternalMethod e _ | .isInstanceOf e _ | .isAByValue e _ => K.lacksFor E L σ e
-  | .pred _ es => K.lacksForOne E L σ es
+  | .pred p es => K.lacksForOne E L σ es <|> match K.evalAll E L es σ with
+    | .ok vs σ => if K.clears vs then none else (K.asksUnknown σ p vs).lacks
+    | .fail _ _ => none
   | .isByValue a bs => K.lacksForOne E L σ (a :: bs)
   | .compareByValue _ a b | .containsByValue a b => K.lacksForOne E L σ [a, b]
 /-- What is lacking for the first of some conditions that has no answer. -/

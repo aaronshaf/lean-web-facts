@@ -29,13 +29,13 @@ def Knowledge.isText (K : Knowledge M.toSorts) : Value M → Bool
 /-- The parts that a value has in a concatenation: those of an unknown that is one itself, and otherwise the value alone. -/
 def Knowledge.partsOf (K : Knowledge M.toSorts) (v : Value M) : List (Value M) :=
   match v with
-  | .sym r => match K.pieces r with
-    | some vs => match K.make .concat vs, vs.all K.isText with
+  | .sym r => match K.origin r with
+    | some (.concat, vs) => match K.make .concat vs, vs.all K.isText with
       | some (.sym r'), true => match Nat.beq r r' with
         | true => vs
         | false => [v]
       | _, _ => [v]
-    | none => [v]
+    | _ => [v]
   | _ => [v]
 
 /-- Some parts, where known Strings that are side by side are one, and none is empty. -/

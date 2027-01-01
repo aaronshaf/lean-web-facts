@@ -13,15 +13,16 @@ namespace Facts
 
 open Ecma Ecma.Machine
 
-/-- What is known of the unknowns: the shape of each, and which of them is the value that an operation gives for some others. `pieces` says of one that is a concatenation what
-it was put together from. That only helps to find it again, so nobody has to trust it (`Knowledge.partsOf`). -/
+/-- What is known of the unknowns: the shape of each, and which of them is the value that an operation gives for some others. The last two only help to find that again, so nobody has to
+trust them: `origin` says which operation an unknown is the value of, for which arguments, and `is` which Number or String it is, where the answer to a question said so. -/
 structure Knowledge (S : Sorts) where
   shape : Ref → Option Shape
   make : Op → List (Val S) → Option (Val S)
-  pieces : Ref → Option (List (Val S))
+  origin : Ref → Option (Op × List (Val S)) := fun _ => none
+  is : Ref → Option (Val S) := fun _ => none
 
 /-- Nothing is unknown. -/
-def Knowledge.nothing {S : Sorts} : Knowledge S := ⟨fun _ => none, fun _ _ => none, fun _ => none⟩
+def Knowledge.nothing {S : Sorts} : Knowledge S := { shape := fun _ => none, make := fun _ _ => none }
 
 mutual
 /-- Whether no unknown is in a value. -/
@@ -45,10 +46,23 @@ def Knowledge.of {S : Sorts} (K : Knowledge S) : Val S → Option Shape
 Only whoever looks for the terms and questions that are missing reads that, so nothing is proved of it. -/
 abbrev Told (S : Sorts) (α : Type) := Except (Option (Op × List (Val S))) α
 
+/-- A value, or the Number or String that it is known to be. -/
+def Knowledge.actual {S : Sorts} (K : Knowledge S) (v : Val S) : Val S :=
+  match v with
+  | .sym r => match K.is r with
+    | some (.num x) => match K.make (.same .value) [v, .num x] with
+      | some (.bool true) => .num x
+      | _ => v
+    | some (.str s) => match K.make (.same .value) [v, .str s] with
+      | some (.bool true) => .str s
+      | _ => v
+    | _ => v
+  | _ => v
+
 /-- The value of an operation, when it is known. -/
 def Knowledge.valueOf {S : Sorts} (K : Knowledge S) (op : Op) (vs : List (Val S)) : Told S (Val S) :=
   match K.make op vs with
-  | some v => .ok v
+  | some v => .ok (K.actual v)
   | none => .error (some (op, vs))
 
 /-- The answer to a question, when it is known. -/
@@ -94,10 +108,35 @@ theorem cases (hF : F.Knows K) (r : Ref) :
     | number x => exact .inr (.inl ⟨x, rfl⟩)
     | string s _ => exact .inr (.inr ⟨s, rfl⟩)
 
+/-- SameValue of a Number or a String says which value it is. -/
+theorem eq_of_compared {v w : Value M} (hw : (∃ x, w = .num x) ∨ ∃ s, w = .str s) (h : compared .value v w = true) : v = w := by
+  rcases hw with ⟨y, rfl⟩ | ⟨t, rfl⟩ <;> cases v <;> first
+    | (cases h; done)
+    | exact congrArg Val.num (M.laws.numView_inj _ _ ((M.laws.numIs_iff _ _).1 h))
+    | exact congrArg Val.str (M.laws.strUnits_inj _ _ ((M.laws.strIs_iff _ _).1 h))
+
+theorem actual (hF : F.Knows K) (v : Value M) : F.val (K.actual v) = F.val v := by
+  have said {r : Ref} {w : Value M} (hw : (∃ x, w = .num x) ∨ ∃ s, w = .str s) (h : K.make (.same .value) [.sym r, w] = some (.bool true)) : F.val w = F.val (.sym r) := by
+    have := hF.made _ _ _ _ h rfl
+    have e : F.val w = w := by rcases hw with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> rfl
+    rw [e] at this ⊢
+    exact (eq_of_compared hw (Val.bool.inj this).symm).symm
+  unfold Knowledge.actual
+  split
+  · split
+    · split
+      · next h => exact said (.inl ⟨_, rfl⟩) h
+      · rfl
+    · split
+      · next h => exact said (.inr ⟨_, rfl⟩) h
+      · rfl
+    · rfl
+  · rfl
+
 theorem valueOf (hF : F.Knows K) {op : Op} {vs : List (Value M)} {v w : Value M} (h : K.valueOf op vs = .ok v) (hv : op.value (vs.map F.val) = some w) : F.val v = w := by
   unfold Knowledge.valueOf at h
   split at h
-  · next hm => cases h; exact hF.made _ _ _ _ hm hv
+  · next hm => cases h; rw [hF.actual]; exact hF.made _ _ _ _ hm hv
   · cases h
 
 theorem answer (hF : F.Knows K) {op : Op} {vs : List (Value M)} {b c : Bool} (h : K.answer op vs = .ok b) (hv : op.value (vs.map F.val) = some (.bool c)) : c = b := by

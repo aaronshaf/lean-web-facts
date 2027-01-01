@@ -1,5 +1,5 @@
 import EcmaEngine.ComparisonCorrect
-import Facts.Concat
+import Facts.Apart
 import Facts.Same
 
 /-!
@@ -185,11 +185,12 @@ theorem areOneSymbol_eq {v w : Value M} (h : areOneSymbol v w = true) : v = w :=
 /-- Whether a value is plain, as far as that is known without a question. -/
 def Knowledge.isPlain (K : Knowledge M.toSorts) (v : Value M) : Bool := K.isText v || Facts.isPlain v
 
-/-- The answer to the question whether two values are the same. Where all comparisons say the same of them, one question stands for all. -/
+/-- The answer to the question whether two values are the same. Where all comparisons say the same of them, one question stands for all, and where they surely differ there is none. -/
 def Knowledge.askSame (K : Knowledge M.toSorts) (how : Sameness) (v w : Value M) : Told M.toSorts Bool :=
-  match K.isPlain v || K.isPlain w with
-  | true => K.answer (.same .value) (inOrder v w)
-  | false => K.answer (.same how) (inOrder v w)
+  match K.isPlain v || K.isPlain w, K.areApart v w with
+  | true, true => .ok false
+  | true, false => K.answer (.same .value) (inOrder v w)
+  | false, _ => K.answer (.same how) (inOrder v w)
 
 /-- What an operation of §7.2 says of two values of one type, not both of them known, when that is known. -/
 def Knowledge.comparedUnknown (K : Knowledge M.toSorts) (how : Sameness) (v w : Value M) : Told M.toSorts Bool :=
@@ -228,13 +229,15 @@ theorem askSame_sound (hF : F.Knows K) {how : Sameness} (hh : how ≠ .type) {v 
     rcases inOrder_or v w with e | e <;> rw [e] at h
     · exact hF.answer h rfl
     · rw [compared_comm]; exact hF.answer h rfl
-  unfold Knowledge.askSame at h
-  split at h
-  · next hp =>
+  have plain (hp : (K.isPlain v || K.isPlain w) = true) : compared how (F.val v) (F.val w) = compared .value (F.val v) (F.val w) := by
     rw [Bool.or_eq_true] at hp
     rcases hp with hp | hp
-    · rw [compared_comm, compared_plain hh (isPlain_sound hF hp), compared_comm]; exact asked h
-    · rw [compared_plain hh (isPlain_sound hF hp)]; exact asked h
+    · rw [compared_comm, compared_plain hh (isPlain_sound hF hp), compared_comm]
+    · exact compared_plain hh (isPlain_sound hF hp)
+  unfold Knowledge.askSame at h
+  split at h
+  · next hp ha => cases h; rw [plain hp]; exact areApart_sound hF ha
+  · next hp _ => rw [plain hp]; exact asked h
   · exact asked h
 
 theorem comparedUnknown_sound (hF : F.Knows K) {how : Sameness} {v w : Value M} {b : Bool} (ht : areOfOneType (F.val v) (F.val w) = true)
@@ -277,29 +280,6 @@ theorem comparedUnknown_sound (hF : F.Knows K) {how : Sameness} {v w : Value M} 
 
 /-! ## Whether a value is another one (§5.2.8) -/
 
-/-- Whether a value is a Number, known or not. -/
-def Knowledge.isNumber (K : Knowledge M.toSorts) : Value M → Bool
-  | .num _ => true
-  | .sym r => match K.shape r with
-    | some .number => true
-    | _ => false
-  | _ => false
-
-theorem isNumber_sound (hF : F.Knows K) {v : Value M} (h : K.isNumber v = true) : ∃ x, F.val v = .num x := by
-  cases v with
-  | num x => exact ⟨x, rfl⟩
-  | sym r =>
-    simp only [Knowledge.isNumber] at h
-    split at h
-    · next hr =>
-      have hv := hF.val_has (v := .sym r) hr
-      revert hv
-      generalize F.val (.sym r) = v
-      intro hv
-      cases hv with | number x => exact ⟨x, rfl⟩
-    · cases h
-  | _ => cases h
-
 /-- Whether a value is another one, when that is known. Of two Numbers or two Strings SameValue says it. -/
 def Knowledge.isIt (K : Knowledge M.toSorts) (v w : Value M) : Told M.toSorts Bool :=
   match K.same v w with
@@ -341,6 +321,33 @@ theorem isOneOf_sound (hF : F.Knows K) {v : Value M} : ∀ {ws : List (Value M)}
     split at h
     · next hs => cases h; simp only [List.map_cons, isAmong, isIt_sound hF hs]
     · next hs => simp only [List.map_cons, isAmong, isIt_sound hF hs]; exact isOneOf_sound hF h
+    · cases h
+
+/-! ## Names -/
+
+/-- Whether a String, known or not, is one of some property keys. -/
+def Knowledge.isKey (K : Knowledge M.toSorts) (v : Value M) : List (Key M.toSorts) → Told M.toSorts Bool
+  | [] => .ok false
+  | .str s :: ks => match K.comparedUnknown .value v (.str s) with
+    | .ok true => .ok true
+    | .ok false => K.isKey v ks
+    | .error q => .error q
+  | .sym _ :: ks => K.isKey v ks
+
+theorem isKey_sound (hF : F.Knows K) {v : Value M} {s : M.Str} (hv : F.val v = .str s) : ∀ {ks : List (Key M.toSorts)} {b : Bool}, K.isKey v ks = .ok b →
+    (ks.map F.key).any (M.keyIs (.str s)) = b
+  | [], _, h => by cases h; rfl
+  | .sym r :: ks, b, h => by rw [List.map_cons, List.any_cons]; exact isKey_sound hF hv (ks := ks) h
+  | .str t :: ks, b, h => by
+    have same {b : Bool} (h : K.comparedUnknown .value v (.str t) = .ok b) : M.keyIs (.str s) (.str t) = b := by
+      have := comparedUnknown_sound hF (v := v) (w := .str t) (by rw [hv]; rfl) h
+      rw [hv] at this; exact this
+    rw [List.map_cons, List.any_cons]
+    show (M.keyIs (.str s) (.str t) || _) = b
+    unfold Knowledge.isKey at h
+    split at h
+    · next hs => cases h; rw [same hs]; rfl
+    · next hs => rw [same hs, Bool.false_or]; exact isKey_sound hF hv h
     · cases h
 
 /-! ## The order of Numbers -/

@@ -1,3 +1,4 @@
+import Facts.Questions
 import Facts.Types
 
 /-!
@@ -10,6 +11,7 @@ when no unknown is in its arguments, or in what it looks at besides them; otherw
 namespace Facts
 
 open Ecma Ecma.Machine Ecma.Notation
+open EcmaEngine.ShortcutCorrect.Numbers (numIs_of_view)
 
 variable {M : Model} {F : Filling M.toSorts} {K : Knowledge M.toSorts} {R : M.Store → M.Store → Prop} {σ τ : M.Store} {E : Env M}
 
@@ -339,11 +341,22 @@ def Knowledge.clearBehind (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) :
     | _ => true
   | _, _ => true
 
+/-- What a predicate says of an unknown, when that is known: whether an object has a property with that name, and whether a Number is finite. -/
+def Knowledge.asksUnknown (K : Knowledge M.toSorts) (σ : M.Store) (p : Pred) (vs : List (Value M)) : Told M.toSorts Bool :=
+  match p, vs with
+  | .hasOwnProperty, [.obj o, v] => match K.isText v with
+    | true => K.isKey v (M.propKeys σ o)
+    | false => .error none
+  | .isFinite, [v] => match K.isNumber v with
+    | true => (K.isOneOf v [.num M.numNaN, .num (M.numOf .posInf), .num (M.numOf .negInf)]).map not
+    | false => .error none
+  | _, _ => .error none
+
 /-- What a predicate says, when that is so whatever the unknowns are. -/
 def Knowledge.asks (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) (p : Pred) (vs : List (Value M)) : Except Fault Bool :=
   match K.clears vs && K.clearBehind E σ p vs with
   | true => predicate E σ p vs
-  | false => .error unknownFault
+  | false => orRefuse (K.asksUnknown σ p vs).toOption
 
 theorem anySame_eq (hF : F.Knows K) (b : Bool) {v : Value M} (hv : K.clear v = true) : ∀ {vs : List (Value M)}, K.clears vs = true →
     (vs.map F.val).any (sameIn b (F.val v)) = vs.any (sameIn b v)
@@ -655,12 +668,49 @@ theorem isIntrinsicName : AsksAlike F E σ τ .isIntrinsicName vs := by
 
 end Preds
 
+/-- A Number is finite when it is neither *NaN* nor an infinity (§6.1.6.1). -/
+theorem finite_answer (x : M.Number) : (match M.numView x with | .real _ | .negZero => .ok true | _ => .ok false : Except Fault Bool) =
+    .ok !isAmong (.num x) [.num M.numNaN, .num (M.numOf .posInf), .num (M.numOf .negInf)] := by
+  have inf := M.laws.numView_of_inf
+  have same (y : M.Number) : isSame (.num x : Value M) (.num y) = M.numIs x y := rfl
+  generalize hx : M.numView x = v
+  simp only [isAmong, same, numIs_of_view hx M.laws.numView_nan, numIs_of_view hx inf.1, numIs_of_view hx inf.2]
+  cases v <;> rfl
+
+/-- What is said of a predicate about an unknown is so. -/
+theorem asksUnknown_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {p : Pred} {vs : List (Value M)} {b : Bool} (hb : K.asksUnknown σ p vs = .ok b) :
+    predicate (F.env E) τ p (vs.map F.val) = .ok b := by
+  unfold Knowledge.asksUnknown at hb
+  split at hb
+  · next o v =>
+    split at hb
+    · next ht =>
+      obtain ⟨s, hs⟩ := isText_sound hF ht
+      rw [List.map_cons, List.map_cons, List.map_nil, hs]
+      show Except.ok (M.prop τ (F.addr o) (.str s)).isSome = _
+      rw [M.laws.prop_isSome, h.propKeys o hR, isKey_sound hF hs hb]
+    · cases hb
+  · next v =>
+    split at hb
+    · next hn =>
+      obtain ⟨x, hx⟩ := isNumber_sound hF hn
+      obtain ⟨c, hc, rfl⟩ : ∃ c, K.isOneOf v [.num M.numNaN, .num (M.numOf .posInf), .num (M.numOf .negInf)] = .ok c ∧ (!c) = b := by
+        cases hc : K.isOneOf v [.num M.numNaN, .num (M.numOf .posInf), .num (M.numOf .negInf)] with
+        | error => rw [hc] at hb; cases hb
+        | ok c => rw [hc] at hb; cases hb; exact ⟨c, rfl, rfl⟩
+      have said := isOneOf_sound hF hc
+      rw [hx] at said
+      rw [List.map_cons, List.map_nil, hx, ← said]
+      exact finite_answer x
+    · cases hb
+  · cases hb
+
 /-- spec 025 FR2: what is said of a predicate is so, whatever the unknowns are and wherever the cells are. -/
 theorem Knowledge.asks_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {p : Pred} {vs : List (Value M)} {b : Bool} (hb : K.asks E σ p vs = .ok b) :
     predicate (F.env E) τ p (vs.map F.val) = .ok b := by
   unfold Knowledge.asks at hb
   split at hb
-  case h_2 => cases hb
+  case h_2 => exact asksUnknown_sound h hF hR (toOption_ok (orRefuse_ok hb))
   next ha =>
   simp only [Bool.and_eq_true] at ha
   obtain ⟨hc, hs⟩ := ha

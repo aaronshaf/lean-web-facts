@@ -34,9 +34,13 @@ theorem Op.asks_sound {op : Op} {ss : List Shape} {vs : List (Value M)} (h : Hav
 section
 variable [DecidableEq (Value M)]
 
-/-- The same, and the answer to a question. -/
+/-- The same, and the answer to a question. Where that says of an unknown that it is the same as another value, this one is used in its place from then on. -/
 def Knowledge.assume (K : Knowledge M.toSorts) (op : Op) (args : List (Value M)) (b : Bool) : Knowledge M.toSorts :=
-  { K with make := fun o vs => if o = op ∧ vs = args then some (.bool b) else K.make o vs }
+  { K with
+    make := fun o vs => if o = op ∧ vs = args then some (.bool b) else K.make o vs
+    is := match op, args, b with
+      | .same .value, [.sym s, w], true => fun r => if (r : Nat) = s then some w else K.is r
+      | _, _, _ => K.is }
 
 variable {F G : Filling M.toSorts} {K : Knowledge M.toSorts}
 
