@@ -22,6 +22,35 @@ Put 41 in the place of A. Then B is 42, C is "42" and D is "Clicked 42 times", a
 
 [lean-js-minifier](https://github.com/vjeux/lean-js-minifier) uses this to prove that a shorter script does the same as the original. It is a library of its own so that other tools that need to know what a program can do can use it, too.
 
+## Ask whether two scripts do the same
+
+```
+lake exe facts-check same before.js after.js
+lake exe facts-check same --page button before.js after.js
+```
+
+The first one runs both scripts to their end and compares what they print and throw, in the engine of each of three browsers (V8, SpiderMonkey, JavaScriptCore). The second one is about a page with a button that waits for its visitor: a yes means that both scripts show the same **however often the visitor clicks**. `--page dom` is the same page on lean-web's DOM. Nobody has to say how the second script was made, and nothing is taken for granted of either of them.
+
+A page that waits never ends, so this goes like a proof by induction. The program looks for a list of states that the page can be in, and runs one click from each of them, with both scripts. They have to show the same, and to come to a state of the list. A state can have unknowns in it: for a counter, "the count is some number" is one state. `theorem Facts.Pages.compare_sound` says what a yes means, and who made the list doesn't matter.
+
+So it can say whether a compiler has broken a page. Here are five small apps, each in one file with a small React, as they are written and with their components compiled by [React Compiler](https://react.dev/learn/react-compiler) 1.0.0 and by [lean-react-compiler](https://github.com/vjeux/lean-react-compiler):
+
+| | React Compiler 1.0.0 | lean-react-compiler |
+|---|---|---|
+| `react-tea.js`, a list whose current step moves with each click | the same | the same |
+| `react-pushes.js`, which changes an array after it was a prop, against the Rules of React | **not the same** | **not the same** |
+| `react-first.js`, which shows the first value of a Map: `const [first] = users.values()` | **not the same** | the same |
+| `react-zero.js`, which tells *0* and *-0* apart | **not the same** | the same |
+| `react-caught.js`, with an assignment that throws and is caught | **not the same** | the same |
+
+They are in [tests/click](tests/click), with what both compilers made of each. `lake exe facts-check named --page button tests/click/react-tea.js tests/click/react-tea/*.js` answers for the first one in 14 seconds.
+
+**The pages aren't browsers.** Where a script asks for something that a browser may have and the page doesn't know, the run stops, and the answer is no: a global that isn't there (`document`, `setTimeout`, `console`), what an engine has beside the standard, the message and the stack of an error that the engine throws, the time zone, the clock, random numbers. Which names browsers have comes from MDN's data, `@mdn/browser-compat-data` 8.1.14 ([lean/Facts/Pages/Names.lean](lean/Facts/Pages/Names.lean)), so the theorems speak of the browsers of December 2026. A name that none of them has is missing, as the standards say: `typeof setImmediate` is `"undefined"`, and so is `children.type` for an array.
+
+An error that nothing catches is compared as a console shows it: its class, its name, its message and its properties. So is a promise that is rejected and that nobody handles. What the engine says in an error of its own isn't compared, and neither is the place where an error was made.
+
+Where an engine doesn't do what ES2026 says, a yes can be wrong. [tests/engines.md](tests/engines.md) has a line for each case that is known: `lake exe facts-check engines` runs the 242 programs about such cases that lean-web has collected and that fit the page that prints, and compares with what the real engines print. Of 726 answers 187 are those of the engine, 479 runs stop, and 60 say something else, which are the ones in that table.
+
 ## What is there
 
 All of it is in [lean/Facts](lean/Facts).
@@ -42,7 +71,7 @@ All of it is in [lean/Facts](lean/Facts).
 - **Calls that are run alone** (`Alone`, `Pieces`, `Calls`): a sort calls its comparison many times. When one run of that call changes nothing that was there, it says what every later call gives, in any run of the page ([lean/Example/Calls.lean](lean/Example/Calls.lean)).
 - **What has changed** (`Changed`, `Ground`): a page has 23,000 cells before its first script, and a click changes a few. A check looks only at these.
 - **lean-web's page** (`Web/`): the operations that the web's standards ask of a host, with microtasks, tasks and timers.
-- **Calls that are run once** (`Alone`, `Pieces`, `Calls`): a call that changes nothing of what was there gives the same value whenever it comes, so one run stands for all later ones ([lean/Example/Calls.lean](lean/Example/Calls.lean)).
+- **Pages** (`Pages/`): one that only prints, one with a button, and one on lean-web's DOM, with the three engines and what browsers have that the page hasn't (`Names`, `BuiltIns`), what a console says of an error (`Errors`), and the comparison of two scripts (`Behavior`, `Waiting`, `Certify`, `Compare`).
 - **Syntax** (`Syntax/`): a typed syntax tree for all of ES2026 with Annex B, read from lean-web's parse, and printed as the shortest text that means the same. It has no theorems: what was printed can be parsed again and compared.
 
 Every theorem rests on `propext`, `Quot.sound` and `Classical.choice` alone, and on lean-web's model of JavaScript being right.
@@ -119,6 +148,6 @@ git clone https://github.com/vjeux/lean-web-facts && cd lean-web-facts
 lake build
 ```
 
-The specs say what has to hold: [relations between runs](specs/020-machine-relations/spec.md), [what the library is](specs/025-facts-library/spec.md), [what a piece of a run can get to](specs/026-what-is-reached/spec.md), and [syntax and printing](specs/050-syntax-and-printing/spec.md).
+The specs say what has to hold: [what it means that two scripts do the same](specs/010-observational-equivalence/spec.md), [how they are compared](specs/030-comparing-scripts/spec.md), [relations between runs](specs/020-machine-relations/spec.md), [what the library is](specs/025-facts-library/spec.md), [what a piece of a run can get to](specs/026-what-is-reached/spec.md), and [syntax and printing](specs/050-syntax-and-printing/spec.md).
 
 MIT licensed.

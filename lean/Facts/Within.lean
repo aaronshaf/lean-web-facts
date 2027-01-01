@@ -218,15 +218,8 @@ theorem CellFilled.agree (hA : Agree K n F G) {r : Ref} {c d : Cell} (keys : ∀
     rw [← others_of_less less, h.fields, others_fields, others_of_less less]
     exact hA.fields (List.all_eq_true.2 fun p hp => List.all_eq_true.1 h₁ p (List.mem_filter.1 hp).1)
   · rw [h.elems, hA.map h₂]
-  · have less : ∀ k : Key sorts, isNamed (F.unsaid r) k = true → isNamed (G.unsaid r) k = true := fun k hk => by
-      cases k with
-      | str s => exact hA.unsaid r s hk
-      | sym => cases hk
-    rw [← others_of_less less, h.props, others_map (isNamed_key _), others_of_less less]
-    refine List.map_congr_left fun p hm => ?_
-    have := List.all_eq_true.1 h₃ p (List.mem_filter.1 hm).1
-    rw [Bool.and_eq_true] at this
-    rw [hA.key this.1, hA.property this.2]
+  · have said (p : Key sorts × Property sorts) (hp : p ∈ c.props.toList) := Bool.and_eq_true_iff.1 (List.all_eq_true.1 h₃ p hp)
+    exact h.props.of_less (hA.unsaid r) (fun p hp => hA.key (said p hp).1) (fun p hp => hA.property (said p hp).2) keys
   · rw [← others_of_less (hA.unsaid r), h.bindings]
     refine (others_map (g := id) (f := F.binding) (fun _ => rfl) _).trans ?_
     rw [others_of_less (hA.unsaid r)]

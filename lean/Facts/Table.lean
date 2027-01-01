@@ -79,7 +79,7 @@ def cellFits (F : Filling sorts) (r : Ref) (c d : Cell) : Bool :=
 theorem cellFits_spec {F : Filling sorts} {r : Ref} {c d : Cell} (keys : ∀ p ∈ c.props.toList, F.sharesKey p.1 = false) (h : cellFits F r c d = true) : CellFilled F r c d := by
   simp only [cellFits, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨hk, hf⟩, he⟩, hp⟩, hb⟩, hs⟩ := h
-  exact ⟨hk, hf, he, hp, hb, hs, keys⟩
+  exact ⟨hk, hf, he, .of_others keys hp, hb, hs, keys⟩
 
 /-- Whether what is at an address fits. -/
 def atFits (F : Filling sorts) (r : Ref) : Option Cell → Option Cell → Bool

@@ -446,15 +446,15 @@ theorem valuesOf_go_record (one : Ref) (more values : List (Value M)) (σ : M.St
     oneArgument (argumentName (M.field σ one n%"identifier")) (M.field σ one n%"variadic") (Web.Bindings.valuesOf.go more) values σ := rfl
 
 /-- None of some values hides anything. -/
-def Shown (F : Filling M.toSorts) (values : List (Value M)) : Prop := ∀ v ∈ values, F.hides v = false
+def AreShown (F : Filling M.toSorts) (values : List (Value M)) : Prop := ∀ v ∈ values, F.hides v = false
 
 theorem oneArgument_makes (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (name : Name) {variadic : Value M} (hv : K.hasKind variadic = true)
     {more more' : List (Value M) → Make M (List (Name × Value M))}
-    (hm : ∀ values, Shown F values → (more' (values.map F.val) τ).1 = F.fields (more values σ).1 ∧ R (more values σ).2 (more' (values.map F.val) τ).2) {values : List (Value M)}
-    (shown : Shown F values) :
+    (hm : ∀ values, AreShown F values → (more' (values.map F.val) τ).1 = F.fields (more values σ).1 ∧ R (more values σ).2 (more' (values.map F.val) τ).2) {values : List (Value M)}
+    (shown : AreShown F values) :
     (oneArgument name (F.val variadic) more' (values.map F.val) τ).1 = F.fields (oneArgument name variadic more values σ).1 ∧
       R (oneArgument name variadic more values σ).2 (oneArgument name (F.val variadic) more' (values.map F.val) τ).2 := by
-  have each (values : List (Value M)) (shown : Shown F values) : match values with
+  have each (values : List (Value M)) (shown : AreShown F values) : match values with
       | v :: values => ((more' (values.map F.val) τ).1.cons (name, argumentValue (F.val v))) = F.fields ((more values σ).1.cons (name, argumentValue v)) ∧
           R (more values σ).2 (more' (values.map F.val) τ).2
       | [] => ((more' [] τ).1.cons (name, .absent)) = F.fields ((more [] σ).1.cons (name, .absent)) ∧ R (more [] σ).2 (more' [] τ).2 := by
@@ -474,7 +474,7 @@ theorem oneArgument_makes (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (nam
   | real x => rcases hF.real_cases (not_hidden hv) with e | ⟨_, e⟩ <;> rw [e] <;> cases values <;> exact each
   | _ => cases values <;> exact each
 
-theorem valuesOf_go (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : ∀ (as : List (Value M)) {values : List (Value M)}, Shown F values → K.knowsNames σ as = true →
+theorem valuesOf_go (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : ∀ (as : List (Value M)) {values : List (Value M)}, AreShown F values → K.knowsNames σ as = true →
     (Web.Bindings.valuesOf.go (as.map F.val) (values.map F.val) τ).1 = F.fields (Web.Bindings.valuesOf.go as values σ).1 ∧
       R (Web.Bindings.valuesOf.go as values σ).2 (Web.Bindings.valuesOf.go (as.map F.val) (values.map F.val) τ).2
   | [], _, _, _ => ⟨rfl, hR⟩
@@ -499,7 +499,7 @@ theorem valuesOf_go (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : ∀ (as 
       rcases hF.real_cases (x := x) (Bool.not_eq_true' _ |>.mp hk.1) with e | ⟨_, e⟩ <;> rw [List.map_cons, e] <;> exact ⟨rfl, hR⟩
     | _ => exact ⟨rfl, hR⟩
 
-theorem valuesOf_makes (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (operation : Ref) {values : List (Value M)} (shown : Shown F values) (hk : K.knowsArguments operation σ = true) :
+theorem valuesOf_makes (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (operation : Ref) {values : List (Value M)} (shown : AreShown F values) (hk : K.knowsArguments operation σ = true) :
     (Web.Bindings.valuesOf τ (F.addr operation) (values.map F.val)).1 = F.fields (Web.Bindings.valuesOf σ operation values).1 ∧
       R (Web.Bindings.valuesOf σ operation values).2 (Web.Bindings.valuesOf τ (F.addr operation) (values.map F.val)).2 := by
   unfold Knowledge.knowsArguments at hk
@@ -608,7 +608,7 @@ theorem runTheMethodSteps_alike (nb : F.both = false) (h : Fills M F R) (hF : F.
     StoreAlike F R (Web.Bindings.runTheMethodSteps S operation this values σ) (Web.Bindings.runTheMethodSteps S (F.addr operation) (F.val this) (values.map F.val) τ) := by
   simp only [Knowledge.knowsMethod, Bool.and_eq_true] at hk
   obtain ⟨⟨hk, hv⟩, hs⟩ := hk
-  have shown : Shown F values := fun v hm => hF.hides (Bool.not_eq_true _ ▸ List.any_eq_false.1 (Bool.not_eq_true' _ |>.mp hv) v hm)
+  have shown : AreShown F values := fun v hm => hF.hides (Bool.not_eq_true _ ▸ List.any_eq_false.1 (Bool.not_eq_true' _ |>.mp hv) v hm)
   rw [runTheMethodSteps_eq, runTheMethodSteps_eq, h.plain operation _ hR]
   cases M.field σ operation n%"method steps" with
   | alg id =>

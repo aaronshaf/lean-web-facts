@@ -94,7 +94,7 @@ theorem CellFilled.same (r : Ref) (c : Cell) : CellFilled .same r c c where
   kind := rfl
   fields := ((List.map_congr_left fun p _ => by rw [Filling.same_val]; rfl).trans (List.map_id _)).symm
   elems := (Filling.same_map _).symm
-  props := ((List.map_congr_left fun p _ => by rw [Filling.same_key, Filling.same_property]; rfl).trans (List.map_id _)).symm
+  props := .itself Filling.same_key Filling.same_property
   bindings := ((List.map_congr_left fun p _ => by rw [Filling.same_binding]; rfl).trans (List.map_id _)).symm
   suspended := ((List.map_congr_left fun f _ => Filling.same_frame f).trans (List.map_id _)).symm
 

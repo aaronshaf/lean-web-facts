@@ -181,11 +181,12 @@ theorem keys_comp {r : Ref} {c d : Cell} (h : CellFilled F r c d) (hd : ∀ p �
   cases hk : p.1 with
   | str => rfl
   | sym s =>
-    have here : p ∈ others (isNamed (F.unsaid r)) c.props.toList := List.mem_filter.2 ⟨hp, by rw [hk]; rfl⟩
-    have there : (F.key p.1, F.property p.2) ∈ others (isNamed (F.unsaid r)) d.props.toList := by rw [h.props]; exact List.mem_map_of_mem here
     have h₁ := h.keys p hp
-    have h₂ := hd _ (List.mem_filter.1 there).1
-    rw [hk] at h₁ h₂
+    rw [hk] at h₁
+    obtain ⟨b, hb⟩ := lookup_of_mem (show (Key.sym s, p.2) ∈ c.props.toList by rw [← hk]; exact hp)
+    have there := h.props.found (.sym s) rfl
+    rw [hb] at there
+    have h₂ := hd _ (lookup_mem there)
     show (F.shared s || G.shared (F.addr s)) = false
     rw [show F.shared s = false from h₁, show G.shared (F.addr s) = false from h₂]; rfl
 
@@ -199,10 +200,7 @@ theorem CellFilled.comp {r : Ref} {c d e : Cell} (h : CellFilled F r c d) (h' : 
     rw [both, others_filled (g := id) (g' := id) (fun _ => rfl) (fun _ => rfl) h.fields h'.fields]
     exact List.map_congr_left fun p _ => by simp only [id, Filling.comp_val]
   elems := by rw [h'.elems, h.elems, Filling.comp_map]
-  props := by
-    rw [show isNamed (S := sorts) ((G.comp F).unsaid r) = fun k => isNamed (F.unsaid r) k || isNamed (G.unsaid (F.addr r)) k from
-      funext fun k => by cases k <;> rfl, others_filled (isNamed_key _) (isNamed_key _) h.props h'.props]
-    exact List.map_congr_left fun p _ => by simp only [Filling.comp_key, Filling.comp_property]
+  props := h.props.comp h'.props (Filling.comp_key G F) (Filling.comp_property G F) fun _ => rfl
   bindings := by
     rw [show (G.comp F).unsaid r = fun k => F.unsaid r k || G.unsaid (F.addr r) k from rfl, others_filled (g := id) (g' := id) (fun _ => rfl) (fun _ => rfl) h.bindings h'.bindings]
     exact List.map_congr_left fun p _ => by simp only [id, Filling.comp_binding]

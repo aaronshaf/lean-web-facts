@@ -217,6 +217,16 @@ theorem Cases.goTo_unsaid : ∀ (c : Cases M.toSorts α) (F : Filling M.toSorts)
     · exact Cases.goTo_unsaid yes F _
     · exact Cases.goTo_unsaid no F _
 
+/-- The same cells keep fields to themselves. -/
+theorem Cases.goTo_secret : ∀ (c : Cases M.toSorts α) (F : Filling M.toSorts) (K : Knowledge M.toSorts), (c.goTo F K).filling.secret = F.secret
+  | .leaf _, _, _ => rfl
+  | .term t rest, F, K => Cases.goTo_secret rest (F.also t) (K.also t)
+  | .ask op args yes no, F, K => by
+    unfold Cases.goTo
+    split
+    · exact Cases.goTo_secret yes F _
+    · exact Cases.goTo_secret no F _
+
 /-- The same cells may change. -/
 theorem Cases.goTo_fixed : ∀ (c : Cases M.toSorts α) (F : Filling M.toSorts) (K : Knowledge M.toSorts), (c.goTo F K).filling.fixed = F.fixed
   | .leaf _, _, _ => rfl
