@@ -39,7 +39,7 @@ What the elements are is no part of `Filling` or of the relation of two stores. 
 
 It begins with elements that are primitive values. Elements that are objects need FR5.
 
-Helper's proposal, Jan 1 2027.
+Proposed by the agent that builds it, Jan 1 2027.
 
 ### DEC-2 — The loop comes with the list
 
