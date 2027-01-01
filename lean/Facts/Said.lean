@@ -1,5 +1,5 @@
 import EcmaEngine.Store
-import Facts.Within
+import Facts.Filling
 
 /-!
 # What a cell says of its properties
@@ -243,6 +243,31 @@ theorem of_less (h : SameProps F r ps qs) (less : ∀ s, F.unsaid r s = true →
       | true => have := ha s; rw [less s hs] at this; cases this
     rw [h.all all]
     exact List.map_congr_left fun p hp => by rw [key p hp, property p hp]
+
+/-- No properties. -/
+theorem none : SameProps F r [] [] where
+  found _ _ := rfl
+  symbols _ _ h := by cases h
+  all _ := rfl
+
+/-- One filling after the other. -/
+theorem comp {H : Filling sorts} {rs : Props} (h : SameProps F r ps qs) (h' : SameProps G (F.addr r) qs rs) (key : ∀ k : Key sorts, H.key k = G.key (F.key k))
+    (property : ∀ p : Property sorts, H.property p = G.property (F.property p)) (unsaid : ∀ s, H.unsaid r s = (F.unsaid r s || G.unsaid (F.addr r) s)) : SameProps H r ps rs where
+  found k hk := by
+    have both : isNamed (S := sorts) (F.unsaid r) k = false ∧ isNamed (S := sorts) (G.unsaid (F.addr r)) (F.key k) = false := by
+      cases k with
+      | sym => exact ⟨rfl, rfl⟩
+      | str s => exact Bool.or_eq_false_iff.1 ((unsaid s).symm.trans hk)
+    rw [key, h'.found _ both.2, h.found _ both.1, Option.map_map]
+    exact congrArg (Option.map · _) (funext fun p => (property p).symm)
+  symbols s q hq := by
+    obtain ⟨t, p, hp, rfl⟩ := h'.symbols s q hq
+    obtain ⟨u, p', hp', rfl⟩ := h.symbols t p hp
+    exact ⟨u, p', hp', Key.sym.inj (key (.sym u))⟩
+  all ha := by
+    have both (s : Text) := Bool.or_eq_false_iff.1 ((unsaid s).symm.trans (ha s))
+    rw [h'.all fun s => (both s).2, h.all fun s => (both s).1, List.map_map]
+    exact List.map_congr_left fun p _ => by rw [key, property]; rfl
 
 /-- The properties as they are. -/
 theorem itself (key : ∀ k : Key sorts, F.key k = k) (property : ∀ p : Property sorts, F.property p = p) : SameProps F r ps ps where
