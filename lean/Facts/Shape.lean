@@ -3,9 +3,10 @@ import Facts.Filling
 /-!
 # What is known of an unknown
 
-An unknown can be known to be a Number, or one that is an integer between two others, or a String that is not longer than so many code units, or a mathematical value. That answers most
-of what the steps of the standard ask of it: whether it is an object, a Reference Record, a String. `Shape.isA` gives the answer when it is the same for every value of the shape, and
-`none` when it depends on which one it is. A new shape needs a case in `Has`, in the questions here, and in their proofs (spec 025 FR3).
+An unknown can be known to be a Number, or one that is an integer between two others, or a String that is not longer than so many code units, or an integer that is a mathematical value.
+That answers most of what the steps of the standard ask of it: whether it is an object, a Reference Record, a String. `Shape.isA` gives the answer when it is the same for every value of
+the shape, and `none` when it depends on which one it is. Of two kinds of unknowns little is known: `any` is some value of the language, which can be an object, too, and `hidden` can be
+anything that is there. A new shape needs a case in `Has`, in the questions here, and in their proofs (spec 025 FR3).
 -/
 
 namespace Facts
@@ -20,13 +21,15 @@ inductive Shape where
   | string (most : Nat)
   /-- an integer, which is a mathematical value, with such bounds -/
   | integer (least most : Option Int)
-  /-- some mathematical value -/
-  | mathematical
+  /-- some value of the language -/
+  | any
+  /-- anything that is there, also what is no value of the language, such as a Record, a List or a Parse Node -/
+  | hidden
 deriving DecidableEq, Repr
 
-/-- Whether the values of a shape are mathematical ones, which are none of the language. -/
-def Shape.isMathematical : Shape → Bool
-  | .integer _ _ | .mathematical => true
+/-- Whether the values of a shape can be something else than values of the language. An unknown of such a shape has a mark and no Symbol. -/
+def Shape.isMarked : Shape → Bool
+  | .integer _ _ | .hidden => true
   | _ => false
 
 /-- Whether the values of a shape are Numbers. -/
@@ -44,8 +47,8 @@ inductive Shape.Has {M : Model} : Shape → Value M → Prop where
   | whole {least most : Option Int} (x : M.Number) (n : Int) (h : liesIn least most n = true) (hx : M.numView x = .real n) : Shape.Has (.whole least most) (.num x)
   | string {most : Nat} (s : M.Str) (h : M.strLength s ≤ most) : Shape.Has (.string most) (.str s)
   | integer {least most : Option Int} (n : Int) (h : liesIn least most n = true) : Shape.Has (.integer least most) (.math (.int n))
-  | mathematical (m : Math) : Shape.Has .mathematical (.math m)
-  | real (x : RealTerm) : Shape.Has .mathematical (.real x)
+  | any (v : Value M) (h : v.isLanguageValue = true) : Shape.Has .any v
+  | hidden (v : Value M) (h : isThing v = true) : Shape.Has .hidden v
 
 /-- Whether an integer that is between two others is from `a` up to `b`, when that is so for all, or for none. -/
 def isWithin (least most : Option Int) (a b : Int) : Option Bool :=
@@ -75,9 +78,13 @@ def Shape.isKind : Shape → Kind → Option Bool
     | .trailingSurrogate => isWithin l m 0xDC00 0xDFFF
     | .codePoint => isWithin l m 0 0x10FFFF
     | _ => some false
-  | .mathematical, k => match k with
-    | .mathematicalValue | .integer | .nonNegativeInteger | .positiveInteger | .byte | .codeUnit | .leadingSurrogate | .trailingSurrogate | .codePoint => none
-    | _ => some false
+  | .hidden, _ => none
+  | .any, k => match k with
+    | .languageValue => some true
+    | .privateName | .mathematicalValue | .integer | .nonNegativeInteger | .positiveInteger | .closure | .jobClosure | .executionContext | .dataBlock | .sharedDataBlock | .charSet
+    | .byte | .list | .record | .parseNode | .nonterminalInstance | .grammarSymbol | .nonterminal | .fieldName | .codeUnit | .leadingSurrogate | .trailingSurrogate | .codePoint
+    | .sourceText | .algorithmSteps | .agentSignifier => some false
+    | _ => none
   | .whole l m, k => match k with
     | .languageValue | .integralNumber => some true
     | .nonNegativeIntegralNumber | .nonNegativeFiniteNumber => isAtLeast l m 0
@@ -88,16 +95,27 @@ def Shape.isKind : Shape → Kind → Option Bool
   | .string _, .arrayIndex => none
   | _, _ => some false
 
+/-- Whether it is known of a shape what kind of values it has: Numbers, Strings or integers. -/
+def Shape.hasKind : Shape → Bool
+  | .any | .hidden => false
+  | _ => true
+
+/-- An answer that depends on nothing but the kind of a value. -/
+def Shape.says (s : Shape) (b : Bool) : Option Bool :=
+  match s.hasKind with
+  | true => some b
+  | false => none
+
 mutual
 /-- Whether each value of a shape is of a type. -/
 def Shape.isA (s : Shape) : Ty → Option Bool
   | .any => some true
-  | .number => some s.isNumber
-  | .string => some (match s with | .string _ => true | _ => false)
-  | .undefined | .null | .boolean | .symbol | .bigint | .object => some false
+  | .number => s.says s.isNumber
+  | .string => s.says (match s with | .string _ => true | _ => false)
+  | .undefined | .null | .boolean | .symbol | .bigint | .object | .errorObject _ | .withSlot _ => s.says false
   | .kind k => s.isKind k
   | .lit _ | .interval _ _ _ => none
-  | .record _ | .recordWith _ _ | .listOf _ | .nonEmptyListOf _ | .completion _ _ | .node _ | .errorObject _ | .withSlot _ => some false
+  | .record _ | .recordWith _ _ | .listOf _ | .nonEmptyListOf _ | .completion _ _ | .node _ => match s with | .hidden => none | _ => some false
   | .either ts => s.isAnyOf ts
   | .butNot t u => match s.isA t, s.isA u with
     | some a, some b => some (a && !b)
@@ -106,19 +124,30 @@ def Shape.isA (s : Shape) : Ty → Option Bool
 def Shape.isAnyOf (s : Shape) : List Ty → Option Bool
   | [] => some false
   | t :: ts => match s.isA t, s.isAnyOf ts with
-    | some a, some b => some (a || b)
+    | some true, _ | _, some true => some true
+    | some false, some false => some false
     | _, _ => none
 end
 
 /-- Whether a value that is known is another one than each value of the shape. -/
 def Shape.differs {S : Sorts} : Shape → Val S → Bool
-  | .number, .num _ | .whole _ _, .num _ | .string _, .str _ | .integer _ _, .math _ | .mathematical, .math _ | .mathematical, .real _ => false
+  | .number, .num _ | .whole _ _, .num _ | .string _, .str _ | .integer _ _, .math _ | .hidden, _ => false
+  | .any, v => !v.isLanguageValue
   | _, _ => true
 
 variable {M : Model} {s : Shape} {v : Value M}
 
 theorem Shape.differs_sound (hv : s.Has v) {w : Value M} (h : s.differs w = true) : isSame v w = false ∧ isSame w v = false := by
+  by_cases any : s = .any
+  · subst any
+    cases hv with
+    | any v hv =>
+    cases w <;> first
+      | (cases h; done)
+      | (cases v <;> first | (cases hv; done) | exact ⟨rfl, rfl⟩)
+      | (next k => cases v <;> first | (cases hv; done) | (cases k <;> exact ⟨rfl, rfl⟩))
   cases hv <;> cases w <;> first
+    | exact absurd rfl any
     | (cases h; done)
     | exact ⟨rfl, rfl⟩
     | (rename_i k; cases k <;> exact ⟨rfl, rfl⟩)
@@ -198,9 +227,14 @@ theorem isWithin_sound {least most : Option Int} {n : Int} (h : liesIn least mos
 
 theorem Shape.isKind_sound (hv : s.Has v) (E : Env M) (σ : M.Store) {k : Kind} {b : Bool} (h : s.isKind k = some b) : Machine.isKind E σ v k = b := by
   cases hv with
-  | number | string | mathematical | real => cases k <;> first
+  | number | string => cases k <;> first
     | (cases h; done)
     | (cases h; rfl)
+  | hidden => cases h
+  | any v hv => cases k <;> first
+    | (cases h; done)
+    | (cases h; exact hv)
+    | (cases h; cases v <;> first | rfl | cases hv)
   | @integer least most n hn =>
     cases k <;> first
       | (cases h; rfl)
@@ -245,12 +279,14 @@ mutual
 /-- spec 025 FR3: what a shape answers is so for each value that has it, in every store. -/
 theorem Shape.isA_sound (hv : s.Has v) (E : Env M) (σ : M.Store) : ∀ {t : Ty} {b : Bool}, s.isA t = some b → isAIn false E σ t v = b
   | .any, _, h => by cases h; rfl
-  | .number, _, h | .string, _, h | .undefined, _, h | .null, _, h | .boolean, _, h | .symbol, _, h | .bigint, _, h | .object, _, h => by
-    cases hv <;> cases h <;> rfl
+  | .number, _, h | .string, _, h | .undefined, _, h | .null, _, h | .boolean, _, h | .symbol, _, h | .bigint, _, h | .object, _, h | .errorObject _, _, h
+  | .withSlot _, _, h => by cases hv <;> cases h <;> rfl
   | .kind k, _, h => by simp only [isAIn, Bool.false_and]; exact s.isKind_sound hv E σ h
   | .lit _, _, h | .interval _ _ _, _, h => by cases h
-  | .record _, _, h | .recordWith _ _, _, h | .listOf _, _, h | .nonEmptyListOf _, _, h | .completion _ _, _, h | .node _, _, h | .errorObject _, _, h
-  | .withSlot _, _, h => by cases hv <;> cases h <;> rfl
+  | .record _, _, h | .recordWith _ _, _, h | .listOf _, _, h | .nonEmptyListOf _, _, h | .completion _ _, _, h | .node _, _, h => by
+    cases hv <;> cases h <;> first
+      | rfl
+      | (next hv => revert hv; cases v <;> first | exact fun _ => rfl | exact nofun)
   | .either ts, _, h => by simp only [isAIn]; exact Shape.isAnyOf_sound hv E σ h
   | .butNot t u, b, h => by
     simp only [Shape.isA] at h
@@ -262,10 +298,9 @@ theorem Shape.isAnyOf_sound (hv : s.Has v) (E : Env M) (σ : M.Store) : ∀ {ts 
   | t :: ts, b, h => by
     simp only [Shape.isAnyOf] at h
     split at h
-    · next a c ha hc =>
-      cases h
-      simp only [isAnyOfIn, Shape.isA_sound hv E σ ha, Shape.isAnyOf_sound hv E σ hc]
-      cases a <;> rfl
+    · next ha => cases h; simp only [isAnyOfIn, Shape.isA_sound hv E σ ha]
+    · next hc _ => cases h; simp only [isAnyOfIn, Shape.isAnyOf_sound hv E σ hc]; split <;> rfl
+    · next ha hc => cases h; simp only [isAnyOfIn, Shape.isA_sound hv E σ ha, Shape.isAnyOf_sound hv E σ hc]
     · cases h
 end
 

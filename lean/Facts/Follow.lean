@@ -49,7 +49,7 @@ def Knowledge.call (K : Knowledge M.toSorts) (ss : List (Summary M)) (P : Machin
   | ⟨.alg alg pc L dst :: fs, cx, ag, σ, h, k⟩ => match fetch P alg pc with
     | some ⟨_, .call d f args⟩ => match mayHave ss f with
       | true => match K.evalArgs ⟨P, fs, cx, ag⟩ L args σ with
-        | .ok vs σ' => match K.tooMuch σ' cx f vs, resolve ⟨P, fs, cx, ag⟩ σ' f vs with
+        | .ok vs σ' => match K.tooMuch σ' cx f vs, K.resolve ⟨P, fs, cx, ag⟩ σ' f vs with
           | some none, .ok t => match summarized ss K t.alg t.args with
             | some v => some ⟨.alg alg (pc + 1) (setLocal L d v) dst :: fs, cx, ag, σ', h, k + 1⟩
             | none => none
@@ -77,18 +77,18 @@ def Knowledge.until {M : Model} {H : HostOps M} {Seen : Type} (K : Knowledge M.t
       | _ => none
 
 /-- The same knowledge is right of another filling, when that says the same of the unknowns. -/
-theorem Filling.Knows.of_unknown {F G : Filling M.toSorts} {K : Knowledge M.toSorts} (hF : F.Knows K) (hK : K.Closed) (h : G.unknown = F.unknown) (hm : G.math = F.math) :
+theorem Filling.Knows.of_unknown {F G : Filling M.toSorts} {K : Knowledge M.toSorts} (hF : F.Knows K) (hK : K.Closed) (h : G.unknown = F.unknown) (hm : G.marks = F.marks) :
     G.Knows K where
   known r hr := by rw [h]; exact hF.known r hr
   has r s hr := by rw [h]; exact hF.has r s hr
   made op vs v w hv' hv := by
     have hc := hK op vs v hv'
     have same (r : Ref) (_ : (K.shape r).isSome = true) : F.unknown r = G.unknown r := (congrFun h r).symm
-    have sameMath (r : Nat) (_ : (K.math r).isKnown = true) : F.math r = G.math r := (congrFun hm r).symm
+    have sameMath (r : Nat) (_ : (K.marks r).isKnown = true) : F.marks r = G.marks r := (congrFun hm r).symm
     rw [← shapesOf_map same hF.unknown_ne sameMath hc.1] at hv
     rw [← shapeOf_val same hF.unknown_ne sameMath hc.2]
     exact hF.made op vs v w hv' hv
-  math r := by rw [hm]; exact hF.math r
+  marks r := by rw [hm]; exact hF.marks r
 
 end
 
@@ -104,7 +104,7 @@ theorem returnValue_goes_on {C : Prop} {v : Value M} {σ : M.Store} {x : Config 
 /-- Only a call can wait for a choice. It waits for what the operation that it calls asks for, and nothing can happen that this one doesn't allow. -/
 theorem exec_needs {P : Machine.Program} {σ : M.Store} {i : Instr} {x : Config M H} {f : H.Choice → Option (Config M H)}
     (hn : K.exec alg pc L dst fs cx ag (k + 1) p H h ⟨P, fs, cx, ag⟩ σ i = .needs x f) : x = ⟨.alg alg pc L dst :: fs, cx, ag, σ, h, k⟩ ∧
-      ∃ d callee args vs σ' t g, i = .call d callee args ∧ K.evalArgs ⟨P, fs, cx, ag⟩ L args σ = .ok vs σ' ∧ resolve ⟨P, fs, cx, ag⟩ σ' callee vs = .ok t ∧
+      ∃ d callee args vs σ' t g, i = .call d callee args ∧ K.evalArgs ⟨P, fs, cx, ag⟩ L args σ = .ok vs σ' ∧ K.resolve ⟨P, fs, cx, ag⟩ σ' callee vs = .ok t ∧
         H.op t.alg t.args (k + 1) σ' h = .choose g ∧ ∀ ch, g ch = none → f ch = none := by
   cases i with
   | call d callee args =>
@@ -168,7 +168,7 @@ def Knowledge.calls (K : Knowledge M.toSorts) (P : Machine.Program) (c : Config 
   match c with
   | ⟨.alg alg pc L _ :: fs, cx, ag, σ, _, _⟩ => match fetch P alg pc with
     | some ⟨_, .call _ f args⟩ => match K.evalArgs ⟨P, fs, cx, ag⟩ L args σ with
-      | .ok vs σ => match resolve ⟨P, fs, cx, ag⟩ σ f vs with
+      | .ok vs σ => match K.resolve ⟨P, fs, cx, ag⟩ σ f vs with
         | .ok t => some (t.alg, t.args, σ)
         | .error _ => none
       | .fail _ _ => none
@@ -231,7 +231,7 @@ theorem call_goes [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk : 
     (hK : Knowledge.Closed (M := withAnswers p answers) K) {F : Filling sorts} (hF : Filling.Knows (M := withAnswers p answers) F K)
     {c c' : Config (withAnswers p answers) H} {d : Config (withAnswers p answers) H'} (hc : K.call ss P c = some c') (hw : within K host c' = true)
     (hu : Under (M := withAnswers p answers) F (Filled F) (HR F) c d) :
-    ∃ d' G, Comes P H' d d' ∧ (G.unknown = F.unknown ∧ G.math = F.math) ∧ Filling.Knows (M := withAnswers p answers) G K ∧
+    ∃ d' G, Comes P H' d d' ∧ (G.unknown = F.unknown ∧ G.marks = F.marks) ∧ Filling.Knows (M := withAnswers p answers) G K ∧
       Under (M := withAnswers p answers) G (Filled G) (HR G) c' d' := by
   have hs : Fills (withAnswers p answers) F (Filled F) := fills p answers F
   obtain ⟨fs, cx, ag, σ, h, k⟩ := c
@@ -295,7 +295,7 @@ theorem follow_marks [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk
     (hH : ∀ F : Filling sorts, Filling.Knows (M := withAnswers p answers) F K → HostGoes H H' (to F) F (Filled F) (HR F)) :
     ∀ {n : Nat} {seen : Store} {F : Filling sorts} {c w : Config (withAnswers p answers) H} {d : Config (withAnswers p answers) H'}, follow K ss P H host n seen c = some w →
       withinStore K seen.size seen = true → Filling.Knows (M := withAnswers p answers) F K → Under (M := withAnswers p answers) F (Filled F) (HR F) c d →
-      ∃ w' G, Comes P H' d w' ∧ (G.unknown = F.unknown ∧ G.math = F.math) ∧ Filling.Knows (M := withAnswers p answers) G K ∧
+      ∃ w' G, Comes P H' d w' ∧ (G.unknown = F.unknown ∧ G.marks = F.marks) ∧ Filling.Knows (M := withAnswers p answers) G K ∧
         Under (M := withAnswers p answers) G (Filled G) (HR G) w w' ∧ ∃ x f, K.step P H w = .needs x f
   | 0, _, _, _, _, _, h, _, _, _ => by cases h
   | n + 1, seen, F, c, w, d, h, hs, hF, hu => by

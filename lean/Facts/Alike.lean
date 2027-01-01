@@ -48,7 +48,7 @@ theorem Filling.Pure.isUnknown {S : Sorts} {F : Filling S} (hF : F.Pure) (v : Va
   cases v <;> first
     | rfl
     | exact F.isUnknown_sym.2 (hF.unknown _)
-    | (refine F.isUnknown_real.2 ?_; unfold Filling.mathOf; rw [Option.bind_eq_none_iff]; exact fun r _ => hF.math r)
+    | (refine F.isUnknown_real.2 ?_; unfold Filling.behind; rw [Option.bind_eq_none_iff]; exact fun r _ => hF.marks r)
 
 /-- Where nothing is an unknown, nothing is asked of the arguments. -/
 theorem Filling.Pure.known {S : Sorts} {F : Filling S} (hF : F.Pure) (vs : List (Val S)) : Known F vs := fun v _ => hF.isUnknown v

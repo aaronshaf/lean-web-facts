@@ -131,6 +131,18 @@ theorem limits_sound (hF : F.Knows K) {v : Value M} {l m : Option Int} (h : K.li
       | integer n hn => exact ⟨n, rfl, hn⟩
     · cases h
 
+/-- What has bounds hides nothing: it is an integer. -/
+theorem limits_seen (hF : F.Knows K) {v : Value M} {b : Option Int × Option Int} (h : K.limits v = some b) : F.hides v = false := by
+  refine hF.hides ?_
+  unfold Knowledge.limits at h
+  unfold Knowledge.isHidden
+  split at h
+  · next n hn => rcases integerOf_cases hn with rfl | ⟨x, rfl, _⟩ <;> rfl
+  · split at h
+    · next hs => rw [hs]
+    · next hs => rw [hs]
+    · cases h
+
 /-- A known integer as a value of the kind that an unknown one has. Beyond 2^53 two integers can have one Number. -/
 def likewise (v : Value M) (c : Int) : Option (Value M) :=
   match v with
@@ -139,7 +151,7 @@ def likewise (v : Value M) (c : Int) : Option (Value M) :=
     | true => some (.num (M.numOf (.int c)))
     | false => none
 
-theorem likewise_sound {v w : Value M} {c n : Int} (hv : integerOf (F.val v) = some n) (h : likewise v c = some w) :
+theorem likewise_sound {v w : Value M} {c n : Int} (hh : F.hides v = false) (hv : integerOf (F.val v) = some n) (h : likewise v c = some w) :
     F.val w = w ∧ integerOf w = some c ∧ OfOneKind (F.val v) w := by
   have number (h : (match Nat.ble c.natAbs 9007199254740992 with | true => some (.num (M.numOf (.int c)) : Value M) | false => none) = some w) {x : M.Number}
       (e : F.val v = .num x) : F.val w = w ∧ integerOf w = some c ∧ OfOneKind (F.val v) w := by
@@ -150,7 +162,7 @@ theorem likewise_sound {v w : Value M} {c n : Int} (hv : integerOf (F.val v) = s
   | math m => cases h; exact ⟨rfl, rfl, .integers _ _⟩
   | real x =>
     cases h
-    rcases F.real_cases x with e | ⟨m, e⟩ <;> rw [e] at hv ⊢
+    rcases F.real_cases hh with e | ⟨m, e⟩ <;> rw [e] at hv ⊢
     · cases hv
     · exact ⟨rfl, rfl, .integers _ _⟩
   | num x => exact number h rfl
@@ -170,7 +182,7 @@ def Knowledge.wasBelow (K : Knowledge M.toSorts) (v : Value M) (c : Int) : Optio
     | _ => none
   | none => none
 
-theorem wasBelow_sound (hF : F.Knows K) {v : Value M} {c n : Int} {b : Bool} (hv : integerOf (F.val v) = some n) (h : K.wasBelow v c = some b) : decide (n < c) = b := by
+theorem wasBelow_sound (hF : F.Knows K) {v : Value M} {c n : Int} {b : Bool} (hh : F.hides v = false) (hv : integerOf (F.val v) = some n) (h : K.wasBelow v c = some b) : decide (n < c) = b := by
   unfold Knowledge.wasBelow at h
   split at h
   case h_2 => cases h
@@ -179,7 +191,7 @@ theorem wasBelow_sound (hF : F.Knows K) {v : Value M} {c n : Int} {b : Bool} (hv
   case h_2 => cases h
   next hm =>
   cases h
-  obtain ⟨e, hc, kind⟩ := likewise_sound hv hw
+  obtain ⟨e, hc, kind⟩ := likewise_sound hh hv hw
   have := hF.made _ _ _ _ hm (by rw [List.map_cons, List.map_cons, List.map_nil, e]; exact less_value hv hc kind)
   exact (Val.bool.inj this).symm
 
@@ -219,19 +231,19 @@ def Knowledge.byAnswers (K : Knowledge M.toSorts) (v : Value M) (l m : Option In
       | _ => m
     | none => m)
 
-theorem byAnswers_sound (hF : F.Knows K) {v : Value M} {n : Int} (hv : integerOf (F.val v) = some n) {l m : Option Int} (h : liesIn l m n = true) :
+theorem byAnswers_sound (hF : F.Knows K) {v : Value M} {n : Int} (hh : F.hides v = false) (hv : integerOf (F.val v) = some n) {l m : Option Int} (h : liesIn l m n = true) :
     liesIn (K.byAnswers v l m).1 (K.byAnswers v l m).2 n = true := by
   have lower : liesIn (K.byAnswers v l m).1 m n = true := by
     show liesIn (match (K.near v).1 with | some c => (match K.wasBelow v c with | some false => raised l c | _ => l) | none => l) m n = true
     split
     · split
-      · next hb => exact liesIn_raised h (Int.not_lt.1 (of_decide_eq_false (wasBelow_sound hF hv hb)))
+      · next hb => exact liesIn_raised h (Int.not_lt.1 (of_decide_eq_false (wasBelow_sound hF hh hv hb)))
       · exact h
     · exact h
   show liesIn _ (match (K.near v).2 with | some c => (match K.wasBelow v c with | some true => lowered m (c - 1) | _ => m) | none => m) n = true
   split
   · split
-    · next hb => exact liesIn_lowered lower (by have := of_decide_eq_true (wasBelow_sound hF hv hb); omega)
+    · next hb => exact liesIn_lowered lower (by have := of_decide_eq_true (wasBelow_sound hF hh hv hb); omega)
     · exact lower
   · exact lower
 
@@ -309,9 +321,15 @@ theorem bounds_sound (hF : F.Knows K) {v : Value M} {l m : Option Int} (h : K.bo
     rw [hl] at h
     have h : K.byLength v (K.byAnswers v l' m').1 (K.byAnswers v l' m').2 = (l, m) := Option.some.inj h
     obtain ⟨n, hn, h'⟩ := limits_sound hF hl
-    have := byLength_sound hF hn (byAnswers_sound hF hn h')
+    have := byLength_sound hF hn (byAnswers_sound hF (limits_seen hF hl) hn h')
     rw [h] at this
     exact ⟨n, hn, this⟩
+
+theorem bounds_seen (hF : F.Knows K) {v : Value M} {b : Option Int × Option Int} (h : K.bounds v = some b) : F.hides v = false := by
+  unfold Knowledge.bounds at h
+  cases hl : K.limits v with
+  | none => rw [hl] at h; cases h
+  | some b => exact limits_seen hF hl
 
 /-! ## The unknown that is asked about -/
 
@@ -329,10 +347,10 @@ def Knowledge.root (K : Knowledge M.toSorts) (v : Value M) : Value M :=
   | _ => v
 
 /-- An unknown mathematical value that is an integer is one. -/
-theorem real_integer {x : RealTerm} {n : Int} (h : integerOf (F.val (.real x)) = some n) : F.val (.real x) = .math (.int n) := by
+theorem real_integer {x : RealTerm} {n : Int} (hh : F.hides (.real x) = false) (h : integerOf (F.val (.real x)) = some n) : F.val (.real x) = .math (.int n) := by
   rcases integerOf_cases h with e | ⟨y, e, _⟩
   · exact e
-  · rcases F.real_cases x with e' | ⟨m, e'⟩ <;> rw [e'] at e <;> cases e
+  · rcases F.real_cases hh with e' | ⟨m, e'⟩ <;> rw [e'] at e <;> cases e
 
 theorem sym_integer {r : Ref} {n : Int} (h : integerOf (F.val (.sym r)) = some n) : ∃ x, F.val (.sym r) = .num x ∧ M.numView x = .real n := by
   obtain ⟨⟨w, hl⟩, e⟩ := F.val_sym_lang r
@@ -350,7 +368,7 @@ theorem root_sound (hF : F.Knows K) {v : Value M} {n : Int} (hv : integerOf (F.v
       split
       · next he =>
         obtain ⟨k, hk, hb⟩ := limits_sound hF hl
-        have e := hF.madeOf hm (by rw [List.map_cons, List.map_nil, real_integer hk]; rfl)
+        have e := hF.madeOf hm (by rw [List.map_cons, List.map_nil, real_integer (limits_seen hF hl) hk]; rfl)
         rw [e, integerOf_num (areExact_sound he hb)] at hv
         rw [hk]; exact hv
       · exact hv
@@ -394,7 +412,7 @@ theorem place_sound (hF : F.Knows K) {v : Value M} {n : Int} (hv : integerOf (F.
       · next b hl =>
         obtain ⟨l, m⟩ := b
         obtain ⟨j, hj, _⟩ := limits_sound hF hl
-        rw [hF.madeOf hm (w := .math (.int (j + k))) (by rw [List.map_cons, List.map_cons, List.map_nil, real_integer hj]; rfl)] at hv
+        rw [hF.madeOf hm (w := .math (.int (j + k))) (by rw [List.map_cons, List.map_cons, List.map_nil, real_integer (limits_seen hF hl) hj]; rfl)] at hv
         cases hv
         show integerOf (F.val (.real x)) = some (j + k - k)
         rw [hj, Int.add_sub_cancel]
@@ -417,14 +435,15 @@ def Knowledge.isBelow (K : Knowledge M.toSorts) (v : Value M) (c : Int) : Told M
       | none, _ => .error none
 
 theorem isBelow_sound (hF : F.Knows K) {v : Value M} {n c : Int} {b : Bool} (hv : integerOf (F.val v) = some n) (h : K.isBelow v c = .ok b) : decide (n < c) = b := by
-  have asked {w : Value M} (hw : likewise v c = some w) (h : K.answer .less [v, w] = .ok b) : decide (n < c) = b := by
-    obtain ⟨e, hc, kind⟩ := likewise_sound hv hw
+  have asked (hh : F.hides v = false) {w : Value M} (hw : likewise v c = some w) (h : K.answer .less [v, w] = .ok b) : decide (n < c) = b := by
+    obtain ⟨e, hc, kind⟩ := likewise_sound hh hv hw
     exact hF.answer h (by rw [List.map_cons, List.map_cons, List.map_nil, e]; exact less_value hv hc kind)
   unfold Knowledge.isBelow at h
   split at h
   · cases h
   · next l m hb =>
     obtain ⟨k, hk, hl⟩ := bounds_sound hF hb
+    have hh := bounds_seen hF hb
     rw [hv] at hk; cases hk
     split at h
     · next yes hy =>
@@ -441,8 +460,8 @@ theorem isBelow_sound (hF : F.Knows K) {v : Value M} {n c : Int} {b : Bool} (hv 
           rw [e] at hv; cases hv
           rw [← isEmpty_sound hF hs h]
           exact decide_eq_decide.2 (by omega)
-        · exact asked hw h
-      · next hw _ => exact asked hw h
+        · exact asked hh hw h
+      · next hw _ => exact asked hh hw h
       · cases h
 
 /-- The same for the unknown of a place, which can be another one with the other sign. -/
@@ -468,7 +487,7 @@ theorem isUnder_sound (hF : F.Knows K) {v : Value M} {n c : Int} {b : Bool} (hv 
       obtain ⟨l, m⟩ := b'
       obtain ⟨k, hk, _⟩ := limits_sound hF hl
       obtain ⟨b', hb, rfl⟩ := map_ok h
-      rw [hF.madeOf hm (w := .math (.int (-k))) (by rw [List.map_cons, List.map_nil, real_integer hk]; rfl)] at hv
+      rw [hF.madeOf hm (w := .math (.int (-k))) (by rw [List.map_cons, List.map_nil, real_integer (limits_seen hF hl) hk]; rfl)] at hv
       cases hv
       rw [← isBelow_sound hF (root_sound hF hk) hb, ← decide_not]
       exact decide_eq_decide.2 (by omega)
@@ -506,7 +525,7 @@ theorem span_sound (hF : F.Knows K) {v : Value M} {n : Int} {p : Option Int × O
           simp only [Option.bind_some, hl] at h
           cases h
           obtain ⟨j, hj, _⟩ := limits_sound hF hl
-          rw [hF.madeOf hm (w := .math (.int (-j))) (by rw [List.map_cons, List.map_nil, real_integer hj]; rfl)] at at_
+          rw [hF.madeOf hm (w := .math (.int (-j))) (by rw [List.map_cons, List.map_nil, real_integer (limits_seen hF hl) hj]; rfl)] at at_
           have at_ : -j = n - k := Option.some.inj at_
           obtain ⟨j', hj', hb'⟩ := bounds_sound hF hb
           rw [root_sound hF hj] at hj'; cases hj'
@@ -704,7 +723,7 @@ theorem exactly_eq (hF : F.Knows K) (v : Value M) : F.val (K.exactly v) = F.val 
       · next w hd hw =>
         obtain ⟨n, hn, _⟩ := limits_sound hF hl
         have lies := span_sound hF hn hs
-        obtain ⟨e, hc, kind⟩ := likewise_sound hn hw
+        obtain ⟨e, hc, kind⟩ := likewise_sound (limits_seen hF hl) hn hw
         have same : n = l := by
           simp only [liesIn, Bool.and_eq_true, decide_eq_true_eq] at lies hd
           omega

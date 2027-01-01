@@ -56,7 +56,7 @@ theorem sameOutside : Outsides fun _ _ => SameOutside where
 def Knowledge.pageOps (K : Knowledge M.toSorts) (alg : AlgId) (args : List (Value M)) : Option (Host.Op M (Web.State M)) :=
   match args with
   | [] => Web.named alg [
-      (n%"NextWork", Web.nextWork), (n%"IsAnyTaskRunnable", Web.isAnyTaskRunnable), (n%"TheChosenTaskQueue", Web.theChosenTaskQueue),
+      (n%"NextWork", K.nextWork), (n%"IsAnyTaskRunnable", Web.isAnyTaskRunnable), (n%"TheChosenTaskQueue", Web.theChosenTaskQueue),
       (n%"HasAMicrotask", Web.hasAMicrotask), (n%"DequeueAMicrotask", Web.dequeueAMicrotask), (n%"LeaveTheCause", Web.leaveTheCause),
       (n%"UnsafeSharedCurrentTime", Web.unsafeSharedCurrentTime), (n%"NewUniqueInternalValue", Web.newUniqueInternalValue), (n%"ThePageToOpen", Web.thePageToOpen),
       (n%"#registersForCleanup", Web.registersForCleanup), (n%"#currentTime", Host.currentTime), (n%"#currentTimeInNanoseconds", Host.currentTimeInNanoseconds),
@@ -115,7 +115,7 @@ theorem pageOps_go (h : Fills M F R) (hF : F.Knows K) {O : Nat → Nat → Outsi
     simp only [List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
     rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
       ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · exact nextWork_alike h hR next (fun ev => hO.lasts 0 (hO.spend ev hh.outside)) (hO.happening hh.outside) (hO.server hh.outside) (k + 1) (k' + 1)
+    · exact nextWork_alike h hR next (hF := hF) (fun ev => hO.lasts 0 (hO.spend ev hh.outside)) (hO.happening hh.outside) (hO.server hh.outside) (k + 1) (k' + 1)
     · exact isAnyTaskRunnable_alike hR next (k + 1) (k' + 1)
     · exact theChosenTaskQueue_alike hR next (k + 1) (k' + 1)
     · exact hasAMicrotask_alike hR next (k + 1) (k' + 1)

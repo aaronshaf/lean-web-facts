@@ -268,7 +268,7 @@ theorem answer_makes (h : Fills M F R) (r : Host.ResponseSpec) : MakesAlike R F.
     exact (newHeaders_makes h r.headers).bind fun pairs => (list_makes h pairs).bind fun headers =>
       record_makes h [(_, .math _), (_, .text _), (_, headers), (_, .text _)]
 
-theorem give_val (v f : Value M) : F.val (Web.give v f) = Web.give (F.val v) (F.val f) := by
+theorem give_val (v : Value M) {f : Value M} (seen : F.hides f = false) : F.val (Web.give v f) = Web.give (F.val v) (F.val f) := by
   cases f with
   | closure alg captured => simp only [Web.give, Filling.val, F.vals_eq, List.map_append]; rfl
   | sym r =>
@@ -280,8 +280,18 @@ theorem give_val (v f : Value M) : F.val (Web.give v f) = Web.give (F.val v) (F.
       | rfl
   | real x =>
     show F.val (.real x) = _
-    by_real
+    by_real seen
   | _ => rfl
+
+theorem takeParallel_mem {id : Nat} {p : Web.Parallel M} : ∀ {ps rest : List (Web.Parallel M)}, Web.takeParallel id ps = some (p, rest) → p ∈ ps
+  | [], _, h => by cases h
+  | q :: ps, rest, h => by
+    unfold Web.takeParallel at h
+    split at h
+    · cases h; exact .head _
+    · split at h
+      · next hq => cases h; exact .tail _ (takeParallel_mem hq)
+      · cases h
 
 theorem userEvent_val (ev : Host.UserEvent) : F.val (Web.userEvent ev) = (Web.userEvent ev : Value M) := by cases ev <;> rfl
 
@@ -290,8 +300,8 @@ variable {O : Outside → Outside → Prop} {s t : Web.State M} (h : Fills M F R
   (hO : ∀ ev, O { outside s with events := Web.spend ev s.events } { outside t with events := Web.spend ev t.events })
 include h hR hh hO
 
-/-- A choice does to the real page what it does to the one with unknowns. -/
-theorem happen_alike (ch : Host.Choice) : ∃ τ' t', Web.happen τ t ch = (F.val (Web.happen σ s ch).1, τ', t') ∧ R (Web.happen σ s ch).2.1 τ' ∧
+/-- A choice does to the real page what it does to the one with unknowns. What an answer of the network is given to must not be hidden. -/
+theorem happen_alike (seen : ∀ p ∈ s.parallel, F.hides p.item = false) (ch : Host.Choice) : ∃ τ' t', Web.happen τ t ch = (F.val (Web.happen σ s ch).1, τ', t') ∧ R (Web.happen σ s ch).2.1 τ' ∧
     PageFilled F O (Web.happen σ s ch).2.2 t' := by
   obtain ⟨o, rfl, hh⟩ := hh.to_page
   have take (id : Nat) : Web.takeParallel id (F.page s o).parallel = _ := takeParallel_map id s.parallel
@@ -317,7 +327,7 @@ theorem happen_alike (ch : Host.Choice) : ∃ τ' t', Web.happen τ t ch = (F.va
       | _ => exact ⟨_, _, rfl, hR, { hh with parallel := rfl, turn := rfl, current := rfl }⟩
   | response id r =>
     simp only [Web.happen, take]
-    cases Web.takeParallel id s.parallel with
+    cases hp : Web.takeParallel id s.parallel with
     | none => exact ⟨_, _, rfl, hR, hh⟩
     | some p =>
       obtain ⟨h₁, h₂⟩ := (answer_makes h r).made hR
@@ -325,7 +335,7 @@ theorem happen_alike (ch : Host.Choice) : ∃ τ' t', Web.happen τ t ch = (F.va
         { F.page s o with parallel := p.2.map F.parallel, turn := .steps p.1.source, ledger := (F.page s o).ledger.begin (.response id) [p.1.cause] }, ?_, h₂,
         { hh with parallel := rfl, turn := rfl, causes := rfl, current := rfl }⟩
       show (Web.give (Web.answer r τ).1 (F.val p.1.item), _, _) = (F.val (Web.give (Web.answer r σ).1 p.1.item), _, _)
-      rw [give_val, h₁]; rfl
+      rw [give_val _ (seen p.1 (takeParallel_mem hp)), h₁]; rfl
   | userEvent ev =>
     refine ⟨τ, { F.page s o with turn := .steps n%"user interaction task source", events := Web.spend ev o.events, ledger := (F.page s o).ledger.begin (.userEvent ev) [] }, ?_, hR,
       { hh with outside := hO ev, turn := rfl, causes := rfl, current := rfl }⟩
@@ -334,10 +344,20 @@ theorem happen_alike (ch : Host.Choice) : ∃ τ' t', Web.happen τ t ch = (F.va
   | now n => exact ⟨_, _, rfl, hR, { hh with clock := rfl }⟩
   | _ => exact ⟨_, _, rfl, hR, hh⟩
 
+/-- `NextWork` when some values are not known. An answer of the network is given to what waits for it, so that must not be hidden. -/
+def Knowledge.nextWork (K : Knowledge M.toSorts) : Host.Op M (Web.State M) := fun step σ s => match s.parallel.any fun p => K.isHidden p.item with
+  | true => .stop (.unsupported n%"#unknown")
+  | false => Web.nextWork step σ s
+
 /-- `NextWork` asks for the same choices in the real page, and each of them does the same there, when the scenario allows the same events and has the same answers. It can allow
 an event more often than the run with unknowns does: `hO` says what becomes of what is left. -/
-theorem nextWork_alike (he : ∀ ch, ch ∈ Web.State.happening t.events ↔ ch ∈ Web.State.happening s.events) (hv : t.server = s.server) (k k' : Nat) :
-    AnswersAlike Eq F R (PageFilled F O) (Web.nextWork k σ s) (Web.nextWork k' τ t) := by
+theorem nextWork_alike (hF : F.Knows K) (he : ∀ ch, ch ∈ Web.State.happening t.events ↔ ch ∈ Web.State.happening s.events) (hv : t.server = s.server) (k k' : Nat) :
+    AnswersAlike Eq F R (PageFilled F O) (K.nextWork k σ s) (Web.nextWork k' τ t) := by
+  unfold Knowledge.nextWork
+  split
+  · exact .stop
+  next seen =>
+  have seen : ∀ p ∈ s.parallel, F.hides p.item = false := fun p hp => hF.hides (Bool.not_eq_true _ ▸ List.any_eq_false.1 seen p hp)
   obtain ⟨o, rfl, hh⟩ := hh.to_page
   have ht : (F.page s o).turn = s.turn := rfl
   unfold Web.nextWork
@@ -352,7 +372,7 @@ theorem nextWork_alike (he : ∀ ch, ch ∈ Web.State.happening t.events ↔ ch 
     cases decide (ch ∈ s.offers) with
     | false => exact .inl ⟨rfl, rfl⟩
     | true =>
-      obtain ⟨τ', t', e, hR', hh'⟩ := happen_alike h hR hh hO ch
+      obtain ⟨τ', t', e, hR', hh'⟩ := happen_alike h hR hh hO seen ch
       exact .inr ⟨_, _, _, _, _, rfl, congrArg some e, hR', hh'⟩
   | _ => exact .stop
 

@@ -25,9 +25,9 @@ def comp (G F : Filling S) : Filling S where
   unknown r := match F.unknown r with
     | some w => some (G.lang w)
     | none => G.unknown (F.addr r)
-  math r := match F.math r with
-    | some m => some m
-    | none => G.math r
+  marks r := match F.marks r with
+    | some w => some (G.thing w)
+    | none => G.marks r
 
 variable (G F : Filling S)
 
@@ -43,15 +43,15 @@ theorem comp_sym (r : Ref) : (G.comp F).val (.sym r) = G.val (F.val (.sym r)) :=
     | none => rw [G.val_sym hg, (G.comp F).val_sym (hc.trans hg)]; rfl
 
 theorem comp_real (x : RealTerm) : (G.comp F).val (.real x) = G.val (F.val (.real x)) := by
-  have hc : (G.comp F).mathOf x = match F.mathOf x with | some m => some m | none => G.mathOf x := by
-    simp only [mathOf]
+  have hc : (G.comp F).behind x = match F.behind x with | some w => some (G.thing w) | none => G.behind x := by
+    simp only [behind]
     cases marked x <;> rfl
-  cases h : F.mathOf x with
-  | some m => rw [F.val_real_unknown h, (G.comp F).val_real_unknown (m := m) (by rw [hc, h])]; rfl
+  cases h : F.behind x with
+  | some w => rw [F.val_real_unknown h, (G.comp F).val_real_unknown (w := G.thing w) (by rw [hc, h])]; rfl
   | none =>
     rw [h] at hc
     rw [F.val_real h]
-    cases hg : G.mathOf x with
+    cases hg : G.behind x with
     | some m => rw [G.val_real_unknown hg, (G.comp F).val_real_unknown (hc.trans hg)]
     | none => rw [G.val_real hg, (G.comp F).val_real (hc.trans hg)]
 

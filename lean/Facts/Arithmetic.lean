@@ -26,7 +26,7 @@ theorem realArith_alike (hR : R σ τ) (f : RealTerm → RealTerm → RealTerm) 
   · exact .fail
   · simp only [List.map_cons, List.map_nil, Prim.realArith, real?_eq hk.head, real?_eq hk.tail.head]
     split
-    · exact ok_same hR (F.val_real (by unfold Filling.mathOf; rw [hf]; rfl))
+    · exact ok_same hR (F.val_real (by unfold Filling.behind; rw [hf]; rfl))
     · exact .fail
   · exact .fail
 
@@ -53,8 +53,6 @@ macro "arith_case" hR:ident hk:ident : tactic => `(tactic| first
   | exact ok_same $hR (val_scaledTen ..)
   | exact defined_alike $hR _
   | exact bigOf_alike $hR _
-  | exact withRoom_alike $hR _ _ _ _ (bigOf_alike $hR _)
-  | exact withRoom_alike $hR _ _ _ _ (bigPow_alike $hR _ _)
   | exact roundDecimal_alike $hR _ _ _
   | exact realArith_alike $hR _ (fun _ _ => rfl) $hk)
 

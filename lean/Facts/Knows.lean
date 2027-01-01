@@ -5,7 +5,7 @@ import Facts.Alike
 /-!
 # What is known of the unknowns
 
-`F.Knows S` says that the unknowns of `F` are the Symbols that `S` has a shape for, and that each of them has that shape, and the same of the marks of mathematical values. A value is
+`F.Knows S` says that the unknowns of `F` are the Symbols that `S` has a shape for, and that each of them has that shape, and the same of the marks. A value is
 `clear` when there is no unknown in it, however deep. Where nothing is unknown, all values are clear, and `F` is a renaming of addresses (spec 025 FR3).
 -/
 
@@ -13,7 +13,7 @@ namespace Facts
 
 open Ecma Ecma.Machine
 
-/-- What is known of the mark of a mathematical value: that there is no such unknown, nothing at all, or that it is an integer, which can have a least and a greatest value. -/
+/-- What is known of a mark: that there is no such unknown, nothing at all, or that it is an integer, which can have a least and a greatest value. -/
 inductive OfMark where
   | unused
   | anything
@@ -28,24 +28,24 @@ def OfMark.known : OfMark → Option Shape
 /-- Whether something is known of the value of the mark. -/
 def OfMark.isKnown (o : OfMark) : Bool := o.known.isSome
 
-/-- What is known of the unknowns: the shape of each, and which of them is the value that an operation gives for some others. `math` says it of the marks of mathematical values: of one that
+/-- What is known of the unknowns: the shape of each, and which of them is the value that an operation gives for some others. `marks` says it of the marks: of one that
 nobody speaks of, nothing is known. The last three only help to find things again, so nobody has to trust them: `origin` says which operation an unknown is the value of, for which arguments,
 `is` which Number or String it is, where the answer to a question said so, and `near` which integers it was compared with last: one that is not greater, and one that is greater. -/
 structure Knowledge (S : Sorts) where
   shape : Ref → Option Shape
   make : Op → List (Val S) → Option (Val S)
-  math : Nat → OfMark := fun _ => .anything
+  marks : Nat → OfMark := fun _ => .anything
   origin : Ref → Option (Op × List (Val S)) := fun _ => none
   is : Ref → Option (Val S) := fun _ => none
   near : Val S → Option Int × Option Int := fun _ => (none, none)
 
 /-- Nothing is unknown. -/
-def Knowledge.nothing {S : Sorts} : Knowledge S := { shape := fun _ => none, make := fun _ _ => none, math := fun _ => .unused }
+def Knowledge.nothing {S : Sorts} : Knowledge S := { shape := fun _ => none, make := fun _ _ => none, marks := fun _ => .unused }
 
 /-- What is known of a real number, if it is a mark. -/
 def Knowledge.ofReal {S : Sorts} (K : Knowledge S) (x : RealTerm) : OfMark :=
   match marked x with
-  | some r => K.math r
+  | some r => K.marks r
   | none => .unused
 
 mutual
@@ -65,7 +65,7 @@ end
 /-- What is known of a mark, as a shape. -/
 def OfMark.shape : OfMark → Option Shape
   | .unused => none
-  | .anything => some .mathematical
+  | .anything => some .hidden
   | .integer l m => some (.integer l m)
 
 /-- What is known of a value, if it is an unknown. -/
@@ -73,6 +73,19 @@ def Knowledge.of {S : Sorts} (K : Knowledge S) : Val S → Option Shape
   | .sym r => K.shape r
   | .real x => (K.ofReal x).shape
   | _ => .none
+
+/-- Whether it is known what kind of value something is. It isn't of an unknown that can be any value of the language, or anything at all. What the machine does by the kind of a value is only
+done when this says yes. -/
+def Knowledge.hasKind {S : Sorts} (K : Knowledge S) (v : Val S) : Bool :=
+  match K.of v with
+  | some s => s.hasKind
+  | none => true
+
+/-- Whether a value is an unknown that can be anything, also what is no value of the language. -/
+def Knowledge.isHidden {S : Sorts} (K : Knowledge S) (v : Val S) : Bool :=
+  match K.of v with
+  | some .hidden => true
+  | _ => false
 
 /-- What comes of what is known: a result, or what would have to be known to have one, which is the value of an operation for some arguments, and `none` where no such value would help.
 Only whoever looks for the terms and questions that are missing reads that, so nothing is proved of it. -/
@@ -140,32 +153,32 @@ theorem toOption_ok {ε α : Type} {x : Except ε α} {a : α} (h : x.toOption =
 variable {M : Model}
 
 /-- What is known of a mark is so. -/
-def OfMark.Says : OfMark → Option Math → Prop
-  | .unused, m => m = none
+def OfMark.Says {S : Sorts} : OfMark → Option (Thing S) → Prop
+  | .unused, w => w = none
   | .anything, _ => True
-  | .integer least most, m => ∃ n : Int, m = some (.int n) ∧ liesIn least most n = true
+  | .integer least most, w => ∃ n : Int, w = some ⟨.math (.int n), rfl⟩ ∧ liesIn least most n = true
 
 /-- What is known of the unknowns is so: of each Symbol, of each value that was made, and of each mark. -/
 structure Filling.Knows (F : Filling M.toSorts) (K : Knowledge M.toSorts) : Prop where
   known : ∀ r, K.shape r = none → F.unknown r = none
   has : ∀ r s, K.shape r = some s → ∃ w, F.unknown r = some w ∧ s.Has (M := M) w.val
   made : ∀ op vs v w, K.make op vs = some v → op.value (vs.map F.val) = some w → F.val v = w
-  math : ∀ r, (K.math r).Says (F.math r) := by exact fun _ => trivial
+  marks : ∀ r, (K.marks r).Says (F.marks r) := by exact fun _ => trivial
 
 variable {F : Filling M.toSorts} {K : Knowledge M.toSorts}
 
-theorem Filling.Pure.knows (hF : F.Pure) : F.Knows Knowledge.nothing := ⟨fun r _ => hF.unknown r, fun _ _ h => (by cases h), fun _ _ _ _ h => (by cases h), hF.math⟩
+theorem Filling.Pure.knows (hF : F.Pure) : F.Knows Knowledge.nothing := ⟨fun r _ => hF.unknown r, fun _ _ h => (by cases h), fun _ _ _ _ h => (by cases h), hF.marks⟩
 
 namespace Filling.Knows
 
 theorem sym (hF : F.Knows K) {r : Ref} (h : K.shape r = none) : F.val (.sym r) = .sym (F.addr r) := F.val_sym (hF.known r h)
 
 /-- What is known of a mark is what its real number is. -/
-theorem ofReal (hF : F.Knows K) (x : RealTerm) : (K.ofReal x).Says (F.mathOf x) := by
-  unfold Knowledge.ofReal Filling.mathOf
+theorem ofReal (hF : F.Knows K) (x : RealTerm) : (K.ofReal x).Says (F.behind x) := by
+  unfold Knowledge.ofReal Filling.behind
   cases marked x with
   | none => rfl
-  | some r => exact hF.math r
+  | some r => exact hF.marks r
 
 /-- A real number that is no mark stays what it is. -/
 theorem real (hF : F.Knows K) {x : RealTerm} (h : K.ofReal x = .unused) : F.val (.real x) = .real x := F.val_real (by have := hF.ofReal x; rw [h] at this; exact this)
@@ -190,27 +203,53 @@ theorem val_has (hF : F.Knows K) {v : Value M} {s : Shape} (h : K.of v = some s)
     | unused => cases h
     | anything =>
       cases h
-      rcases F.real_cases x with e | ⟨m, e⟩ <;> rw [e]
-      · exact .real x
-      · exact .mathematical m
+      obtain ⟨w, e⟩ := F.val_real_thing x
+      rw [e]; exact .hidden _ w.isThing
     | integer l m =>
       cases h
       obtain ⟨n, hn, hb⟩ := said
       rw [F.val_real_unknown hn]; exact .integer n hb
   | _ => cases h
 
-/-- A Symbol stays one, or was an unknown Number or an unknown String. -/
-theorem cases (hF : F.Knows K) (r : Ref) :
+theorem _root_.Facts.not_hidden {v : Value M} (h : K.hasKind v = true) : K.isHidden v = false := by
+  unfold Knowledge.hasKind at h
+  unfold Knowledge.isHidden
+  split at h
+  · next s hs => rw [hs]; cases s <;> first | rfl | cases h
+  · next hs => rw [hs]
+
+/-- A Symbol of which it is known what kind of value it is stays one, or was an unknown Number or an unknown String. -/
+theorem cases (hF : F.Knows K) {r : Ref} (hk : K.hasKind (.sym r : Value M) = true) :
     F.val (.sym r) = .sym (F.addr r) ∨ (∃ x, F.val (.sym r) = (.num x : Value M)) ∨ ∃ s, F.val (.sym r) = (.str s : Value M) := by
   cases h : K.shape r with
   | none => exact .inl (hF.sym h)
   | some s =>
+    have hk : (match K.shape r with | some s => s.hasKind | none => true) = true := hk
+    rw [h] at hk
     obtain ⟨⟨v, hl⟩, hw, hv⟩ := hF.has r s h
     rw [F.val_sym_unknown hw]
     cases hv with
     | number x | whole x => exact .inr (.inl ⟨x, rfl⟩)
     | string s _ => exact .inr (.inr ⟨s, rfl⟩)
-    | _ => cases hl
+    | any | hidden => cases hk
+    | integer => cases hl
+
+/-- What isn't said to be hidden hides nothing. -/
+theorem hides (hF : F.Knows K) {v : Value M} (hk : K.isHidden v = false) : F.hides v = false := by
+  cases v with
+  | real x =>
+    have said := hF.ofReal x
+    have hk : (match (K.ofReal x).shape with | some .hidden => true | _ => false) = false := hk
+    simp only [Filling.hides]
+    revert said hk
+    cases K.ofReal x with
+    | unused => intro said _; rw [show F.behind x = none from said]
+    | anything => exact fun _ h => by cases h
+    | integer l m => rintro ⟨n, hn, _⟩ _; rw [hn]
+  | _ => rfl
+
+theorem real_cases (hF : F.Knows K) {x : RealTerm} (hk : K.isHidden (.real x : Value M) = false) : F.val (.real x) = .real x ∨ ∃ m, F.val (.real x) = .math m :=
+  F.real_cases (hF.hides hk)
 
 /-- SameValue of a Number or a String says which value it is. -/
 theorem eq_of_compared {v w : Value M} (hw : (∃ x, w = .num x) ∨ ∃ s, w = .str s) (h : compared .value v w = true) : v = w := by
@@ -299,10 +338,18 @@ theorem clears_none {S : Sorts} : ∀ vs : List (Val S), (Knowledge.nothing : Kn
   | v :: vs => by simp only [Knowledge.clears, clear_none v, clears_none vs, Bool.and_self]
 end
 
-/-- By the kind of a value, where all Symbols, Numbers and Strings are treated alike, and all real numbers and mathematical values. -/
-macro "by_value" v:ident hF:ident : tactic => `(tactic| (cases $v:ident <;> first
+theorem hasKind_none {S : Sorts} (v : Val S) : (Knowledge.nothing : Knowledge S).hasKind v = true := by
+  unfold Knowledge.hasKind Knowledge.of
+  cases v with
+  | real x => simp only [Knowledge.ofReal]; cases marked x <;> rfl
+  | _ => rfl
+
+theorem isHidden_none (v : Value M) : (Knowledge.nothing : Knowledge M.toSorts).isHidden v = false := not_hidden (hasKind_none v)
+
+/-- By the kind of a value, when that is known (`hk`), where all Symbols, Numbers and Strings are treated alike, and all real numbers and mathematical values. -/
+macro "by_value" v:ident hF:ident hk:ident : tactic => `(tactic| (cases $v:ident <;> first
   | rfl
-  | (rcases Filling.Knows.cases $hF _ with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl)
-  | (rcases Filling.real_cases _ _ with e | ⟨_, e⟩ <;> rw [e] <;> rfl)))
+  | (rcases Filling.Knows.cases $hF $hk with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl)
+  | (rcases Filling.Knows.real_cases $hF (not_hidden $hk) with e | ⟨_, e⟩ <;> rw [e] <;> rfl)))
 
 end Facts

@@ -39,6 +39,37 @@ theorem bind {x : Make M α} {y : Make M β} {f : α → Make M γ} {g : β → 
 
 end MakesAlike
 
+/-- What makes something in a store, or refuses to. -/
+abbrev Try (M : Model) (α : Type) : Type := StateT M.Store Option α
+
+/-- What never refuses. -/
+def tried {α : Type} (x : Make M α) : Try M α := fun σ => some (x σ)
+
+/-- What `x` makes in a store, when it doesn't refuse, `y` makes in one that has its unknowns filled in, and the two stores after it go together. -/
+structure TriesAlike {α β : Type} (R : M.Store → M.Store → Prop) (to : α → β) (x : Try M α) (y : Make M β) : Prop where
+  made : ∀ {σ τ σ' : M.Store} {a : α}, R σ τ → x σ = some (a, σ') → (y τ).1 = to a ∧ R σ' (y τ).2
+
+namespace TriesAlike
+
+variable {α β γ δ : Type} {to : α → β} {to' : γ → δ}
+
+theorem pure (a : α) : TriesAlike (M := M) R to (Pure.pure a) (Pure.pure (to a)) := ⟨fun hR hx => by cases hx; exact ⟨rfl, hR⟩⟩
+
+theorem bind {x : Try M α} {y : Make M β} {f : α → Try M γ} {g : β → Make M δ} (hx : TriesAlike R to x y) (hf : ∀ a, TriesAlike R to' (f a) (g (to a))) :
+    TriesAlike R to' (x >>= f) (y >>= g) where
+  made {σ τ σ' c} hR he := by
+    have he : (x σ).bind (fun p => f p.1 p.2) = some (c, σ') := he
+    obtain ⟨⟨a, σ₁⟩, ha, he⟩ := Option.bind_eq_some_iff.1 he
+    obtain ⟨h₁, h₂⟩ := hx.made hR ha
+    have h₃ := (hf a).made h₂ he
+    show (g (y τ).1 (y τ).2).1 = to' c ∧ R σ' (g (y τ).1 (y τ).2).2
+    rw [h₁]; exact h₃
+
+end TriesAlike
+
+theorem MakesAlike.tried {α β : Type} {to : α → β} {x : Make M α} {y : Make M β} (hx : MakesAlike R to x y) : TriesAlike R to (Facts.tried x) y :=
+  ⟨fun hR he => by have := hx.made hR; rw [Option.some.inj he] at this; exact this⟩
+
 section
 variable (h : Fills M F R)
 include h
@@ -71,10 +102,10 @@ def typeByConstruct (name : Web.Idl.Text) (r : Ref) (construct : Value M) : Make
   | .enum n%"dictionary" => Web.Bindings.record [(n%"kind", .enum n%"dictionary type"), (n%"dictionary", .record r)] σ
   | _ => Web.Bindings.record [(n%"kind", .enum n%"type that is not declared"), (n%"name", Web.Bindings.str name)] σ
 
-theorem typeByConstruct_makes (h : Fills M F R) (name : Web.Idl.Text) (r : Ref) (v : Value M) :
+theorem typeByConstruct_makes (h : Fills M F R) (name : Web.Idl.Text) (r : Ref) {v : Value M} (seen : F.hides v = false) :
     MakesAlike R F.val (typeByConstruct name r v) (typeByConstruct name (F.addr r) (F.val v)) where
   made {σ τ} hR := by
-    have hv : typeByConstruct name (F.addr r) (F.val v) τ = typeByConstruct name (F.addr r) v τ := by by_kind v
+    have hv : typeByConstruct name (F.addr r) (F.val v) τ = typeByConstruct name (F.addr r) v τ := by by_kind v seen
     rw [hv]
     unfold typeByConstruct
     split
@@ -87,14 +118,27 @@ def typeNamed (name : Web.Idl.Text) (r : Ref) : Make M (Value M) := fun σ => ma
   | .record type => (.record type, σ)
   | _ => typeByConstruct name r (M.field σ r n%"construct") σ
 
-theorem typeNamed_makes (h : Fills M F R) (name : Web.Idl.Text) (r : Ref) : MakesAlike R F.val (typeNamed name r) (typeNamed name (F.addr r)) where
-  made {σ τ} hR := by
-    have other := (typeByConstruct_makes h name r (M.field σ r n%"construct")).made hR
+/-- The same, when it isn't hidden what has the name. -/
+def Knowledge.typeNamed (K : Knowledge M.toSorts) (name : Web.Idl.Text) (r : Ref) : Try M (Value M) := fun σ =>
+  match K.isHidden (M.field σ r n%"type") || K.isHidden (M.field σ r n%"construct") with
+  | true => none
+  | false => some (Facts.typeNamed name r σ)
+
+theorem typeNamed_makes (h : Fills M F R) (hF : F.Knows K) (name : Web.Idl.Text) (r : Ref) : TriesAlike R F.val (K.typeNamed name r) (typeNamed name (F.addr r)) where
+  made {σ τ σ' a} hR he := by
+    unfold Knowledge.typeNamed at he
+    split at he
+    · cases he
+    next seen =>
+    obtain ⟨h₁, h₂⟩ := Bool.or_eq_false_iff.1 seen
+    suffices made : (typeNamed name (F.addr r) τ).1 = F.val (Facts.typeNamed name r σ).1 ∧ R (Facts.typeNamed name r σ).2 (typeNamed name (F.addr r) τ).2 by
+      rw [Option.some.inj he] at made; exact made
+    have other := (typeByConstruct_makes h name r (hF.hides h₂)).made hR
     unfold typeNamed
     rw [h.field r _ hR, h.field r _ hR]
-    revert other
+    revert other h₁
     generalize M.field σ r n%"type" = v
-    intro other
+    intro h₁ other
     cases v with
     | record type => exact ⟨rfl, hR⟩
     | sym s =>
@@ -103,7 +147,7 @@ theorem typeNamed_makes (h : Fills M F R) (name : Web.Idl.Text) (r : Ref) : Make
       cases w <;> first
         | (cases hw; done)
         | exact other
-    | real x => rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [e] <;> exact other
+    | real x => rcases hF.real_cases h₁ with e | ⟨_, e⟩ <;> rw [e] <;> exact other
     | _ => exact other
 
 theorem recordOf_makes (h : Fills M F R) (D : Declared) (all : Ref) (name : Web.Idl.Text) :
@@ -116,56 +160,125 @@ theorem recordOf_makes (h : Fills M F R) (D : Declared) (all : Ref) (name : Web.
     | some i => exact h.elem all i hR
 
 mutual
-theorem typeRecord_makes (h : Fills M F R) (D : Declared) (all : Ref) : ∀ (fuel : Nat) (type : Web.Idl.Ty),
-    MakesAlike R F.val (Web.Bindings.typeRecord D all fuel type) (Web.Bindings.typeRecord D (F.addr all) fuel type)
-  | 0, _ => record_makes h [(n%"kind", .enum n%"typedef of itself")]
+/-- The Record of a type (`Web.Bindings.typeRecord`), when nothing is hidden that it is made from. -/
+def Knowledge.typeRecord (K : Knowledge M.toSorts) (D : Declared) (all : Ref) : (fuel : Nat) → Web.Idl.Ty → Try M (Value M)
+  | 0, _ => tried (Web.Bindings.record [(n%"kind", .enum n%"typedef of itself")])
+  | fuel + 1, type => match Web.Bindings.typeRecord.typedefOf D type with
+    | some meant => K.typeRecord D all fuel meant
+    | none => do
+      let own ← K.plain D all fuel type
+      match Web.Bindings.typeOnes type.annotations with
+      | [] => return own
+      | some_ => tried do
+        Web.Bindings.record [(n%"kind", .enum n%"annotated type"), (n%"annotations", ← Web.Bindings.list (some_.map fun one => Web.Bindings.str one.name)), (n%"inner type", own)]
+/-- The same of one that is no typedef, without its own extended attributes (`Web.Bindings.plain`). -/
+def Knowledge.plain (K : Knowledge M.toSorts) (D : Declared) (all : Ref) : (fuel : Nat) → Web.Idl.Ty → Try M (Value M)
+  | 0, _ => tried (Web.Bindings.record [(n%"kind", .enum n%"typedef of itself")])
+  | fuel + 1, type => match type with
+    | .plain words _ => tried <|
+      if words.among Web.Idl.typedArrayTypes then Web.Bindings.record [(n%"kind", .enum n%"typed array type"), (n%"name", Web.Bindings.str words)]
+      else Web.Bindings.record [(n%"kind", Web.Bindings.enum words), (n%"name", Web.Bindings.str words)]
+    | .nullable inner a => do
+      let inner ← K.typeRecord D all fuel (inner.annotated (Web.Bindings.typeOnes a))
+      tried (Web.Bindings.record [(n%"kind", .enum n%"nullable type"), (n%"inner type", inner)])
+    | .union members a => do
+      let members ← K.typeRecords D all fuel (members.map (·.annotated (Web.Bindings.typeOnes a)))
+      tried do Web.Bindings.record [(n%"kind", .enum n%"union type"), (n%"member types", ← Web.Bindings.list members)]
+    | .generic word arguments _ => match arguments, Web.Bindings.kindOfGeneric word with
+      | [key, value], _ => do
+        let key ← K.typeRecord D all fuel key
+        let value ← K.typeRecord D all fuel value
+        tried (Web.Bindings.record [(n%"kind", .enum n%"record type"), (n%"key type", key), (n%"value type", value)])
+      | [one], some kind => do
+        let one ← K.typeRecord D all fuel one
+        tried (Web.Bindings.record [(n%"kind", .enum kind), (n%"type parameter", one)])
+      | _, _ => tried (Web.Bindings.record [(n%"kind", .enum n%"type that is not declared"), (n%"name", Web.Bindings.str word)])
+    | .named name _ => do
+      match ← tried (Web.Bindings.recordOf D all name) with
+      | some (.record r) => K.typeNamed name r
+      | some v => match K.isHidden v with
+        | true => fun _ => none
+        | false => tried (Web.Bindings.record [(n%"kind", .enum n%"type that is not declared"), (n%"name", Web.Bindings.str name)])
+      | none => tried (Web.Bindings.record [(n%"kind", .enum n%"type that is not declared"), (n%"name", Web.Bindings.str name)])
+def Knowledge.typeRecords (K : Knowledge M.toSorts) (D : Declared) (all : Ref) : (fuel : Nat) → List Web.Idl.Ty → Try M (List (Value M))
+  | 0, _ => return []
+  | _ + 1, [] => return []
+  | fuel + 1, one :: more => do
+    let first ← K.typeRecord D all fuel one
+    let rest ← K.typeRecords D all fuel more
+    return first :: rest
+end
+
+mutual
+theorem typeRecord_makes (h : Fills M F R) (hF : F.Knows K) (D : Declared) (all : Ref) : ∀ (fuel : Nat) (type : Web.Idl.Ty),
+    TriesAlike R F.val (K.typeRecord D all fuel type) (Web.Bindings.typeRecord D (F.addr all) fuel type)
+  | 0, _ => (record_makes h [(n%"kind", .enum n%"typedef of itself")]).tried
   | fuel + 1, type => by
-    unfold Web.Bindings.typeRecord
-    split
-    · exact typeRecord_makes h D all fuel _
-    · refine (plain_makes h D all fuel type).bind fun own => ?_
-      split
-      · exact .pure own
-      · refine (list_makes' h ?_).bind fun names => record_makes h [(n%"kind", .enum n%"annotated type"), (n%"annotations", names), (n%"inner type", own)]
+    unfold Web.Bindings.typeRecord Knowledge.typeRecord
+    cases Web.Bindings.typeRecord.typedefOf D type with
+    | some meant => exact typeRecord_makes h hF D all fuel _
+    | none =>
+      refine (plain_makes h hF D all fuel type).bind fun own => ?_
+      cases Web.Bindings.typeOnes type.annotations with
+      | nil => exact .pure own
+      | cons =>
+        refine ((list_makes' h ?_).bind fun names => record_makes h [(n%"kind", .enum n%"annotated type"), (n%"annotations", names), (n%"inner type", own)]).tried
         rw [List.map_map]; rfl
-theorem plain_makes (h : Fills M F R) (D : Declared) (all : Ref) : ∀ (fuel : Nat) (type : Web.Idl.Ty),
-    MakesAlike R F.val (Web.Bindings.plain D all fuel type) (Web.Bindings.plain D (F.addr all) fuel type)
-  | 0, _ => record_makes h [(n%"kind", .enum n%"typedef of itself")]
+theorem plain_makes (h : Fills M F R) (hF : F.Knows K) (D : Declared) (all : Ref) : ∀ (fuel : Nat) (type : Web.Idl.Ty),
+    TriesAlike R F.val (K.plain D all fuel type) (Web.Bindings.plain D (F.addr all) fuel type)
+  | 0, _ => (record_makes h [(n%"kind", .enum n%"typedef of itself")]).tried
   | fuel + 1, type => by
-    unfold Web.Bindings.plain
-    split
-    · split
-      · exact record_makes h [(_, .enum _), (_, .str _)]
-      · exact record_makes h [(_, .enum _), (_, .str _)]
-    · exact (typeRecord_makes h D all fuel _).bind fun inner => record_makes h [(n%"kind", .enum n%"nullable type"), (n%"inner type", inner)]
-    · exact (typeRecords_makes h D all fuel _).bind fun members => (list_makes h members).bind fun members =>
-        record_makes h [(n%"kind", .enum n%"union type"), (n%"member types", members)]
-    · split
-      · exact (typeRecord_makes h D all fuel _).bind fun key => (typeRecord_makes h D all fuel _).bind fun value =>
-          record_makes h [(n%"kind", .enum n%"record type"), (n%"key type", key), (n%"value type", value)]
-      · exact (typeRecord_makes h D all fuel _).bind fun one => record_makes h [(n%"kind", .enum _), (n%"type parameter", one)]
-      · exact record_makes h [(_, .enum _), (_, .str _)]
-    · next name _ =>
-      refine (recordOf_makes h D all name).bind fun found => ?_
-      have other : MakesAlike R F.val (Web.Bindings.record (M := M) [(n%"kind", .enum n%"type that is not declared"), (n%"name", Web.Bindings.str name)])
-          (Web.Bindings.record [(n%"kind", .enum n%"type that is not declared"), (n%"name", Web.Bindings.str name)]) := record_makes h [(_, .enum _), (_, .str _)]
+    unfold Web.Bindings.plain Knowledge.plain
+    cases type with
+    | plain words =>
+      simp only
+      split
+      · exact (record_makes h [(_, .enum _), (_, .str _)]).tried
+      · exact (record_makes h [(_, .enum _), (_, .str _)]).tried
+    | nullable inner a => exact (typeRecord_makes h hF D all fuel _).bind fun inner => (record_makes h [(n%"kind", .enum n%"nullable type"), (n%"inner type", inner)]).tried
+    | union members a =>
+      exact (typeRecords_makes h hF D all fuel _).bind fun members => ((list_makes h members).bind fun members =>
+        record_makes h [(n%"kind", .enum n%"union type"), (n%"member types", members)]).tried
+    | generic word arguments =>
+      have other : TriesAlike R F.val (tried (Web.Bindings.record (M := M) [(n%"kind", .enum n%"type that is not declared"), (n%"name", Web.Bindings.str word)]))
+          (Web.Bindings.record [(n%"kind", .enum n%"type that is not declared"), (n%"name", Web.Bindings.str word)]) := (record_makes h [(_, .enum _), (_, .str _)]).tried
+      rcases arguments with _ | ⟨key, _ | ⟨value, _ | ⟨_, _⟩⟩⟩
+      · exact other
+      · simp only
+        cases Web.Bindings.kindOfGeneric word with
+        | none => exact other
+        | some kind => exact (typeRecord_makes h hF D all fuel _).bind fun one => (record_makes h [(n%"kind", .enum kind), (n%"type parameter", one)]).tried
+      · exact (typeRecord_makes h hF D all fuel _).bind fun key => (typeRecord_makes h hF D all fuel _).bind fun value =>
+          (record_makes h [(n%"kind", .enum n%"record type"), (n%"key type", key), (n%"value type", value)]).tried
+      · exact other
+    | named name =>
+      refine (recordOf_makes h D all name).tried.bind fun found => ?_
+      have other : TriesAlike R F.val (tried (Web.Bindings.record (M := M) [(n%"kind", .enum n%"type that is not declared"), (n%"name", Web.Bindings.str name)]))
+          (Web.Bindings.record [(n%"kind", .enum n%"type that is not declared"), (n%"name", Web.Bindings.str name)]) := (record_makes h [(_, .enum _), (_, .str _)]).tried
       cases found with
       | none => exact other
       | some v => cases v with
-        | record r => exact typeNamed_makes h name r
+        | record r => exact typeNamed_makes h hF name r
         | sym r =>
           obtain ⟨⟨w, hw⟩, e⟩ := F.val_sym_lang r
           rw [Option.map_some, e]
-          cases w <;> first
-            | (cases hw; done)
-            | exact other
-        | real x => rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [Option.map_some, e] <;> exact other
+          simp only
+          split
+          · exact ⟨fun _ he => by cases he⟩
+          · cases w <;> first
+              | (cases hw; done)
+              | exact other
+        | real x =>
+          simp only
+          split
+          · exact ⟨fun _ he => by cases he⟩
+          · next hk => rcases hF.real_cases hk with e | ⟨_, e⟩ <;> rw [Option.map_some, e] <;> exact other
         | _ => exact other
-theorem typeRecords_makes (h : Fills M F R) (D : Declared) (all : Ref) : ∀ (fuel : Nat) (types : List Web.Idl.Ty),
-    MakesAlike R (List.map F.val) (Web.Bindings.typeRecords D all fuel types) (Web.Bindings.typeRecords D (F.addr all) fuel types)
+theorem typeRecords_makes (h : Fills M F R) (hF : F.Knows K) (D : Declared) (all : Ref) : ∀ (fuel : Nat) (types : List Web.Idl.Ty),
+    TriesAlike R (List.map F.val) (K.typeRecords D all fuel types) (Web.Bindings.typeRecords D (F.addr all) fuel types)
   | 0, _ => .pure []
   | _ + 1, [] => .pure []
-  | fuel + 1, one :: more => (typeRecord_makes h D all fuel one).bind fun first => (typeRecords_makes h D all fuel more).bind fun rest => .pure (first :: rest)
+  | fuel + 1, one :: more => (typeRecord_makes h hF D all fuel one).bind fun first => (typeRecords_makes h hF D all fuel more).bind fun rest => .pure (first :: rest)
 end
 
 /-! ## What the operations answer -/
@@ -215,6 +328,15 @@ theorem listDeclared_eq (h : Fills M F R) (hR : R σ τ) {r all : Ref} (hl : lis
   · next all' hv => cases hl; rw [hv]; rfl
   · cases hl
 
+/-- The Record of the type that some words say (`Web.Bindings.theIDLType`), when nothing is hidden that it is made from. -/
+def Knowledge.theIDLType (K : Knowledge M.toSorts) (S : Source) (agent : Ref) (words : Web.Idl.Text) : Web.StoreOp M := fun σ =>
+  match Web.Bindings.allOf S agent σ, Web.Bindings.typeWritten words with
+  | (some all, σ), some type => match K.typeRecord S.declared all (2 * (S.declared.all.length + (type.annotated (Web.Bindings.typeOnes [])).written.length + 2))
+      (type.annotated (Web.Bindings.typeOnes [])) σ with
+    | some (v, σ) => .value v σ ()
+    | none => .stop (.unsupported n%"#unknown")
+  | _, _ => .stop (.unsupported (Web.Bindings.nameOf words))
+
 section
 variable (h : Fills M F R) (hR : R σ τ) (S : Source) {agent : Ref} (hd : areDeclared agent σ = true)
 include h hR hd
@@ -250,9 +372,9 @@ theorem theInterface_alike (name : Web.Idl.Text) : StoreAlike F R (Web.Bindings.
     · next hn hv => rw [hn, hv]; exact .value hR trivial
     · exact .stop
 
-theorem theIDLType_alike (words : Web.Idl.Text) : StoreAlike F R (Web.Bindings.theIDLType S agent words σ) (Web.Bindings.theIDLType S (F.addr agent) words τ) := by
+theorem theIDLType_alike (hF : F.Knows K) (words : Web.Idl.Text) : StoreAlike F R (K.theIDLType S agent words σ) (Web.Bindings.theIDLType S (F.addr agent) words τ) := by
   obtain ⟨r, hr, hr'⟩ := declaredAt h hR hd
-  unfold Web.Bindings.theIDLType
+  unfold Web.Bindings.theIDLType Knowledge.theIDLType
   rw [allOf_there S hr, allOf_there S hr']
   cases hl : listDeclared σ r with
   | none => exact .stop
@@ -260,23 +382,31 @@ theorem theIDLType_alike (words : Web.Idl.Text) : StoreAlike F R (Web.Bindings.t
     rw [listDeclared_eq h hR hl]
     cases Web.Bindings.typeWritten words with
     | none => exact .stop
-    | some type => exact made_alike (typeRecord_makes h S.declared all _ _) hR
+    | some type =>
+      simp only
+      split
+      · next v σ' he =>
+        obtain ⟨h₁, h₂⟩ := (typeRecord_makes h hF S.declared all _ _).made hR he
+        have made : Web.Bindings.made (Web.Bindings.typeOf S.declared (F.addr all) type) τ = .value (F.val v) (Web.Bindings.typeOf S.declared (F.addr all) type [] τ).2 () :=
+          congrArg (fun v => HostAnswer.value v _ ()) h₁
+        rw [made]; exact .value h₂ trivial
+      · exact .stop
 
 end
 
 /-! ### The steps of a method -/
 
-/-- Whether the name of each of some arguments of the IDL is known. -/
+/-- Whether the name of each of some arguments of the IDL is known, and whether it gets all values that are left. -/
 def Knowledge.knowsNames (K : Knowledge M.toSorts) (σ : M.Store) : List (Value M) → Bool
   | [] => true
   | v :: vs => (match v with
-    | .record one => (K.of (M.field σ one n%"identifier")).isNone
-    | _ => true) && K.knowsNames σ vs
+    | .record one => (K.of (M.field σ one n%"identifier")).isNone && K.hasKind (M.field σ one n%"variadic")
+    | v => !K.isHidden v) && K.knowsNames σ vs
 
 /-- Whether the name of each argument of an operation is known: the values of a call go to the parameters of the steps by these names. -/
 def Knowledge.knowsArguments (K : Knowledge M.toSorts) (operation : Ref) (σ : M.Store) : Bool := match M.field σ operation n%"arguments" with
   | .list arguments => K.knowsNames σ (M.elems σ arguments)
-  | _ => true
+  | v => !K.isHidden v
 
 /-- The name that an argument of the IDL has among the parameters of the steps (in `Web.Bindings.valuesOf`). -/
 def argumentName (v : Value M) : Name := match v with
@@ -294,7 +424,7 @@ theorem argumentName_eq (hF : F.Knows K) {v : Value M} (hv : (K.of v).isNone = t
     | (rw [hF.sym (Option.isNone_iff_eq_none.1 hv)]; rfl)
     | (rw [hF.real_none (Option.isNone_iff_eq_none.1 hv)])
 
-theorem argumentValue_eq (v : Value M) : argumentValue (F.val v) = F.val (argumentValue v) := by
+theorem argumentValue_eq {v : Value M} (seen : F.hides v = false) : argumentValue (F.val v) = F.val (argumentValue v) := by
   cases v with
   | enum e => simp only [Filling.val, argumentValue]; split <;> rfl
   | sym r =>
@@ -302,7 +432,7 @@ theorem argumentValue_eq (v : Value M) : argumentValue (F.val v) = F.val (argume
     by_unknown
   | real x =>
     show _ = F.val (.real x)
-    by_real
+    by_real seen
   | _ => rfl
 
 /-- What one argument of the IDL gets, and those after it (in `Web.Bindings.valuesOf`). -/
@@ -315,53 +445,61 @@ def oneArgument (name : Name) (variadic : Value M) (more : List (Value M) → Ma
 theorem valuesOf_go_record (one : Ref) (more values : List (Value M)) (σ : M.Store) : Web.Bindings.valuesOf.go (.record one :: more) values σ =
     oneArgument (argumentName (M.field σ one n%"identifier")) (M.field σ one n%"variadic") (Web.Bindings.valuesOf.go more) values σ := rfl
 
-theorem oneArgument_makes (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (name : Name) (variadic : Value M) {more more' : List (Value M) → Make M (List (Name × Value M))}
-    (hm : ∀ values, (more' (values.map F.val) τ).1 = F.fields (more values σ).1 ∧ R (more values σ).2 (more' (values.map F.val) τ).2) (values : List (Value M)) :
+/-- None of some values hides anything. -/
+def Shown (F : Filling M.toSorts) (values : List (Value M)) : Prop := ∀ v ∈ values, F.hides v = false
+
+theorem oneArgument_makes (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (name : Name) {variadic : Value M} (hv : K.hasKind variadic = true)
+    {more more' : List (Value M) → Make M (List (Name × Value M))}
+    (hm : ∀ values, Shown F values → (more' (values.map F.val) τ).1 = F.fields (more values σ).1 ∧ R (more values σ).2 (more' (values.map F.val) τ).2) {values : List (Value M)}
+    (shown : Shown F values) :
     (oneArgument name (F.val variadic) more' (values.map F.val) τ).1 = F.fields (oneArgument name variadic more values σ).1 ∧
       R (oneArgument name variadic more values σ).2 (oneArgument name (F.val variadic) more' (values.map F.val) τ).2 := by
-  have each (values : List (Value M)) : match values with
+  have each (values : List (Value M)) (shown : Shown F values) : match values with
       | v :: values => ((more' (values.map F.val) τ).1.cons (name, argumentValue (F.val v))) = F.fields ((more values σ).1.cons (name, argumentValue v)) ∧
           R (more values σ).2 (more' (values.map F.val) τ).2
       | [] => ((more' [] τ).1.cons (name, .absent)) = F.fields ((more [] σ).1.cons (name, .absent)) ∧ R (more [] σ).2 (more' [] τ).2 := by
     cases values with
-    | nil => obtain ⟨h₁, h₂⟩ := hm []; exact ⟨congrArg (List.cons _) h₁, h₂⟩
+    | nil => obtain ⟨h₁, h₂⟩ := hm [] shown; exact ⟨congrArg (List.cons _) h₁, h₂⟩
     | cons v values =>
-      obtain ⟨h₁, h₂⟩ := hm values
-      exact ⟨by rw [argumentValue_eq]; exact congrArg (List.cons _) h₁, h₂⟩
-  have each := each values
+      obtain ⟨h₁, h₂⟩ := hm values fun w hw => shown w (.tail _ hw)
+      exact ⟨by rw [argumentValue_eq (shown v (.head _))]; exact congrArg (List.cons _) h₁, h₂⟩
+  have each := each values shown
   cases variadic with
   | bool b => cases b with
     | true =>
       obtain ⟨h₁, h₂⟩ := (list_makes h values).made hR
       exact ⟨congrArg (fun v => [(name, v)]) h₁, h₂⟩
     | false => cases values <;> exact each
-  | sym r => rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> cases values <;> exact each
-  | real x => rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [e] <;> cases values <;> exact each
+  | sym r => rcases hF.cases hv with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> cases values <;> exact each
+  | real x => rcases hF.real_cases (not_hidden hv) with e | ⟨_, e⟩ <;> rw [e] <;> cases values <;> exact each
   | _ => cases values <;> exact each
 
-theorem valuesOf_go (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : ∀ (as values : List (Value M)), K.knowsNames σ as = true →
+theorem valuesOf_go (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : ∀ (as : List (Value M)) {values : List (Value M)}, Shown F values → K.knowsNames σ as = true →
     (Web.Bindings.valuesOf.go (as.map F.val) (values.map F.val) τ).1 = F.fields (Web.Bindings.valuesOf.go as values σ).1 ∧
       R (Web.Bindings.valuesOf.go as values σ).2 (Web.Bindings.valuesOf.go (as.map F.val) (values.map F.val) τ).2
-  | [], _, _ => ⟨rfl, hR⟩
-  | v :: more, values, hk => by
-    simp only [Knowledge.knowsNames, Bool.and_eq_true] at hk
+  | [], _, _, _ => ⟨rfl, hR⟩
+  | v :: more, values, shown, hk => by
+    unfold Knowledge.knowsNames at hk
+    rw [Bool.and_eq_true] at hk
     cases v with
     | record one =>
+      obtain ⟨hn, hv⟩ := Bool.and_eq_true_iff.1 hk.1
       rw [List.map_cons]
       show (Web.Bindings.valuesOf.go (.record (F.addr one) :: more.map F.val) (values.map F.val) τ).1 = _ ∧
         R _ (Web.Bindings.valuesOf.go (.record (F.addr one) :: more.map F.val) (values.map F.val) τ).2
-      rw [valuesOf_go_record, valuesOf_go_record, h.field one _ hR, h.field one _ hR, argumentName_eq hF hk.1]
-      exact oneArgument_makes h hF hR _ _ (fun values => valuesOf_go h hF hR more values hk.2) values
+      rw [valuesOf_go_record, valuesOf_go_record, h.field one _ hR, h.field one _ hR, argumentName_eq hF hn]
+      exact oneArgument_makes h hF hR _ hv (fun values shown => valuesOf_go h hF hR more shown hk.2) shown
     | sym r =>
       obtain ⟨⟨w, hw⟩, e⟩ := F.val_sym_lang r
       rw [List.map_cons, e]
       cases w <;> first
         | (cases hw; done)
         | exact ⟨rfl, hR⟩
-    | real x => rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [List.map_cons, e] <;> exact ⟨rfl, hR⟩
+    | real x =>
+      rcases hF.real_cases (x := x) (Bool.not_eq_true' _ |>.mp hk.1) with e | ⟨_, e⟩ <;> rw [List.map_cons, e] <;> exact ⟨rfl, hR⟩
     | _ => exact ⟨rfl, hR⟩
 
-theorem valuesOf_makes (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (operation : Ref) (values : List (Value M)) (hk : K.knowsArguments operation σ = true) :
+theorem valuesOf_makes (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (operation : Ref) {values : List (Value M)} (shown : Shown F values) (hk : K.knowsArguments operation σ = true) :
     (Web.Bindings.valuesOf τ (F.addr operation) (values.map F.val)).1 = F.fields (Web.Bindings.valuesOf σ operation values).1 ∧
       R (Web.Bindings.valuesOf σ operation values).2 (Web.Bindings.valuesOf τ (F.addr operation) (values.map F.val)).2 := by
   unfold Knowledge.knowsArguments at hk
@@ -371,14 +509,16 @@ theorem valuesOf_makes (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (operat
   | list arguments =>
     rw [hv] at hk
     simp only [Filling.val, h.elems arguments hR]
-    exact valuesOf_go h hF hR _ values hk
+    exact valuesOf_go h hF hR _ shown hk
   | sym r =>
     obtain ⟨⟨w, hw⟩, e⟩ := F.val_sym_lang r
     rw [e]
     cases w <;> first
       | (cases hw; done)
       | exact ⟨rfl, hR⟩
-  | real x => rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [e] <;> exact ⟨rfl, hR⟩
+  | real x =>
+    rw [hv] at hk
+    rcases hF.real_cases (x := x) (Bool.not_eq_true' _ |>.mp hk) with e | ⟨_, e⟩ <;> rw [e] <;> exact ⟨rfl, hR⟩
   | _ => exact ⟨rfl, hR⟩
 
 /-! What the parameters get -/
@@ -417,11 +557,14 @@ def isStatic (σ : M.Store) (operation : Ref) : Bool := match M.field σ operati
   | .bool b => b
   | _ => false
 
-theorem isStatic_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (operation : Ref) : isStatic τ (F.addr operation) = isStatic σ operation := by
+theorem isStatic_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {operation : Ref} (hk : K.hasKind (M.field σ operation n%"static") = true) :
+    isStatic τ (F.addr operation) = isStatic σ operation := by
   unfold isStatic
   rw [h.field operation _ hR]
+  revert hk
   generalize M.field σ operation n%"static" = v
-  by_value v hF
+  intro hk
+  by_value v hF hk
 
 /-- What the algorithm of a method is called with: the object is its first parameter, whatever the text calls it, and the others get the arguments (in
 `Web.Bindings.runTheMethodSteps`). -/
@@ -456,9 +599,16 @@ theorem runTheMethodSteps_eq (S : Source) (operation : Ref) (this : Value M) (va
           (Web.Bindings.valuesOf σ operation values).2 ()
     | _ => .stop (.stuck n%"PerformTheMethodSteps" 0 n%"no method steps") := rfl
 
+/-- Whether what the steps of a method get is known: which parameter each value goes to, whether it is there, and whether the method is static. -/
+def Knowledge.knowsMethod (K : Knowledge M.toSorts) (operation : Ref) (values : List (Value M)) (σ : M.Store) : Bool :=
+  K.knowsArguments operation σ && !values.any K.isHidden && K.hasKind (M.field (Web.Bindings.valuesOf σ operation values).2 operation n%"static")
+
 theorem runTheMethodSteps_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (S : Source) (operation : Ref) (this : Value M) (values : List (Value M))
-    (hk : K.knowsArguments operation σ = true) :
+    (hk : K.knowsMethod operation values σ = true) :
     StoreAlike F R (Web.Bindings.runTheMethodSteps S operation this values σ) (Web.Bindings.runTheMethodSteps S (F.addr operation) (F.val this) (values.map F.val) τ) := by
+  simp only [Knowledge.knowsMethod, Bool.and_eq_true] at hk
+  obtain ⟨⟨hk, hv⟩, hs⟩ := hk
+  have shown : Shown F values := fun v hm => hF.hides (Bool.not_eq_true _ ▸ List.any_eq_false.1 (Bool.not_eq_true' _ |>.mp hv) v hm)
   rw [runTheMethodSteps_eq, runTheMethodSteps_eq, h.field operation _ hR]
   cases M.field σ operation n%"method steps" with
   | alg id =>
@@ -466,8 +616,8 @@ theorem runTheMethodSteps_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ
     cases S.params id with
     | none => exact .stop
     | some params =>
-      obtain ⟨h₁, h₂⟩ := valuesOf_makes h hF hR operation values hk
-      simp only [h₁, isStatic_eq h hF h₂, methodArguments_eq]
+      obtain ⟨h₁, h₂⟩ := valuesOf_makes h hF hR operation shown hk
+      simp only [h₁, isStatic_eq h hF h₂ hs, methodArguments_eq]
       exact .call h₂ trivial
   | _ => exact .stop
 
@@ -511,10 +661,10 @@ def Knowledge.bindings (K : Knowledge M.toSorts) (S : Source) (agent : Ref) (alg
       (n%"TheIDLDeclarations", whenever (areDeclared agent) (Web.Bindings.made (Web.Bindings.declarations S agent)))]
   | [.str name] => Web.Bindings.bindings.called alg [
       (n%"TheInterface", whenever (areDeclared agent) (Web.Bindings.theInterface S agent (M.strUnits name))),
-      (n%"TheIDLType", whenever (areDeclared agent) (Web.Bindings.theIDLType S agent (M.strUnits name))),
+      (n%"TheIDLType", whenever (areDeclared agent) (K.theIDLType S agent (M.strUnits name))),
       (n%"TheAlgorithmsOfAllTexts", Web.Bindings.theAlgorithmsOfAllTexts S (M.strUnits name))]
   | [.record operation, this, .list values] => Web.Bindings.bindings.called alg [
-      (n%"PerformTheMethodSteps", whenever (K.knowsArguments operation) fun σ => Web.Bindings.runTheMethodSteps S operation this (M.elems σ values) σ)]
+      (n%"PerformTheMethodSteps", whenever (fun σ => K.knowsMethod operation (M.elems σ values) σ) fun σ => Web.Bindings.runTheMethodSteps S operation this (M.elems σ values) σ)]
   | [.obj O] => Web.Bindings.bindings.called alg [
       (n%"OwnStringKeysInOrder", Web.Bindings.ownStringKeysInOrder O)]
   | [.record _] => Web.Bindings.bindings.called alg [
@@ -548,7 +698,7 @@ theorem bindings_go (h : Fills M F R) (hF : F.Knows K) (S : Source) (agent : Ref
     simp only [List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
     rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · exact ⟨_, rfl, fun hR => whenever_alike fun hd => theInterface_alike h hR S hd _⟩
-    · exact ⟨_, rfl, fun hR => whenever_alike fun hd => theIDLType_alike h hR S hd _⟩
+    · exact ⟨_, rfl, fun hR => whenever_alike fun hd => theIDLType_alike h hR S hd hF _⟩
     · exact ⟨_, rfl, fun hR => theAlgorithmsOfAllTexts_alike h hR S _⟩
   · next operation this values =>
     have hm := called_mem hf

@@ -14,25 +14,46 @@ variable {M : Model} {F : Filling M.toSorts} {K : Knowledge M.toSorts} {R : M.St
 
 /-! ## The execution context stack -/
 
-theorem keptContexts_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (cs : List Ref) : Prim.keptContexts τ (cs.map F.addr) = (Prim.keptContexts σ cs).map F.addr := by
+/-- Whether it is known of each execution context if its resources were discarded. -/
+def knowsDiscarded : Check M := fun K E _ σ => E.context.all fun c => K.hasKind (M.field σ c n%"discarded")
+
+theorem keptContexts_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : ∀ {cs : List Ref}, (cs.all fun c => K.hasKind (M.field σ c n%"discarded")) = true →
+    Prim.keptContexts τ (cs.map F.addr) = (Prim.keptContexts σ cs).map F.addr := by
+  intro cs hk
   unfold Prim.keptContexts
   rw [List.filter_map]
-  refine congrArg (fun p => (cs.filter p).map F.addr) (funext fun c => ?_)
+  refine congrArg (List.map F.addr) (List.filter_congr fun c hc => ?_)
+  have hk := List.all_eq_true.1 hk c hc
   simp only [Function.comp, h.field c _ hR]
+  revert hk
   generalize M.field σ c n%"discarded" = v
-  by_value v hF
+  intro hk
+  by_value v hF hk
 
-theorem scriptContext_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : ∀ cs : List Ref, Prim.scriptContext τ (cs.map F.addr) = F.val (Prim.scriptContext σ cs)
-  | [] => rfl
-  | c :: cs => by
-    have ih := scriptContext_eq h hF hR cs
+/-- Whether it is known of each execution context if it has a script or a module, up to the first one that has. -/
+def Knowledge.knowsScript (K : Knowledge M.toSorts) (σ : M.Store) : List Ref → Bool
+  | [] => true
+  | c :: cs => match M.field σ c n%"ScriptOrModule" with
+    | .null | .absent => K.knowsScript σ cs
+    | v => K.hasKind v
+
+def knowsScripts : Check M := fun K E _ σ => K.knowsScript σ E.context
+
+theorem scriptContext_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : ∀ {cs : List Ref}, K.knowsScript σ cs = true →
+    Prim.scriptContext τ (cs.map F.addr) = F.val (Prim.scriptContext σ cs)
+  | [], _ => rfl
+  | c :: cs, hk => by
+    have ih := scriptContext_eq h hF hR (cs := cs)
+    unfold Knowledge.knowsScript at hk
     simp only [List.map_cons, Prim.scriptContext, h.field c _ hR]
+    revert hk
     generalize M.field σ c n%"ScriptOrModule" = v
+    intro hk
     cases v with
-    | null => exact ih
-    | absent => exact ih
-    | sym r => rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
-    | real x => by_real
+    | null => exact ih hk
+    | absent => exact ih hk
+    | sym r => rcases hF.cases hk with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
+    | real x => by_real (hF.hides (v := .real x) (not_hidden hk))
     | _ => rfl
 
 /-! ## What the implementation is asked for -/
@@ -67,22 +88,6 @@ def Knowledge.clearRecord (K : Knowledge M.toSorts) (σ : M.Store) : Value M →
 /-- That is checked of each argument before the implementation is asked. -/
 def hasClearRecords : Check M := fun K _ args σ => args.all (K.clearRecord σ)
 
-theorem find?_among {α : Type} {f : Name} : ∀ {fs : List (Name × α)} {v : α}, Ecma.find? f fs = some v → ∃ p ∈ fs, p.2 = v
-  | [], _, h => by cases h
-  | (_, _) :: _, _, h => by
-    unfold Ecma.find? at h
-    split at h
-    · cases h; exact ⟨_, .head _, rfl⟩
-    · obtain ⟨p, hp, e⟩ := find?_among h
-      exact ⟨p, .tail _ hp, e⟩
-
-/-- A field is one of those that a Record has, or it is absent. -/
-theorem field_among (σ : M.Store) (r : Ref) (f : Name) : M.field σ r f = .absent ∨ ∃ p ∈ M.fields σ r, p.2 = M.field σ r f := by
-  rw [M.laws.fields_eq]
-  cases h : Ecma.find? f (M.fields σ r) with
-  | none => exact .inl rfl
-  | some v => exact .inr (find?_among h)
-
 theorem clearRecord_nothing (v : Value M) : (Knowledge.nothing : Knowledge M.toSorts).clearRecord σ v = true := by
   unfold Knowledge.clearRecord
   split
@@ -96,13 +101,13 @@ theorem clearRecord_nothing (v : Value M) : (Knowledge.nothing : Knowledge M.toS
 theorem clearRecord_sound (hF : F.Knows K) {v : Value M} (hv : K.clearRecord σ v = true) : KnownRecord F (M.field σ) v := by
   rintro r rfl f
   simp only [Knowledge.clearRecord, List.all_eq_true, Bool.and_eq_true] at hv
-  rcases field_among σ r f with e | ⟨p, hp, e⟩
+  rcases field_among σ r f with e | ⟨p, hp, _, e⟩
   · rw [e]; exact ⟨rfl, fun _ h => by cases h⟩
   · obtain ⟨hc, hn⟩ := hv p hp
     rw [e] at hc hn
     refine ⟨hF.isUnknown hc, fun s hs g => ?_⟩
     rw [hs] at hn
-    rcases field_among σ s g with e | ⟨q, hq, e⟩
+    rcases field_among σ s g with e | ⟨q, hq, _, e⟩
     · rw [e]; rfl
     · rw [← e]; exact hF.isUnknown (List.all_eq_true.1 hn q hq)
 
@@ -119,14 +124,27 @@ theorem fieldNameOf_eq (hF : F.Knows K) {v n : Value M} (hv : K.clear v = true) 
 
 /-! ## Cells of a FinalizationRegistry -/
 
-theorem emptyCell_eq (h : Fills M F R) (hR : R σ τ) : ∀ cs : List (Value M), Prim.emptyCell τ (cs.map F.val) = (Prim.emptyCell σ cs).map F.val
-  | [] => rfl
-  | c :: cs => by
-    have ih := emptyCell_eq h hR cs
+/-- Whether nothing is hidden where a cell says whether it is empty. -/
+def knowsCells : Check M := fun K _ args σ => match args with
+  | [.list r] => (M.elems σ r).all fun c => match c with
+    | .record r => !K.isHidden (M.field σ r n%"WeakRefTarget")
+    | c => !K.isHidden c
+  | _ => true
+
+theorem emptyCell_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : ∀ {cs : List (Value M)},
+    (cs.all fun c => match c with | .record r => !K.isHidden (M.field σ r n%"WeakRefTarget") | c => !K.isHidden c) = true →
+      Prim.emptyCell τ (cs.map F.val) = (Prim.emptyCell σ cs).map F.val
+  | [], _ => rfl
+  | c :: cs, hk => by
+    obtain ⟨hc, hk⟩ := Bool.and_eq_true_iff.1 hk
+    have ih := emptyCell_eq h hF hR hk
     cases c with
     | record r =>
+      have hc := hF.hides (show K.isHidden (M.field σ r n%"WeakRefTarget") = false by simpa only [Bool.not_eq_true'] using hc)
       simp only [List.map_cons, Filling.val, Prim.emptyCell, h.field r _ hR]
+      revert hc
       generalize M.field σ r n%"WeakRefTarget" = v
+      intro hc
       cases v with
       | enum e =>
         simp only [Filling.val]
@@ -139,7 +157,7 @@ theorem emptyCell_eq (h : Fills M F R) (hR : R σ τ) : ∀ cs : List (Value M),
         cases w <;> first
           | (cases hw; done)
           | exact ih
-      | real x => rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [e] <;> exact ih
+      | real x => rcases F.real_cases hc with e | ⟨_, e⟩ <;> rw [e] <;> exact ih
       | _ => exact ih
     | sym r =>
       obtain ⟨⟨w, hw⟩, e⟩ := F.val_sym_lang r
@@ -147,7 +165,8 @@ theorem emptyCell_eq (h : Fills M F R) (hR : R σ τ) : ∀ cs : List (Value M),
       cases w <;> first
         | (cases hw; done)
         | exact ih
-    | real x => rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [List.map_cons, e] <;> exact ih
+    | real x =>
+      rcases hF.real_cases (x := x) (by simpa only [Bool.not_eq_true'] using hc) with e | ⟨_, e⟩ <;> rw [List.map_cons, e] <;> exact ih
     | _ => exact ih
 
 namespace Prims
@@ -165,21 +184,21 @@ theorem indirection : Follows (M := M) Prim.indirection := by
       | _ => exact .fail
   · exact .fail
 
-theorem executionContexts : Carries (M := M) Prim.executionContexts := by
-  intro F K R h hF E σ τ hR args hc
+theorem executionContexts : CarriesIf (M := M) knowsDiscarded Prim.executionContexts := by
+  intro F K R h hF E σ τ hR args hc hs
   unfold Prim.executionContexts
   split
-  · simp only [List.map_nil, Filling.env, keptContexts_eq h hF hR]
+  · simp only [List.map_nil, Filling.env, keptContexts_eq h hF hR hs]
     have := newList_alike h hR ((Prim.keptContexts σ E.context).map .record)
     rw [List.map_map] at this ⊢
     exact this
   · exact .fail
 
-theorem topScriptContext : Carries (M := M) Prim.topScriptContext := by
-  intro F K R h hF E σ τ hR args hc
+theorem topScriptContext : CarriesIf (M := M) knowsScripts Prim.topScriptContext := by
+  intro F K R h hF E σ τ hR args hc hs
   unfold Prim.topScriptContext
   split
-  · simp only [List.map_nil, Filling.env, scriptContext_eq h hF hR]
+  · simp only [List.map_nil, Filling.env, scriptContext_eq h hF hR hs]
     exact .ok hR
   · exact .fail
 
@@ -234,16 +253,20 @@ theorem fieldNamed : Carries (M := M) Prim.fieldNamed := by
           | exact this
       | real x =>
         have := Alike.ok (F := F) (to := F.val) (a := (.real x : Value M)) hR
-        rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [e] at this ⊢ <;> exact this
+        obtain ⟨⟨u, hu⟩, e⟩ := F.val_real_thing x
+        rw [e] at this ⊢
+        cases u <;> first
+          | (cases hu; done)
+          | exact this
       | _ => exact .ok hR
   · exact .fail
 
-theorem anyEmptyCell : Follows (M := M) Prim.anyEmptyCell := by
-  intro F R h E σ τ hR args hk
+theorem anyEmptyCell : CarriesIf (M := M) knowsCells Prim.anyEmptyCell := by
+  intro F K R h hF E σ τ hR args hc hs
   unfold Prim.anyEmptyCell
   split
   · next r =>
-    simp only [List.map_cons, List.map_nil, Filling.val, h.elems r hR, emptyCell_eq h hR]
+    simp only [List.map_cons, List.map_nil, Filling.val, h.elems r hR, emptyCell_eq h hF hR hs]
     cases Prim.emptyCell σ (M.elems σ r) with
     | none => exact .fail
     | some c => exact .ok hR

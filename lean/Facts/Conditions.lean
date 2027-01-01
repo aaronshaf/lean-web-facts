@@ -22,7 +22,12 @@ def orRefuse {α : Type} : Option α → Except Fault α
 
 theorem orRefuse_ok {α : Type} {o : Option α} {a : α} (h : orRefuse o = .ok a) : o = some a := by cases o <;> cases h; rfl
 
-theorem isPresent_eq (hF : F.Knows K) (v : Value M) : isPresent (F.val v) = isPresent v := by by_value v hF
+theorem isPresent_eq (v : Value M) : isPresent (F.val v) = isPresent v := by
+  have thing {w : Value M} (hw : isThing w = true) : isPresent w = true := by cases w <;> first | rfl | exact hw | cases hw
+  cases v with
+  | sym r => obtain ⟨w, e⟩ := F.val_sym_lang r; rw [e]; exact thing (isThing_of w.isLanguageValue)
+  | real x => obtain ⟨w, e⟩ := F.val_real_thing x; rw [e]; exact thing w.isThing
+  | _ => rfl
 
 /-! ## Comparisons -/
 
@@ -40,7 +45,7 @@ theorem compareValues_sound {op : Compare} {v w : Value M} {b : Bool} (hb : comp
   | _ => cases w <;> first | exact hb | (cases hb; done)
 
 /-- The same, where a Number beside a mathematical value counts by its value. -/
-theorem compareByValue_sound {op : Compare} {v w : Value M} {b : Bool} (hb : compareByValue op v w = .ok b) :
+theorem compareByValue_sound {op : Compare} {v w : Value M} {b : Bool} (sv : F.hides v = false) (sw : F.hides w = false) (hb : compareByValue op v w = .ok b) :
     compareByValue op (F.val v) (F.val w) = .ok b := by
   -- by what the values are: a Number beside a real number, or the other way round, or neither
   by_cases hv : ∃ x y, v = .num x ∧ w = .real y
@@ -50,7 +55,7 @@ theorem compareByValue_sound {op : Compare} {v w : Value M} {b : Bool} (hb : com
       rcases hw with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> (simp only [compareByValue, isMathematical]; cases extendedValue x <;> rfl)
     rw [is _ (.inl ⟨y, rfl⟩)] at hb
     show compareByValue op (.num x) (F.val (.real y)) = _
-    rw [is _ ((F.real_cases y).imp (fun e => ⟨y, e⟩) id)]
+    rw [is _ ((F.real_cases sw).imp (fun e => ⟨y, e⟩) id)]
     revert hb
     cases extendedValue x with
     | none => exact id
@@ -62,7 +67,7 @@ theorem compareByValue_sound {op : Compare} {v w : Value M} {b : Bool} (hb : com
       rcases hv with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> (simp only [compareByValue, isMathematical]; cases extendedValue x <;> rfl)
     rw [is _ (.inl ⟨y, rfl⟩)] at hb
     show compareByValue op (F.val (.real y)) (.num x) = _
-    rw [is _ ((F.real_cases y).imp (fun e => ⟨y, e⟩) id)]
+    rw [is _ ((F.real_cases sv).imp (fun e => ⟨y, e⟩) id)]
     revert hb
     cases extendedValue x with
     | none => exact id
@@ -122,23 +127,34 @@ theorem propertyIs_same (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {f : P
   | none => exact fun _ h => h
   | some p => exact .of_eq (congrArg Except.ok (hf p))
 
-theorem allFieldsOf_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (r : Ref) : Prim.allFieldsOf τ (F.addr r) = (Prim.allFieldsOf σ r).map F.fields := by
+/-- Whether it is known if the implementation has the fields of a Record. -/
+def Knowledge.knowsAsked (K : Knowledge M.toSorts) (σ : M.Store) (r : Ref) : Bool := !K.isHidden (M.field σ r Prim.askedBy)
+
+theorem knowsAsked_sound (hF : F.Knows K) {r : Ref} (hk : K.knowsAsked σ r = true) : F.hides (M.field σ r Prim.askedBy) = false :=
+  hF.hides (by simpa only [Knowledge.knowsAsked, Bool.not_eq_true'] using hk)
+
+theorem allFieldsOf_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {r : Ref} (hk : K.knowsAsked σ r = true) :
+    Prim.allFieldsOf τ (F.addr r) = (Prim.allFieldsOf σ r).map F.fields := by
+  have seen := knowsAsked_sound hF hk
   unfold Prim.allFieldsOf
   rw [h.field r _ hR, h.fields r hR]
+  revert seen
   generalize M.field σ r Prim.askedBy = v
-  by_value v hF
+  intro seen
+  by_kind v seen
 
-theorem hasField_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (r : Ref) (f : Name) : Prim.hasField τ (F.addr r) f = Prim.hasField σ r f := by
+theorem hasField_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {r : Ref} (hk : K.knowsAsked σ r = true) (f : Name) : Prim.hasField τ (F.addr r) f = Prim.hasField σ r f := by
+  have seen := knowsAsked_sound hF hk
   unfold Prim.hasField
   rw [h.field r f hR, h.field r Prim.askedBy hR]
-  generalize M.field σ r f = v
-  cases v <;> first
+  refine (there_eq (match F.val (M.field σ r Prim.askedBy) with | .enum record => .error (.unsupported record) | _ => .ok false : Except Fault Bool) (fun _ => .ok true) _).trans ?_
+  cases M.field σ r f <;> first
     | rfl
-    | (rcases hF.cases _ with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl)
-    | by_real
     | skip
+  revert seen
   generalize M.field σ r Prim.askedBy = w
-  by_value w hF
+  intro seen
+  by_kind w seen
 
 theorem isFullyPopulated_eq (h : Fills M F R) (hR : R σ τ) (d : Ref) : isFullyPopulated τ (F.addr d) = isFullyPopulated σ d := by
   simp only [isFullyPopulated, h.field d _ hR, isThere_eq]
@@ -157,14 +173,22 @@ theorem fieldName_eq (hF : F.Knows K) {n : Value M} (hn : K.clear n = true) : Pr
   | real x => rw [hF.real (hF.clear_real hn)]
   | _ => rfl
 
-/-- Whether the implementation has a field that isn't in the Record itself (`Prim.askedBy`). -/
-theorem hasAskedField_same (h : Fills M F R) (hR : R σ τ) (record f : Name) : SameAnswer (Prim.hasAskedField record f σ) (Prim.hasAskedField record f τ) := by
+/-- Whether what the implementation says of a field of a Record that it has (`Prim.askedBy`) is no unknown that can be anything. -/
+def Knowledge.knowsAnswer (K : Knowledge M.toSorts) (σ : M.Store) (record f : Name) : Bool :=
+  match M.implementation record [.enum f] σ with
+  | some (.ok (v, _)) => !K.isHidden v
+  | _ => true
+
+/-- Whether the implementation has a field that isn't in the Record itself. -/
+theorem hasAskedField_same (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {record f : Name} (hk : K.knowsAnswer σ record f = true) :
+    SameAnswer (Prim.hasAskedField record f σ) (Prim.hasAskedField record f τ) := by
   have ha : AnswerFilled F R (M.implementation record [.enum f] σ) (M.implementation record [.enum f] τ) :=
     h.implementation record [.enum f] hR (fun v hv => by rw [List.mem_singleton.1 hv]; rfl) fun v hv r e => by rw [List.mem_singleton.1 hv] at e; cases e
   unfold Prim.hasAskedField
-  revert ha
+  unfold Knowledge.knowsAnswer at hk
+  revert ha hk
   generalize M.implementation record [.enum f] σ = x, M.implementation record [.enum f] τ = y
-  intro ha
+  intro hk ha
   cases ha with
   | none | error => exact fun _ h => h
   | @ok v => cases v with
@@ -174,67 +198,100 @@ theorem hasAskedField_same (h : Fills M F R) (hR : R σ τ) (record f : Name) : 
       cases w <;> first
         | (cases hw; done)
         | exact fun _ h => h
-    | real x => rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [e] <;> exact fun _ h => h
+    | real x =>
+      rcases hF.real_cases (x := x) (by simpa only [Bool.not_eq_true'] using hk) with e | ⟨_, e⟩ <;> rw [e] <;> exact fun _ h => h
     | _ => exact fun _ h => h
 
-theorem hasFieldNamed_same (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (r : Ref) {n : Value M} (hn : K.clear n = true) :
+/-- Whether it is known if a Record has the field that a value names. -/
+def Knowledge.knowsNamed (K : Knowledge M.toSorts) (σ : M.Store) (r : Ref) (n : Value M) : Bool :=
+  match Prim.fieldName n with
+  | some f => match M.field σ r f, M.field σ r Prim.askedBy with
+    | .absent, .enum record => K.knowsAnswer σ record f
+    | .absent, w => !K.isHidden w
+    | _, _ => true
+  | none => true
+
+theorem hasFieldNamed_same (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {r : Ref} {n : Value M} (hn : K.clear n = true) (hk : K.knowsNamed σ r n = true) :
     SameAnswer (Prim.hasFieldNamed σ r n) (Prim.hasFieldNamed τ (F.addr r) (F.val n)) := by
+  unfold Knowledge.knowsNamed at hk
   unfold Prim.hasFieldNamed
   rw [fieldName_eq hF hn]
+  revert hk
   cases Prim.fieldName n with
-  | none => exact fun _ h => h
+  | none => exact fun _ _ h => h
   | some f =>
     simp only [h.field r _ hR]
     generalize M.field σ r f = v, M.field σ r Prim.askedBy = w
+    have there {v : Value M} (hv : v ≠ .absent) (τ : M.Store) : (match v, F.val w with | .absent, .enum record => Prim.hasAskedField record f τ | v, _ => .ok (!v.isAbsent)) = .ok true := by
+      cases v <;> first | rfl | exact absurd rfl hv
     cases v with
     | absent => cases w with
-      | enum record => exact hasAskedField_same h hR record f
-      | sym r => rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> exact fun _ h => h
-      | real x => rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [e] <;> exact fun _ h => h
-      | _ => exact fun _ h => h
-    | sym r => rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> exact fun _ h => h
-    | real x => rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [e] <;> exact fun _ h => h
-    | _ => exact fun _ h => h
+      | enum record => exact fun hk => hasAskedField_same h hF hR hk
+      | sym r => intro _; obtain ⟨⟨w, hw⟩, e⟩ := F.val_sym_lang r; rw [e]; cases w <;> first | (cases hw; done) | exact fun _ h => h
+      | real x =>
+        intro hk
+        rcases hF.real_cases (x := x) (by simpa only [Bool.not_eq_true'] using hk) with e | ⟨_, e⟩ <;> rw [e] <;> exact fun _ h => h
+      | _ => exact fun _ _ h => h
+    | sym r => exact fun _ _ hb => (there (fun e => by have := F.isThing_eq (.sym r); rw [e] at this; cases this) τ).trans hb
+    | real x => exact fun _ _ hb => (there (fun e => by have := F.isThing_eq (.real x); rw [e] at this; cases this) τ).trans hb
+    | _ => exact fun _ _ h => h
 
-/-- What a function object is known by. -/
-theorem algorithmOf_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (f : Ref) : Prim.algorithmOf τ (F.addr f) = Prim.algorithmOf σ f := by
-  unfold Prim.algorithmOf
+/-- What a function object is known by, when that is found. -/
+theorem algorithmOf_some (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {f : Ref} (hk : K.isHidden (M.field σ f n%"Behaviour") = false) {a : Name} (ha : Prim.algorithmOf σ f = some a) :
+    Prim.algorithmOf τ (F.addr f) = some a := by
+  have seen := hF.hides hk
+  unfold Prim.algorithmOf at ha ⊢
   rw [h.field f _ hR, h.field f _ hR]
-  generalize M.field σ f n%"Behaviour" = v, M.field σ f n%"Call" = w
+  have called : (match M.field σ f n%"Call" with | .alg a => some a | _ => none) = some a → (match F.val (M.field σ f n%"Call") with | .alg a => some a | _ => none) = some a := by
+    cases M.field σ f n%"Call" <;> first | exact id | exact nofun
+  revert ha seen
+  generalize M.field σ f n%"Behaviour" = v
+  intro ha seen
   cases v <;> first
-    | rfl
-    | (by_value w hF; done)
-    | (rcases hF.cases _ with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> by_value w hF)
-    | (rcases F.real_cases _ with e | ⟨_, e⟩ <;> rw [e] <;> by_value w hF)
+    | exact ha
+    | exact called ha
+    | (obtain ⟨⟨w, hw⟩, e⟩ := F.val_sym_lang _
+       rw [e]
+       cases w <;> first
+         | (cases hw; done)
+         | exact called ha)
+    | (rcases F.real_cases seen with e | ⟨_, e⟩ <;> rw [e] <;> exact called ha)
 
 /-! ## Questions about Parse Nodes and texts -/
 
-theorem names_eq : ∀ vs : List (Value M), Prim.names (vs.map F.val) = Prim.names vs
-  | [] => rfl
+theorem names_or : ∀ vs : List (Value M), Prim.names (vs.map F.val) = Prim.names vs ∨ Prim.names vs = none
+  | [] => .inl rfl
   | v :: vs => by
     cases v with
-    | enum x => simp only [List.map_cons, Filling.val, Prim.names, names_eq vs]
-    | sym r =>
-      obtain ⟨⟨w, hw⟩, e⟩ := F.val_sym_lang r
-      rw [List.map_cons, e]
-      cases w <;> first
-        | (cases hw; done)
-        | rfl
-    | real x => rw [List.map_cons]; by_real
-    | _ => rfl
+    | enum x =>
+      simp only [List.map_cons, Filling.val, Prim.names]
+      rcases names_or vs with ih | ih <;> rw [ih]
+      · exact .inl rfl
+      · exact .inr rfl
+    | _ => exact .inr rfl
 
-theorem hasUseStrict_eq (h : Fills M F R) (hR : R σ τ) (t : Ref) (n : ParseNode) : hasUseStrict τ (F.addr t) n = hasUseStrict σ t n := by
+theorem hasUseStrict_same (h : Fills M F R) (hR : R σ τ) (t : Ref) (n : ParseNode) : SameAnswer (hasUseStrict σ t n) (hasUseStrict τ (F.addr t) n) := by
   unfold hasUseStrict
   rw [h.field t _ hR]
-  exact text_val _ _ _
+  cases M.field σ t n%"Text" <;> first
+    | exact fun _ h => h
+    | exact fun _ h => by cases h
 
-theorem aroundIs_eq (h : Fills M F R) (hR : R σ τ) (t : Ref) (n : ParseNode) (f : List ParseNode → Bool) : aroundIs τ (F.addr t) n f = aroundIs σ t n f := by
+theorem aroundIs_same (h : Fills M F R) (hR : R σ τ) (t : Ref) (n : ParseNode) (f : List ParseNode → Bool) : SameAnswer (aroundIs σ t n f) (aroundIs τ (F.addr t) n f) := by
   unfold aroundIs
-  rw [around_eq h hR]
+  rcases around_or h hR t n with e | e <;> rw [e]
+  · exact fun _ h => h
+  · exact fun _ h => by cases h
 
-theorem aroundIsAny_eq (h : Fills M F R) (hR : R σ τ) (t : Ref) (n : ParseNode) (r : Ref) (f : List Name → List ParseNode → Bool) :
-    aroundIsAny τ (F.addr t) n (F.addr r) f = aroundIsAny σ t n r f := by
-  simp only [aroundIsAny, h.elems r hR, names_eq, aroundIs_eq h hR]
+theorem aroundIsAny_same (h : Fills M F R) (hR : R σ τ) (t : Ref) (n : ParseNode) (r : Ref) (f : List Name → List ParseNode → Bool) :
+    SameAnswer (aroundIsAny σ t n r f) (aroundIsAny τ (F.addr t) n (F.addr r) f) := by
+  unfold aroundIsAny
+  rw [h.elems r hR]
+  rcases names_or (F := F) (M.elems σ r) with e | e <;> rw [e]
+  · cases Prim.names (M.elems σ r) with
+    | none => exact fun _ h => h
+    | some nts => exact aroundIs_same h hR t n _
+  · exact fun _ h => by cases h
 
 /-- What has code points in it is no unknown. -/
 theorem codePointsVal_sound (h : Fills M F R) (hR : R σ τ) {v : Value M} {cs : List Nat} (hv : Prim.codePointsVal σ v = some cs) :
@@ -259,24 +316,28 @@ theorem codePointsIn_sound (h : Fills M F R) (hR : R σ τ) : ∀ {vs : List (Va
     · next ha hb => simp only [List.map_cons, codePointsIn, characterNumbers_sound h hR ha, codePointsIn_sound h hR hb]; exact hv
     · cases hv
 
-/-- Whether the elements of a value are known, if it is a List. -/
+/-- Whether the elements of a value are known, if it is a List, and the text, if it is a Parse Node. -/
 def Knowledge.clearElems (K : Knowledge M.toSorts) (σ : M.Store) : Value M → Bool
   | .list r => K.clears (M.elems σ r)
+  | .node t _ => !K.isHidden (M.field σ t n%"Text")
   | _ => true
 
 theorem canonicalValue_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {p v : Value M} (hp : K.clear p = true) (hv : K.clear v = true) (ep : K.clearElems σ p = true)
     (ev : K.clearElems σ v = true) : Prim.canonicalValue τ (F.val p) (F.val v) = Prim.canonicalValue σ p v := by
   have known {v : Value M} (hv : K.clearElems σ v = true) (r : Ref) (e : v = .list r) : Known F (M.elems σ r) := by subst e; exact hF.of_clears hv
-  simp only [Prim.canonicalValue, Prim.nameOf, codePointsVal_eq h hR (hF.isUnknown hp) (known ep), codePointsVal_eq h hR (hF.isUnknown hv) (known ev)]
+  have seen {v : Value M} (hv : K.clearElems σ v = true) (t : Ref) (n : ParseNode) (e : v = .node t n) : F.hides (M.field σ t n%"Text") = false := by
+    subst e; exact hF.hides (by simpa only [Knowledge.clearElems, Bool.not_eq_true'] using hv)
+  simp only [Prim.canonicalValue, Prim.nameOf, codePointsVal_eq h hR (hF.isUnknown hp) (known ep) (seen ep), codePointsVal_eq h hR (hF.isUnknown hv) (known ev) (seen ev)]
 
 /-- A Boolean, if a value is one. -/
 def bool? : Value M → Option Bool
   | .bool b => some b
   | _ => none
 
-theorem bool?_eq (hF : F.Knows K) (v : Value M) : bool? (F.val v) = bool? v := by by_value v hF
+theorem bool?_some {v : Value M} {b : Bool} (hb : bool? v = some b) : bool? (F.val v) = some b := by cases v <;> first | exact hb | cases hb
 
-theorem flagsOf_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (r : Ref) : Prim.flagsOf τ (F.addr r) = Prim.flagsOf σ r := by
+/-- The flags of a RegExp Record are Booleans, and where one is an unknown, none is found. -/
+theorem flagsOf_sound (h : Fills M F R) (hR : R σ τ) {r : Ref} {p : Bool × Bool} (hp : Prim.flagsOf σ r = some p) : Prim.flagsOf τ (F.addr r) = some p := by
   have of (σ : M.Store) (r : Ref) : Prim.flagsOf σ r =
       match bool? (M.field σ r n%"Unicode"), bool? (M.field σ r n%"UnicodeSets"), bool? (M.field σ r n%"IgnoreCase") with
       | some u, some v, some i => some (u || v, i)
@@ -286,7 +347,10 @@ theorem flagsOf_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (r : Ref) :
     cases a <;> try rfl
     cases b <;> try rfl
     cases c <;> rfl
-  simp only [of, h.field r _ hR, bool?_eq hF]
+  simp only [of, h.field r _ hR] at hp ⊢
+  split at hp
+  · next hu hv hi => rw [bool?_some hu, bool?_some hv, bool?_some hi]; exact hp
+  · cases hp
 
 /-! ## Questions about the calls -/
 
@@ -306,28 +370,50 @@ theorem isSortingTypedArray_eq : ∀ fs : List (Frame M.toSorts), isSortingTyped
       | nil => rfl
       | cons g gs => cases g <;> rfl
 
-theorem says_eq (hF : F.Knows K) (P : Machine.Program) (a x : Name) (name : Option Name) (f : Frame M.toSorts) : says P a x name (F.frame f) = says P a x name f := by
+/-- Whether it is known what kind of value a parameter has, in an activation of the algorithm `a`. -/
+def Knowledge.knowsSays (K : Knowledge M.toSorts) (P : Machine.Program) (a x : Name) (f : Frame M.toSorts) : Bool :=
+  match f with
+  | .alg id .. => match Nat.beq id a with
+    | true => K.hasKind (aliasOf P x f)
+    | false => true
+  | .resumed .. => true
+
+theorem says_eq (hF : F.Knows K) {P : Machine.Program} {a x : Name} (name : Option Name) {f : Frame M.toSorts} (hk : K.knowsSays P a x f = true) :
+    says P a x name (F.frame f) = says P a x name f := by
   unfold says
   rw [aliasOf_frame]
   cases f with
   | resumed c d => rfl
   | alg id pc L d =>
     simp only [Filling.frame]
+    simp only [Knowledge.knowsSays] at hk
+    revert hk
     generalize aliasOf P x (.alg id pc L d) = v
     cases Nat.beq id a with
-    | false => rfl
-    | true => by_value v hF
+    | false => exact fun _ => rfl
+    | true => intro hk; by_value v hF hk
 
-theorem isDirectEval_eq (hF : F.Knows K) (P : Machine.Program) (fs : List (Frame M.toSorts)) : isDirectEval P (fs.map F.frame) = isDirectEval P fs := by
+/-- The same of the call of PerformEval whose text is being parsed. -/
+def Knowledge.knowsDirect (K : Knowledge M.toSorts) (P : Machine.Program) : List (Frame M.toSorts) → Bool
+  | .alg id _ _ _ :: caller :: _ => match Nat.beq id n%"ParseText" with
+    | true => K.knowsSays P n%"PerformEval" n%"direct" caller
+    | false => true
+  | _ => true
+
+theorem isDirectEval_eq (hF : F.Knows K) {P : Machine.Program} {fs : List (Frame M.toSorts)} (hk : K.knowsDirect P fs = true) : isDirectEval P (fs.map F.frame) = isDirectEval P fs := by
   rcases fs with _ | ⟨f, _ | ⟨g, fs⟩⟩
   · rfl
   · cases f <;> rfl
   · cases f with
     | resumed c d => rfl
     | alg id pc L d =>
-      show (match Nat.beq id n%"ParseText" with | true => says P n%"PerformEval" n%"direct" (some n%"direct-eval") (F.frame g) | false => false) = _
-      rw [says_eq hF]
-      rfl
+      show (match Nat.beq id n%"ParseText" with | true => says P n%"PerformEval" n%"direct" (some n%"direct-eval") (F.frame g) | false => false) =
+        match Nat.beq id n%"ParseText" with | true => says P n%"PerformEval" n%"direct" (some n%"direct-eval") g | false => false
+      have hk : (match Nat.beq id n%"ParseText" with | true => K.knowsSays P n%"PerformEval" n%"direct" g | false => true) = true := hk
+      revert hk
+      cases Nat.beq id n%"ParseText" with
+      | false => exact fun _ => rfl
+      | true => exact fun hk => says_eq hF _ hk
 
 /-- Whether a value is the object at an address. -/
 def isObjectAt (o : Ref) : Value M → Bool
@@ -339,21 +425,29 @@ def isRecordAt (e : Ref) : Value M → Bool
   | .record r => Nat.beq r e
   | _ => false
 
-theorem isObjectAt_eq (hF : F.Knows K) (o : Ref) (v : Value M) : isObjectAt (F.addr o) (F.val v) = isObjectAt o v := by
+theorem isObjectAt_eq (hF : F.Knows K) (o : Ref) {v : Value M} (hk : K.hasKind v = true) : isObjectAt (F.addr o) (F.val v) = isObjectAt o v := by
   cases v with
   | obj r => exact F.beq_addr r o
-  | sym r => rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
-  | real x => by_real
+  | sym r => rcases hF.cases hk with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
+  | real x => by_real (hF.hides (not_hidden hk))
   | _ => rfl
 
-theorem isRecordAt_eq (hF : F.Knows K) (e : Ref) (v : Value M) : isRecordAt (F.addr e) (F.val v) = isRecordAt e v := by
+theorem isRecordAt_eq (hF : F.Knows K) (e : Ref) {v : Value M} (hk : K.isHidden v = false) : isRecordAt (F.addr e) (F.val v) = isRecordAt e v := by
   cases v with
   | record r => exact F.beq_addr r e
-  | sym r => rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
-  | real x => by_real
+  | sym r => by_unknown
+  | real x => by_real (hF.hides hk)
   | _ => rfl
 
-theorem isBeingJoined_eq (hF : F.Knows K) (P : Machine.Program) (o : Ref) (fs : List (Frame M.toSorts)) :
+/-- Whether it is known, of each call that joins the elements of an object, which object that is. -/
+def Knowledge.knowsJoined (K : Knowledge M.toSorts) (P : Machine.Program) (fs : List (Frame M.toSorts)) : Bool :=
+  fs.all fun f => K.knowsSays P n%"%Array.prototype.join%" n%"O" f && K.knowsSays P n%"%Array.prototype.toLocaleString%" n%"array" f
+
+theorem any_eq {α : Type} {f g : α → Bool} : ∀ {l : List α}, (∀ a ∈ l, f a = g a) → l.any f = l.any g
+  | [], _ => rfl
+  | a :: l, h => by simp only [List.any_cons, h a (.head _), any_eq fun b hb => h b (.tail _ hb)]
+
+theorem isBeingJoined_eq (hF : F.Knows K) {P : Machine.Program} (o : Ref) {fs : List (Frame M.toSorts)} (hk : K.knowsJoined P fs = true) :
     isBeingJoined P (F.addr o) (fs.map F.frame) = isBeingJoined P o fs := by
   have of (o : Ref) (fs : List (Frame M.toSorts)) : isBeingJoined P o fs = fs.any fun f => match f with
       | .alg id .. => match Nat.beq id n%"%Array.prototype.join%", Nat.beq id n%"%Array.prototype.toLocaleString%" with
@@ -368,10 +462,20 @@ theorem isBeingJoined_eq (hF : F.Knows K) (P : Machine.Program) (o : Ref) (fs : 
     | resumed c d => rfl
     | alg id pc L d => simp only; cases Nat.beq id n%"%Array.prototype.join%" <;> cases Nat.beq id n%"%Array.prototype.toLocaleString%" <;> rfl
   rw [of, of, List.any_map]
-  congr 1
-  funext f
-  simp only [Function.comp, aliasOf_frame, isObjectAt_eq hF]
-  cases f <;> rfl
+  refine any_eq fun f hf => ?_
+  have hk := Bool.and_eq_true_iff.1 (List.all_eq_true.1 hk f hf)
+  simp only [Function.comp, aliasOf_frame]
+  cases f with
+  | resumed c d => rfl
+  | alg id pc L d =>
+    simp only [Knowledge.knowsSays] at hk
+    simp only [Filling.frame]
+    revert hk
+    cases Nat.beq id n%"%Array.prototype.join%" with
+    | true => exact fun hk => isObjectAt_eq hF o hk.1
+    | false => cases Nat.beq id n%"%Array.prototype.toLocaleString%" with
+      | true => exact fun hk => isObjectAt_eq hF o hk.2
+      | false => exact fun _ => rfl
 
 /-! ## The predicates of the text -/
 
@@ -395,6 +499,16 @@ def Knowledge.clearBehind (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) :
   | .isPrimaryTimeZone, [.str s] => match M.implementation n%"primaryTimeZone" [.str s] σ with
     | some (.ok (v, _)) => K.clear v
     | _ => true
+  | .hasOnlyUtc, [] => match M.implementation n%"hasOnlyUtc" [] σ with
+    | some (.ok (v, _)) => K.hasKind v
+    | _ => true
+  | .hasNoFields, [.record d] => K.knowsAsked σ d
+  | .hasFieldNamed, [.record r, n] => K.knowsNamed σ r n
+  | .isDirectEval, [] => K.knowsDirect E.prog E.callers
+  | .isBeingJoined, [.obj _] => K.knowsJoined E.prog E.callers
+  | .isForCatchClause, [.record _] => E.callers.all fun f => !K.isHidden (aliasOf E.prog n%"catchEnv" f)
+  | .isIntrinsicName, [.str _] => K.knowsIntrinsics E σ
+  | .keepsPrefix, [.obj f] => !K.isHidden (M.field σ f n%"Behaviour")
   | _, _ => true
 
 /-- What a predicate says of an unknown, when that is known: whether an object has a property with that name, and whether a Number is finite. -/
@@ -435,12 +549,12 @@ theorem isInRows_same (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {byValue
   | (k, _) :: rows, hk => by
     unfold Knowledge.knowsRows at hk
     unfold Prim.isInRows
-    rw [literal_eq h hF hR]
     cases hl : Prim.literal E σ k with
     | error => exact fun _ h => by cases h
     | ok w =>
       rw [hl] at hk
-      simp only [Except.map]
+      rw [literal_ok h hR hl]
+      simp only
       cases hs : K.sameIn byValue v w with
       | none => simp only [hs] at hk; cases hk
       | some b =>
@@ -486,21 +600,23 @@ theorem isSortingTypedArray : AsksAlike F E σ τ .isSortingTypedArray vs := by
   by_arguments
   exact .of_eq (congrArg Except.ok (isSortingTypedArray_eq _))
 
-theorem isDirectEval (hF : F.Knows K) : AsksAlike F E σ τ .isDirectEval vs := by
+theorem isDirectEval (hF : F.Knows K) (hs : K.clearBehind E σ .isDirectEval vs = true) : AsksAlike F E σ τ .isDirectEval vs := by
   by_arguments
-  exact .of_eq (congrArg Except.ok (isDirectEval_eq hF _ _))
+  exact .of_eq (congrArg Except.ok (isDirectEval_eq hF hs))
 
-theorem isBeingJoined (hF : F.Knows K) : AsksAlike F E σ τ .isBeingJoined vs := by
+theorem isBeingJoined (hF : F.Knows K) (hs : K.clearBehind E σ .isBeingJoined vs = true) : AsksAlike F E σ τ .isBeingJoined vs := by
   by_arguments
-  exact .of_eq (congrArg Except.ok (isBeingJoined_eq hF _ _ _))
+  exact .of_eq (congrArg Except.ok (isBeingJoined_eq hF _ hs))
 
-theorem isForCatchClause (hF : F.Knows K) : AsksAlike F E σ τ .isForCatchClause vs := by
+theorem isForCatchClause (hF : F.Knows K) (hs : K.clearBehind E σ .isForCatchClause vs = true) : AsksAlike F E σ τ .isForCatchClause vs := by
   by_arguments
   next r =>
   refine .of_eq (congrArg Except.ok ?_)
   show (E.callers.map F.frame).any (fun f => isRecordAt (F.addr r) (aliasOf E.prog n%"catchEnv" f)) = E.callers.any fun f => isRecordAt r (aliasOf E.prog n%"catchEnv" f)
   rw [List.any_map]
-  exact congrArg E.callers.any (funext fun f => by simp only [Function.comp, aliasOf_frame, isRecordAt_eq hF])
+  refine any_eq fun f hf => ?_
+  simp only [Function.comp, aliasOf_frame]
+  exact isRecordAt_eq hF r (by simpa only [Bool.not_eq_true'] using List.all_eq_true.1 (show (E.callers.all fun f => !K.isHidden (aliasOf E.prog n%"catchEnv" f)) = true from hs) f hf)
 
 /-! ### By the store -/
 
@@ -521,14 +637,16 @@ theorem isEmpty : AsksAlike F E σ τ .isEmpty vs := by
 
 theorem hasUseStrictDirective : AsksAlike F E σ τ .hasUseStrictDirective vs := by
   by_arguments
-  exact .of_eq (hasUseStrict_eq h hR _ _)
+  exact hasUseStrict_same h hR _ _
 
 theorem isInstanceOf : AsksAlike F E σ τ .isInstanceOf vs := by
   by_arguments
   next t s a b =>
   show SameAnswer _ (match Prim.textOf τ (F.addr t) (.term a b) with | some u => .ok (M.strIs u s) | none => badTest)
-  rw [textOf_eq h hR]
-  exact fun _ h => h
+  rcases textOf_or h hR t (.term a b) with e | e
+  · rw [e]; exact fun _ h => h
+  · show SameAnswer (match Prim.textOf σ t (.term a b) with | some u => .ok (M.strIs u s) | none => badTest) _
+    rw [e]; exact fun _ h => by cases h
 
 theorem hasCodePointsOtherThan : AsksAlike F E σ τ .hasCodePointsOtherThan vs := by
   by_arguments 4
@@ -584,15 +702,15 @@ theorem isValidUtf8 : AsksAlike F E σ τ .isValidUtf8 vs := by
 
 theorem isNestedWithin : AsksAlike F E σ τ .isNestedWithin vs := by
   by_arguments
-  exact .of_eq (aroundIsAny_eq h hR _ _ _ _)
+  exact aroundIsAny_same h hR _ _ _ _
 
 theorem isContainedWithin : AsksAlike F E σ τ .isContainedWithin vs := by
   by_arguments
-  exact .of_eq (aroundIsAny_eq h hR _ _ _ _)
+  exact aroundIsAny_same h hR _ _ _ _
 
 theorem isBodyOf : AsksAlike F E σ τ .isBodyOf vs := by
   by_arguments
-  exact .of_eq (aroundIs_eq h hR _ _ _)
+  exact aroundIs_same h hR _ _ _
 
 theorem hasSlotNamed : AsksAlike F E σ τ .hasSlotNamed vs := by
   by_arguments
@@ -631,12 +749,12 @@ theorem hasDuplicates (hc : K.clearBehind E σ .hasDuplicates vs = true) : AsksA
     show Except.ok (Machine.hasDuplicates isSameByValue (M.elems τ (F.addr r))) = Except.ok (Machine.hasDuplicates isSameByValue (M.elems σ r))
     rw [h.elems r hR, hasDuplicatesByValue_eq hF hc]
 
-theorem hasNoFields : AsksAlike F E σ τ .hasNoFields vs := by
+theorem hasNoFields (hs : K.clearBehind E σ .hasNoFields vs = true) : AsksAlike F E σ τ .hasNoFields vs := by
   by_arguments
   next d =>
   refine .of_eq ?_
   show (Prim.allFieldsOf τ (F.addr d)).map (·.isEmpty) = (Prim.allFieldsOf σ d).map (·.isEmpty)
-  rw [allFieldsOf_eq h hF hR]
+  rw [allFieldsOf_eq h hF hR hs]
   cases Prim.allFieldsOf σ d with
   | error e => rfl
   | ok fs => exact congrArg Except.ok List.isEmpty_map
@@ -652,22 +770,23 @@ theorem hasOwnProperty (hc : K.clears vs = true) : AsksAlike F E σ τ .hasOwnPr
   | none => rfl
   | some k => exact congrArg Except.ok (show (M.prop τ (F.addr o) (F.key k)).isSome = (M.prop σ o k).isSome by rw [h.prop o k hR, Option.isSome_map])
 
-theorem hasFieldNamed (hc : K.clears vs = true) : AsksAlike F E σ τ .hasFieldNamed vs := by
+theorem hasFieldNamed (hc : K.clears vs = true) (hs : K.clearBehind E σ .hasFieldNamed vs = true) : AsksAlike F E σ τ .hasFieldNamed vs := by
   by_arguments 4
-  next r n => exact hasFieldNamed_same h hF hR r (K.clears_cons (K.clears_cons hc).2).1
+  next r n => exact hasFieldNamed_same h hF hR (K.clears_cons (K.clears_cons hc).2).1 hs
 
-theorem hasOnlyUtc : AsksAlike F E σ τ .hasOnlyUtc vs := by
+theorem hasOnlyUtc (hs : K.clearBehind E σ .hasOnlyUtc vs = true) : AsksAlike F E σ τ .hasOnlyUtc vs := by
   by_arguments
   have ha : AnswerFilled F R (M.implementation n%"hasOnlyUtc" [] σ) (M.implementation n%"hasOnlyUtc" [] τ) := h.implementation _ [] hR (fun _ hv => by cases hv) fun _ hv => by cases hv
   refine .of_eq ?_
   show Except.ok (match M.implementation n%"hasOnlyUtc" [] τ with | some (.ok (.bool b, _)) => b | _ => true) =
     Except.ok (match M.implementation n%"hasOnlyUtc" [] σ with | some (.ok (.bool b, _)) => b | _ => true)
-  revert ha
+  have hs : (match M.implementation n%"hasOnlyUtc" [] σ with | some (.ok (v, _)) => K.hasKind v | _ => true) = true := hs
+  revert ha hs
   generalize M.implementation n%"hasOnlyUtc" [] σ = x, M.implementation n%"hasOnlyUtc" [] τ = y
-  intro ha
+  intro ha hs
   cases ha with
   | none | error => rfl
-  | @ok v => by_value v hF
+  | @ok v => have hk : K.hasKind v = true := hs; by_value v hF hk
 
 theorem isPrimaryTimeZone (hs : K.clearBehind E σ .isPrimaryTimeZone vs = true) : AsksAlike F E σ τ .isPrimaryTimeZone vs := by
   by_arguments
@@ -706,26 +825,31 @@ theorem isInTable (hs : K.clearBehind E σ .isInTable vs = true) : AsksAlike F E
   | none => exact fun _ _ h => h
   | some rows => exact fun hs => isInRows_same h hF hR hs
 
-theorem keepsPrefix : AsksAlike F E σ τ .keepsPrefix vs := by
+theorem keepsPrefix (hs : K.clearBehind E σ .keepsPrefix vs = true) : AsksAlike F E σ τ .keepsPrefix vs := by
   by_arguments
   next r =>
-  show SameAnswer _ (match Prim.algorithmOf τ (F.addr r) with | some a => .ok (M.keepsPrefix a) | none => badTest)
-  rw [algorithmOf_eq h hF hR]
-  exact fun _ h => h
+  show SameAnswer (match Prim.algorithmOf σ r with | some a => .ok (M.keepsPrefix a) | none => badTest)
+    (match Prim.algorithmOf τ (F.addr r) with | some a => .ok (M.keepsPrefix a) | none => badTest)
+  cases ha : Prim.algorithmOf σ r with
+  | none => exact fun _ h => by cases h
+  | some a => rw [algorithmOf_some h hF hR (Bool.not_eq_true' _ |>.mp hs) ha]; exact fun _ h => h
 
+omit hF in
 theorem hasCanonical : AsksAlike F E σ τ .hasCanonical vs := by
   by_arguments
   next A r c =>
-  show SameAnswer _ (match Prim.flagsOf τ (F.addr r) with | some (u, i) => .ok (Prim.hasCanonical M.unicode u i A.chars c) | none => badTest)
-  rw [flagsOf_eq h hF hR]
-  exact fun _ h => h
+  show SameAnswer (match Prim.flagsOf σ r with | some (u, i) => .ok (Prim.hasCanonical M.unicode u i A.chars c) | none => badTest)
+    (match Prim.flagsOf τ (F.addr r) with | some (u, i) => .ok (Prim.hasCanonical M.unicode u i A.chars c) | none => badTest)
+  cases hp : Prim.flagsOf σ r with
+  | none => exact fun _ h => by cases h
+  | some p => rw [flagsOf_sound h hR hp]; exact fun _ h => h
 
-theorem isIntrinsicName : AsksAlike F E σ τ .isIntrinsicName vs := by
+theorem isIntrinsicName (hs : K.clearBehind E σ .isIntrinsicName vs = true) : AsksAlike F E σ τ .isIntrinsicName vs := by
   by_arguments
   next s =>
   refine .of_eq (congrArg Except.ok ?_)
   show (Prim.intrinsic (F.env E) (Prim.nameOfUnits 0 (M.strUnits s)) τ).isSome = _
-  rw [intrinsic_eq h hF hR, Option.isSome_map]
+  rw [intrinsic_eq h hF hR hs, Option.isSome_map]
 
 end Preds
 
@@ -789,9 +913,9 @@ theorem Knowledge.asks_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {
   | contextStackEmpty => exact Preds.contextStackEmpty vs
   | isForParseJSON => exact Preds.isForParseJSON vs
   | isSortingTypedArray => exact Preds.isSortingTypedArray vs
-  | isDirectEval => exact Preds.isDirectEval vs hF
-  | isBeingJoined => exact Preds.isBeingJoined vs hF
-  | isForCatchClause => exact Preds.isForCatchClause vs hF
+  | isDirectEval => exact Preds.isDirectEval vs hF hs
+  | isBeingJoined => exact Preds.isBeingJoined vs hF hs
+  | isForCatchClause => exact Preds.isForCatchClause vs hF hs
   | isDataProperty | isAccessorProperty => exact propertyIs_same h hF hR (fun p => by cases p <;> rfl) hc
   | isUninitialized | isMutable | isStrictBinding | isDeletable | isIndirect => exact bindingIs_same h hR (fun b => by cases b <;> rfl) vs
   | hasBinding => exact Preds.hasBinding vs h hR
@@ -812,15 +936,15 @@ theorem Knowledge.asks_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {
   | hasNoOwnProperties => exact Preds.hasNoOwnProperties vs h hR
   | allConfigurable => exact Preds.allConfigurable vs h hR
   | hasDuplicates => exact Preds.hasDuplicates vs h hR hF hs
-  | hasNoFields => exact Preds.hasNoFields vs h hR hF
+  | hasNoFields => exact Preds.hasNoFields vs h hR hF hs
   | hasOwnProperty => exact Preds.hasOwnProperty vs h hR hF hc
-  | hasFieldNamed => exact Preds.hasFieldNamed vs h hR hF hc
-  | hasOnlyUtc => exact Preds.hasOnlyUtc vs h hR hF
+  | hasFieldNamed => exact Preds.hasFieldNamed vs h hR hF hc hs
+  | hasOnlyUtc => exact Preds.hasOnlyUtc vs h hR hF hs
   | isPrimaryTimeZone => exact Preds.isPrimaryTimeZone vs h hR hF hs
   | isPropertyValue => exact Preds.isPropertyValue vs h hR hF hc hs
   | isInTable => exact Preds.isInTable vs h hR hF hs
-  | keepsPrefix => exact Preds.keepsPrefix vs h hR hF
-  | hasCanonical => exact Preds.hasCanonical vs h hR hF
-  | isIntrinsicName => exact Preds.isIntrinsicName vs h hR hF
+  | keepsPrefix => exact Preds.keepsPrefix vs h hR hF hs
+  | hasCanonical => exact Preds.hasCanonical vs h hR
+  | isIntrinsicName => exact Preds.isIntrinsicName vs h hR hF hs
 
 end Facts

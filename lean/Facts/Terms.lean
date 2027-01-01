@@ -184,8 +184,8 @@ theorem Op.shape_sound {op : Op} {ss : List Shape} {vs : List (Value M)} {s : Sh
       | cons h₂ h => cases h₁ <;> cases hs
   | isNaN | isWhole | less | same | truth => cases hs
 
-theorem Shape.Has.isLanguageValue {s : Shape} {v : Value M} (h : s.Has v) (hs : s.isMathematical = false) : v.isLanguageValue = true := by
-  cases h <;> first | rfl | cases hs
+theorem Shape.Has.isLanguageValue {s : Shape} {v : Value M} (h : s.Has v) (hs : s.isMarked = false) : v.isLanguageValue = true := by
+  cases h <;> first | rfl | assumption | cases hs
 
 /-! ## Terms -/
 
@@ -198,7 +198,7 @@ structure Term (S : Sorts) where
 
 /-- What stands for a term in a run. -/
 def Term.val {S : Sorts} (t : Term S) : Val S :=
-  match t.shape.isMathematical with
+  match t.shape.isMarked with
   | true => mark t.ref
   | false => .sym t.ref
 
@@ -227,17 +227,17 @@ variable [DecidableEq (Value M)]
 
 /-- The same, and that the term is the value that its operation gives. -/
 def Knowledge.also (K : Knowledge M.toSorts) (t : Term M.toSorts) : Knowledge M.toSorts where
-  shape r := if (r : Nat) = t.ref ∧ t.shape.isMathematical = false then some t.shape else K.shape r
+  shape r := if (r : Nat) = t.ref ∧ t.shape.isMarked = false then some t.shape else K.shape r
   make op vs := if op = t.op ∧ vs = t.args then some t.val else K.make op vs
-  math r := if (r : Nat) = t.ref then t.shape.ofMark (K.math r) else K.math r
+  marks r := if (r : Nat) = t.ref then t.shape.ofMark (K.marks r) else K.marks r
   origin r := if (r : Nat) = t.ref then some (t.op, t.args) else K.origin r
   is := K.is
 
 /-- Whether the Symbol or the mark of a term is new. -/
 def Term.isNew (K : Knowledge M.toSorts) (t : Term M.toSorts) : Bool :=
   match t.shape with
-  | .integer _ _ => !(K.math t.ref).isKnown
-  | .mathematical => false
+  | .integer _ _ => !(K.marks t.ref).isKnown
+  | .hidden => false
   | _ => (K.shape t.ref).isNone
 
 /-- Whether a term fits what is known before it: its Symbol or its mark is new, its arguments are not, and it has the shape that its operation gives. -/
@@ -258,17 +258,15 @@ end
 /-- The value of a term, when it is one of the language. -/
 def Term.value (F : Filling M.toSorts) (t : Term M.toSorts) : Option (LanguageValue M.toSorts) := (t.op.value (t.args.map F.val)).bind Val.language?
 
-/-- The value of a term, when it is a mathematical one. -/
-def Term.math (F : Filling M.toSorts) (t : Term M.toSorts) : Option Math := (t.op.value (t.args.map F.val)).bind fun
-  | .math m => some m
-  | _ => none
+/-- The value of a term, when its mark can stand for that. -/
+def Term.thing (F : Filling M.toSorts) (t : Term M.toSorts) : Option (Thing M.toSorts) := (t.op.value (t.args.map F.val)).bind thing?
 
 /-- The same filling, with the value of a term for its Symbol or its mark. -/
 def Filling.also (F : Filling M.toSorts) (t : Term M.toSorts) : Filling M.toSorts where
   addr := F.addr
   addr_inj := F.addr_inj
-  unknown r := if (r : Nat) = t.ref ∧ t.shape.isMathematical = false then t.value F else F.unknown r
-  math r := if (r : Nat) = t.ref ∧ t.shape.isMathematical = true then t.math F else F.math r
+  unknown r := if (r : Nat) = t.ref ∧ t.shape.isMarked = false then t.value F else F.unknown r
+  marks r := if (r : Nat) = t.ref ∧ t.shape.isMarked = true then t.thing F else F.marks r
 
 def Filling.withTerms (F : Filling M.toSorts) (ts : List (Term M.toSorts)) : Filling M.toSorts := ts.foldl Filling.also F
 
@@ -326,13 +324,13 @@ theorem shapeOf_lang (hu : ∀ r, (K.shape r).isSome = true → F.unknown r = G.
 
 /-- The same for each value of which something is known, when they say the same of the marks, too. Where `K` knows nothing of the marks, nothing is asked of them. -/
 theorem shapeOf_val (hu : ∀ r, (K.shape r).isSome = true → F.unknown r = G.unknown r) (hk : ∀ r, (K.shape r).isSome = true → F.unknown r ≠ none)
-    (hm : ∀ r, (K.math r).isKnown = true → F.math r = G.math r := by exact fun _ h => Bool.noConfusion h) {v : Value M} (h : K.settled v = true) : F.val v = G.val v := by
+    (hm : ∀ r, (K.marks r).isKnown = true → F.marks r = G.marks r := by exact fun _ h => Bool.noConfusion h) {v : Value M} (h : K.settled v = true) : F.val v = G.val v := by
   cases v with
   | sym r => exact shapeOf_lang hu hk rfl h
   | real x =>
-    have same : F.mathOf x = G.mathOf x := by
+    have same : F.behind x = G.behind x := by
       have h : (K.ofReal x).isKnown = true := h
-      unfold Filling.mathOf
+      unfold Filling.behind
       unfold Knowledge.ofReal at h
       cases hx : marked x with
       | none => rfl
@@ -342,7 +340,7 @@ theorem shapeOf_val (hu : ∀ r, (K.shape r).isSome = true → F.unknown r = G.u
   | _ => cases h
 
 theorem shapesOf_map (hu : ∀ r, (K.shape r).isSome = true → F.unknown r = G.unknown r) (hk : ∀ r, (K.shape r).isSome = true → F.unknown r ≠ none)
-    (hm : ∀ r, (K.math r).isKnown = true → F.math r = G.math r := by exact fun _ h => Bool.noConfusion h) :
+    (hm : ∀ r, (K.marks r).isKnown = true → F.marks r = G.marks r := by exact fun _ h => Bool.noConfusion h) :
     ∀ {vs : List (Value M)}, (K.shapesOf vs).isSome = true → vs.map F.val = vs.map G.val
   | [], _ => rfl
   | v :: vs, h => by
@@ -360,8 +358,8 @@ theorem Filling.Knows.unknown_ne (hF : F.Knows K) (r : Ref) (h : (K.shape r).isS
 section
 variable [DecidableEq (Value M)]
 
-theorem isKnown_also {t : Term M.toSorts} {r : Nat} (h : (K.math r).isKnown = true) : ((K.also t).math r).isKnown = true := by
-  show (if r = t.ref then t.shape.ofMark (K.math r) else K.math r).isKnown = true
+theorem isKnown_also {t : Term M.toSorts} {r : Nat} (h : (K.marks r).isKnown = true) : ((K.also t).marks r).isKnown = true := by
+  show (if r = t.ref then t.shape.ofMark (K.marks r) else K.marks r).isKnown = true
   split
   · cases t.shape <;> first | exact h | rfl
   · exact h
@@ -406,9 +404,9 @@ theorem shapesOf_also {t : Term M.toSorts} : ∀ {vs : List (Value M)}, (K.shape
 omit [DecidableEq (Value M)] in
 /-- A term is a value of the language with a new Symbol, or an integer with a new mark. -/
 theorem Term.cases {t : Term M.toSorts} (new : t.isNew K = true) {w : Value M} (hw : t.op.value (t.args.map F.val) = some w) (has : t.shape.Has w) :
-    (t.shape.isMathematical = false ∧ K.shape t.ref = none ∧ ∃ l : LanguageValue M.toSorts, t.value F = some l ∧ l.val = w) ∨
-      ∃ a b n, t.shape = .integer a b ∧ (K.math t.ref).isKnown = false ∧ w = .math (.int n) ∧ liesIn a b n = true := by
-  have language (hm : t.shape.isMathematical = false) : ∃ l : LanguageValue M.toSorts, t.value F = some l ∧ l.val = w :=
+    (t.shape.isMarked = false ∧ K.shape t.ref = none ∧ ∃ l : LanguageValue M.toSorts, t.value F = some l ∧ l.val = w) ∨
+      ∃ a b n, t.shape = .integer a b ∧ (K.marks t.ref).isKnown = false ∧ w = .math (.int n) ∧ liesIn a b n = true := by
+  have language (hm : t.shape.isMarked = false) : ∃ l : LanguageValue M.toSorts, t.value F = some l ∧ l.val = w :=
     ⟨⟨w, has.isLanguageValue hm⟩, by rw [Term.value, hw]; exact Val.language?_eq_some.2 rfl, rfl⟩
   unfold Term.isNew at new
   cases hs : t.shape with
@@ -419,7 +417,8 @@ theorem Term.cases {t : Term M.toSorts} (new : t.isNew K = true) {w : Value M} (
     rw [hs] at new has
     cases has
     next n hn => exact .inr ⟨a, b, n, rfl, by simpa using new, rfl, hn⟩
-  | mathematical => rw [hs] at new; cases new
+  | any => rw [hs] at new language; exact .inl ⟨rfl, Option.isNone_iff_eq_none.1 new, language rfl⟩
+  | hidden => rw [hs] at new; cases new
 
 /-- spec 025 FR4: with a term that fits, its value is known from the others. -/
 theorem Filling.Knows.also (hF : F.Knows K) (hK : K.Closed) {t : Term M.toSorts} (ht : t.fits K = true) : (F.also t).Knows (K.also t) ∧ (K.also t).Closed := by
@@ -431,18 +430,18 @@ theorem Filling.Knows.also (hF : F.Knows K) (hK : K.Closed) {t : Term M.toSorts}
   have hs := of_decide_eq_true ht
   obtain ⟨w, hw, has⟩ := Op.shape_sound (shapesOf_have hF hss) hs
   have kind := Term.cases new hw has
-  have shape (r : Ref) : (K.also t).shape r = if (r : Nat) = t.ref ∧ t.shape.isMathematical = false then some t.shape else K.shape r := rfl
-  have unknown (r : Ref) : (F.also t).unknown r = if (r : Nat) = t.ref ∧ t.shape.isMathematical = false then t.value F else F.unknown r := rfl
-  have ofMark (r : Nat) : (K.also t).math r = if r = t.ref then t.shape.ofMark (K.math r) else K.math r := rfl
-  have math (r : Nat) : (F.also t).math r = if r = t.ref ∧ t.shape.isMathematical = true then t.math F else F.math r := rfl
+  have shape (r : Ref) : (K.also t).shape r = if (r : Nat) = t.ref ∧ t.shape.isMarked = false then some t.shape else K.shape r := rfl
+  have unknown (r : Ref) : (F.also t).unknown r = if (r : Nat) = t.ref ∧ t.shape.isMarked = false then t.value F else F.unknown r := rfl
+  have ofMark (r : Nat) : (K.also t).marks r = if r = t.ref then t.shape.ofMark (K.marks r) else K.marks r := rfl
+  have marks (r : Nat) : (F.also t).marks r = if r = t.ref ∧ t.shape.isMarked = true then t.thing F else F.marks r := rfl
   have other (r : Ref) (h : (K.shape r).isSome = true) : F.unknown r = (F.also t).unknown r := by
     rw [unknown, ite_eq_right]
     rintro ⟨e, hm⟩
     rcases kind with ⟨_, hn, _⟩ | ⟨_, _, _, e', _⟩
     · rw [show r = t.ref from e, hn] at h; cases h
     · rw [e'] at hm; cases hm
-  have otherMath (r : Nat) (h : (K.math r).isKnown = true) : F.math r = (F.also t).math r := by
-    rw [math, ite_eq_right]
+  have otherMath (r : Nat) (h : (K.marks r).isKnown = true) : F.marks r = (F.also t).marks r := by
+    rw [marks, ite_eq_right]
     rintro ⟨e, hm⟩
     rcases kind with ⟨hn, _⟩ | ⟨_, _, _, _, hn, _⟩
     · rw [hn] at hm; cases hm
@@ -456,18 +455,18 @@ theorem Filling.Knows.also (hF : F.Knows K) (hK : K.Closed) {t : Term M.toSorts}
       show ((K.also t).shape t.ref).isSome = true
       rw [shape, ite_eq_left ⟨rfl, hm⟩]; rfl
     · rw [e]
-      refine ⟨(F.also t).val_mark ((math t.ref).trans ((ite_eq_left ⟨rfl, by rw [e]; rfl⟩).trans ?_)), ?_⟩
-      · rw [Term.math, hw]; rfl
-      · show ((K.also t).math t.ref).isKnown = true
+      refine ⟨(F.also t).val_mark (w := ⟨.math (.int n), rfl⟩) ((marks t.ref).trans ((ite_eq_left ⟨rfl, by rw [e]; rfl⟩).trans ?_)), ?_⟩
+      · rw [Term.thing, hw]; rfl
+      · show ((K.also t).marks t.ref).isKnown = true
         rw [ofMark, ite_eq_left rfl, e]; rfl
   have val {v : Value M} (h : K.settled v = true) : F.val v = (F.also t).val v := shapeOf_val other hF.unknown_ne otherMath h
   have vals {vs : List (Value M)} (h : (K.shapesOf vs).isSome = true) : vs.map F.val = vs.map (F.also t).val := shapesOf_map other hF.unknown_ne otherMath h
   refine ⟨⟨fun r hr => ?_, fun r s hr => ?_, fun op vs v w' hm hv => ?_, fun r => ?_⟩, fun op vs v hm => ?_⟩
-  · by_cases c : (r : Nat) = t.ref ∧ t.shape.isMathematical = false
+  · by_cases c : (r : Nat) = t.ref ∧ t.shape.isMarked = false
     · rw [shape, ite_eq_left c] at hr; cases hr
     · rw [shape, ite_eq_right c] at hr
       rw [unknown, ite_eq_right c]; exact hF.known r hr
-  · by_cases c : (r : Nat) = t.ref ∧ t.shape.isMathematical = false
+  · by_cases c : (r : Nat) = t.ref ∧ t.shape.isMarked = false
     · rw [shape, ite_eq_left c] at hr
       cases hr
       rcases kind with ⟨_, _, l, hl, rfl⟩ | ⟨_, _, _, e, _⟩
@@ -489,15 +488,15 @@ theorem Filling.Knows.also (hF : F.Knows K) (hK : K.Closed) {t : Term M.toSorts}
       exact hF.made op vs v w' hm hv
   · by_cases c : r = t.ref
     · subst c
-      rw [ofMark, ite_eq_left rfl, math]
+      rw [ofMark, ite_eq_left rfl, marks]
       rcases kind with ⟨hm, _⟩ | ⟨a, b, n, e, _, rfl, hn⟩
       · rw [ite_eq_right (by rw [hm]; exact nofun)]
-        have same : t.shape.ofMark (K.math t.ref) = K.math t.ref := by cases hs : t.shape <;> first | rfl | (rw [hs] at hm; cases hm)
-        rw [same]; exact hF.math t.ref
+        have same : t.shape.ofMark (K.marks t.ref) = K.marks t.ref := by cases hs : t.shape <;> first | rfl | (rw [hs] at hm; cases hm)
+        rw [same]; exact hF.marks t.ref
       · rw [ite_eq_left ⟨rfl, by rw [e]; rfl⟩, e]
-        exact ⟨n, by rw [Term.math, hw]; rfl, hn⟩
-    · rw [ofMark, ite_eq_right c, math, ite_eq_right fun h => c h.1]
-      exact hF.math r
+        exact ⟨n, by rw [Term.thing, hw]; rfl, hn⟩
+    · rw [ofMark, ite_eq_right c, marks, ite_eq_right fun h => c h.1]
+      exact hF.marks r
   · have hm : (if op = t.op ∧ vs = t.args then some t.val else K.make op vs) = some v := hm
     split at hm
     · next e =>
@@ -532,17 +531,17 @@ theorem withTerms_unknown : ∀ (ts : List (Term M.toSorts)) (F : Filling M.toSo
     (withTerms_unknown ts (F.also t) fun t ht => h t (List.mem_cons_of_mem _ ht)).trans (ite_eq_right fun c => h t List.mem_cons_self c.1)
 
 /-- And what their own marks are. -/
-theorem withTerms_math : ∀ (ts : List (Term M.toSorts)) (F : Filling M.toSorts) {r : Nat}, (∀ t ∈ ts, r ≠ t.ref) → (F.withTerms ts).math r = F.math r
+theorem withTerms_marks : ∀ (ts : List (Term M.toSorts)) (F : Filling M.toSorts) {r : Nat}, (∀ t ∈ ts, r ≠ t.ref) → (F.withTerms ts).marks r = F.marks r
   | [], _, _, _ => rfl
   | t :: ts, F, _, h =>
-    (withTerms_math ts (F.also t) fun t ht => h t (List.mem_cons_of_mem _ ht)).trans (ite_eq_right fun c => h t List.mem_cons_self c.1)
+    (withTerms_marks ts (F.also t) fun t ht => h t (List.mem_cons_of_mem _ ht)).trans (ite_eq_right fun c => h t List.mem_cons_self c.1)
 
 section
 variable [DecidableEq (Value M)]
 
 /-- The value of a term is the same under two fillings that say the same of the unknowns. It has no addresses in it. -/
-theorem also_same {t : Term M.toSorts} (hF : F.Knows K) (ht : t.fits K = true) (h : F.unknown = G.unknown) (hm : ∀ r, (K.math r).isKnown = true → F.math r = G.math r) :
-    (F.also t).unknown = (G.also t).unknown ∧ ∀ r, ((K.also t).math r).isKnown = true → (F.also t).math r = (G.also t).math r := by
+theorem also_same {t : Term M.toSorts} (hF : F.Knows K) (ht : t.fits K = true) (h : F.unknown = G.unknown) (hm : ∀ r, (K.marks r).isKnown = true → F.marks r = G.marks r) :
+    (F.also t).unknown = (G.also t).unknown ∧ ∀ r, ((K.also t).marks r).isKnown = true → (F.also t).marks r = (G.also t).marks r := by
   have hs : (K.shapesOf t.args).isSome = true := by
     simp only [Term.fits, Bool.and_eq_true] at ht
     have := ht.2
@@ -555,21 +554,21 @@ theorem also_same {t : Term M.toSorts} (hF : F.Knows K) (ht : t.fits K = true) (
     show (if _ then t.value F else F.unknown r) = if _ then t.value G else G.unknown r
     rw [show t.value F = t.value G from congrArg (·.bind Val.language?) same, h]
   · intro r hr
-    show (if _ then t.math F else F.math r) = if _ then t.math G else G.math r
-    rw [show t.math F = t.math G by unfold Term.math; rw [same]]
+    show (if _ then t.thing F else F.marks r) = if _ then t.thing G else G.marks r
+    rw [show t.thing F = t.thing G by unfold Term.thing; rw [same]]
     split
     · rfl
     · next c =>
       refine hm r ?_
-      have hr : (if r = t.ref then t.shape.ofMark (K.math r) else K.math r).isKnown = true := hr
+      have hr : (if r = t.ref then t.shape.ofMark (K.marks r) else K.marks r).isKnown = true := hr
       split at hr
       · next e => cases hs : t.shape <;> rw [hs] at hr c <;> first | exact hr | exact absurd ⟨e, rfl⟩ c
       · exact hr
 
 /-- So are the values of all terms. -/
 theorem withTerms_alike : ∀ {ts : List (Term M.toSorts)} {F G : Filling M.toSorts} {K K' : Knowledge M.toSorts}, F.Knows K → K.Closed → K.withTerms ts = some K' →
-    F.unknown = G.unknown → (∀ r, (K.math r).isKnown = true → F.math r = G.math r) →
-      (F.withTerms ts).unknown = (G.withTerms ts).unknown ∧ ∀ r, (K'.math r).isKnown = true → (F.withTerms ts).math r = (G.withTerms ts).math r
+    F.unknown = G.unknown → (∀ r, (K.marks r).isKnown = true → F.marks r = G.marks r) →
+      (F.withTerms ts).unknown = (G.withTerms ts).unknown ∧ ∀ r, (K'.marks r).isKnown = true → (F.withTerms ts).marks r = (G.withTerms ts).marks r
   | [], _, _, _, _, _, _, hts, h, hm => by cases hts; exact ⟨h, hm⟩
   | t :: ts, F, G, K, K', hF, hK, hts, h, hm => by
     unfold Knowledge.withTerms at hts
@@ -581,7 +580,7 @@ theorem withTerms_alike : ∀ {ts : List (Term M.toSorts)} {F G : Filling M.toSo
     · cases hts
 
 theorem withTerms_same {ts : List (Term M.toSorts)} {F G : Filling M.toSorts} {K K' : Knowledge M.toSorts} (hF : F.Knows K) (hK : K.Closed) (hts : K.withTerms ts = some K')
-    (h : F.unknown = G.unknown) (hm : ∀ r, (K.math r).isKnown = true → F.math r = G.math r := by exact fun _ h => Bool.noConfusion h) :
+    (h : F.unknown = G.unknown) (hm : ∀ r, (K.marks r).isKnown = true → F.marks r = G.marks r := by exact fun _ h => Bool.noConfusion h) :
     (F.withTerms ts).unknown = (G.withTerms ts).unknown := (withTerms_alike hF hK hts h hm).1
 
 end
@@ -601,6 +600,7 @@ def Shape.le : Shape → Shape → Bool
   | .whole l m, .whole l' m' => (match l', l with | none, _ => true | some a, some b => decide (a ≤ b) | some _, none => false) &&
       match m', m with | none, _ => true | some a, some b => decide (b ≤ a) | some _, none => false
   | .string n, .string m => Nat.ble n m
+  | s, .any => !s.isMarked
   | _, _ => false
 
 theorem Shape.Has.le {s s' : Shape} {v : Value M} (h : s.Has v) (hl : s.le s' = true) : s'.Has v := by
@@ -608,6 +608,8 @@ theorem Shape.Has.le {s s' : Shape} {v : Value M} (h : s.Has v) (hl : s.le s' = 
     | (cases hl; done)
     | exact .number _
     | exact .string _ (Nat.le_trans (by assumption) (by simpa only [Shape.le, Nat.ble_eq] using hl))
+    | exact .any _ rfl
+    | (exact .any _ (by assumption))
     | skip
   next l m x n hn hx l' m' =>
   refine .whole x n ?_ hx

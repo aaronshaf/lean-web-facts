@@ -7,7 +7,8 @@ import Facts.Realms
 # Actions
 
 The step primitives that change the store (spec 020 FR2). `Knowledge.act` does one where some values are not known. It does what the machine does when no unknown is in what the action
-looks at, which is the key of a property, the elements of a List in which a value is looked for, or a number that the machine itself keeps. Otherwise it refuses (spec 025 FR2).
+looks at, which is the key of a property, the elements of a List in which a value is looked for, or a number that the machine itself keeps, and when it is known of each attribute in a
+Property Descriptor what kind of value it is. Otherwise it refuses (spec 025 FR2).
 -/
 
 namespace Facts
@@ -16,11 +17,16 @@ open Ecma Ecma.Machine Ecma.Notation
 
 variable {M : Model} {F : Filling M.toSorts} {K : Knowledge M.toSorts} {R : M.Store → M.Store → Prop} {σ τ : M.Store} {E : Env M}
 
-/-- Whether what an action looks at is known: the key of a property, and each element of a List in which it looks for a value, up to the one that is the same; how many execution contexts
-there are; and where an event of the memory has its place, and which bytes it touches. -/
+/-- Whether it is known what kind of values the attributes are that a Property Descriptor has. -/
+def Knowledge.knowsAttributes (K : Knowledge M.toSorts) (σ : M.Store) : Value M → Bool
+  | .record d => [n%"Writable", n%"Enumerable", n%"Configurable"].all fun f => K.hasKind (M.field σ d f)
+  | _ => true
+
+/-- Whether what an action looks at is known: the key of a property, its attributes, and each element of a List in which it looks for a value, up to the one that is the same; how many
+execution contexts there are; and where an event of the memory has its place, and which bytes it touches. -/
 def Knowledge.clearFor (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) (cx : List Ref) : Action → List (Value M) → Bool
-  | .createDataProperty, k :: _ | .createAccessorProperty, k :: _ | .replaceWithAccessor, k :: _ | .replaceWithData, k :: _ | .setAttributes, k :: _
-  | .removeOwnProperty, k :: _ => K.clear k
+  | .createDataProperty, k :: more | .createAccessorProperty, k :: more | .replaceWithData, k :: more | .setAttributes, k :: more => K.clear k && more.all (K.knowsAttributes σ)
+  | .replaceWithAccessor, k :: _ | .removeOwnProperty, k :: _ => K.clear k
   | .remove, v :: .list r :: more | .replace, v :: .list r :: _ :: more => (K.amongIn (!more.isEmpty) v (M.elems σ r)).isSome
   | .pushContext, _ | .restoreContext, _ | .removeContext, _ | .discardResources, _ => K.clearDepth σ cx
   | .addEvent, [.record e, .list events] => match M.field σ E.agent n%"EventsRecord" with
@@ -38,28 +44,39 @@ def ActsAlike (a : Action) : Prop :=
 
 /-! ## Property Descriptors -/
 
-theorem flag_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (d : Ref) (f : Name) : Act.flag τ (F.addr d) f = Act.flag σ d f := by
+/-- What kind of value each attribute is, when that is known. -/
+theorem knowsAttributes_field {d : Ref} (hk : K.knowsAttributes σ (.record d) = true) :
+    K.hasKind (M.field σ d n%"Writable") = true ∧ K.hasKind (M.field σ d n%"Enumerable") = true ∧ K.hasKind (M.field σ d n%"Configurable") = true := by
+  simpa only [Knowledge.knowsAttributes, List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] using hk
+
+theorem flag_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {d : Ref} {f : Name} (hk : K.hasKind (M.field σ d f) = true) : Act.flag τ (F.addr d) f = Act.flag σ d f := by
   unfold Act.flag
   rw [h.field d f hR]
+  revert hk
   generalize M.field σ d f = v
-  by_value v hF
+  intro hk
+  by_value v hF hk
 
-theorem fieldOr_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (d : Ref) (f : Name) (w : LanguageValue M.toSorts) :
-    Act.fieldOr τ (F.addr d) f (F.lang w) = (Act.fieldOr σ d f w).map F.lang := by
-  unfold Act.fieldOr
+/-- A value of the language that is found in a field, or the one in its place. -/
+theorem fieldOr_some (h : Fills M F R) (hR : R σ τ) {d : Ref} {f : Name} {w x : LanguageValue M.toSorts} (hx : Act.fieldOr σ d f w = some x) :
+    Act.fieldOr τ (F.addr d) f (F.lang w) = some (F.lang x) := by
+  unfold Act.fieldOr at hx ⊢
   rw [h.field d f hR]
-  have hl := F.language? (M.field σ d f)
-  revert hl
-  generalize M.field σ d f = v
-  intro hl
-  cases v <;> first
-    | rfl
-    | exact hl
-    | (rcases hF.cases _ with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] at hl ⊢ <;> exact hl; done)
-    | (rcases F.real_cases _ with e | ⟨_, e⟩ <;> rw [e] at hl ⊢ <;> exact hl)
+  revert hx
+  cases M.field σ d f with
+  | absent => intro hx; cases hx; rfl
+  | sym r =>
+    intro hx
+    have hl := F.language? (v := .sym r) hx
+    obtain ⟨⟨u, hu⟩, e⟩ := F.val_sym_lang r
+    rw [e] at hl ⊢
+    cases u <;> first
+      | (cases hu; done)
+      | exact hl
+  | _ => intro hx; first | (cases hx; done) | exact F.language? hx
 
-theorem fieldOr_undefined (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (d : Ref) (f : Name) :
-    Act.fieldOr τ (F.addr d) f .undefined = (Act.fieldOr σ d f .undefined).map F.lang := fieldOr_eq h hF hR d f .undefined
+theorem fieldOr_undefined (h : Fills M F R) (hR : R σ τ) {d : Ref} {f : Name} {x : LanguageValue M.toSorts} (hx : Act.fieldOr σ d f .undefined = some x) :
+    Act.fieldOr τ (F.addr d) f .undefined = some (F.lang x) := fieldOr_some h hR (w := .undefined) hx
 
 /-- What an attribute says when it is a Boolean, and otherwise what it was. -/
 def orBool (v : Value M) (b : Bool) : Bool :=
@@ -67,7 +84,7 @@ def orBool (v : Value M) (b : Bool) : Bool :=
   | .bool b => b
   | _ => b
 
-theorem orBool_eq (hF : F.Knows K) (v : Value M) (b : Bool) : orBool (F.val v) b = orBool v b := by by_value v hF
+theorem orBool_eq (hF : F.Knows K) {v : Value M} (hk : K.hasKind v = true) (b : Bool) : orBool (F.val v) b = orBool v b := by by_value v hF hk
 
 theorem written_data (σ : M.Store) (d : Ref) (v : LanguageValue M.toSorts) (w e c : Bool) : Act.written σ d (.data v w e c) =
     match (M.field σ d n%"Get").isAbsent && (M.field σ d n%"Set").isAbsent, Act.fieldOr σ d n%"Value" v with
@@ -99,16 +116,20 @@ theorem written_accessor (σ : M.Store) (d : Ref) (g s : LanguageValue M.toSorts
       simp only [Val.isAbsent, Bool.and_self, Option.some.injEq, Property.accessor.injEq, true_and]
       exact ⟨by cases M.field σ d n%"Enumerable" <;> rfl, by cases M.field σ d n%"Configurable" <;> rfl⟩
 
-theorem written_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (d : Ref) (p : Property M.toSorts) :
-    Act.written τ (F.addr d) (F.property p) = (Act.written σ d p).map F.property := by
+theorem written_some (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {d : Ref} (hk : K.knowsAttributes σ (.record d) = true) {p q : Property M.toSorts}
+    (hq : Act.written σ d p = some q) : Act.written τ (F.addr d) (F.property p) = some (F.property q) := by
+  obtain ⟨hw, he, hc⟩ := knowsAttributes_field hk
   cases p with
   | data v w e c =>
-    simp only [Filling.property, written_data, fieldOr_eq h hF hR, h.field d _ hR, orBool_eq hF, F.isAbsent_val]
-    cases (M.field σ d n%"Get").isAbsent && (M.field σ d n%"Set").isAbsent <;> cases Act.fieldOr σ d n%"Value" v <;> rfl
+    simp only [Filling.property, written_data, h.field d _ hR, orBool_eq hF hw, orBool_eq hF he, orBool_eq hF hc, F.isAbsent_val] at hq ⊢
+    split at hq
+    · next ha hv => cases hq; rw [ha, fieldOr_some h hR hv]
+    · cases hq
   | accessor g s e c =>
-    simp only [Filling.property, written_accessor, fieldOr_eq h hF hR, h.field d _ hR, orBool_eq hF, F.isAbsent_val]
-    cases (M.field σ d n%"Value").isAbsent && (M.field σ d n%"Writable").isAbsent <;> cases Act.fieldOr σ d n%"Get" g <;>
-      cases Act.fieldOr σ d n%"Set" s <;> rfl
+    simp only [Filling.property, written_accessor, h.field d _ hR, orBool_eq hF he, orBool_eq hF hc, F.isAbsent_val] at hq ⊢
+    split at hq
+    · next ha hg hs => cases hq; rw [ha, fieldOr_some h hR hg, fieldOr_some h hR hs]
+    · cases hq
 
 /-! ## Lists -/
 
@@ -325,54 +346,62 @@ theorem createDataProperty : ActsAlike (M := M) .createDataProperty := by
   intro F K R h hF E σ τ hR vs cx hk
   act_cases 6
   next k o d =>
-  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.createDataProperty, hF.key? (v := k) hk, fieldOr_undefined h hF hR, flag_eq h hF hR]
+  obtain ⟨hk, ha⟩ := Bool.and_eq_true_iff.1 (show (K.clear k && [.obj o, .record d].all (K.knowsAttributes σ)) = true from hk)
+  obtain ⟨hw, he, hc⟩ := knowsAttributes_field (List.all_eq_true.1 ha (.record d) (.tail _ (.head _)))
+  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.createDataProperty, hF.key? (v := k) hk, flag_eq h hF hR hw, flag_eq h hF hR he, flag_eq h hF hR hc]
   cases k.key? with
   | none => exact .fail
-  | some k => cases Act.fieldOr σ d n%"Value" .undefined with
+  | some k => cases hv : Act.fieldOr σ d n%"Value" .undefined with
     | none => exact .fail
-    | some x => exact .ok (h.setProp o k (.data x _ _ _) hR)
+    | some x => rw [fieldOr_undefined h hR hv]; exact .ok (h.setProp o k (.data x _ _ _) hR)
 
 theorem createAccessorProperty : ActsAlike (M := M) .createAccessorProperty := by
   intro F K R h hF E σ τ hR vs cx hk
   act_cases 6
   next k o d =>
-  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.createAccessorProperty, hF.key? (v := k) hk, fieldOr_undefined h hF hR, flag_eq h hF hR]
+  obtain ⟨hk, ha⟩ := Bool.and_eq_true_iff.1 (show (K.clear k && [.obj o, .record d].all (K.knowsAttributes σ)) = true from hk)
+  obtain ⟨_, he, hc⟩ := knowsAttributes_field (List.all_eq_true.1 ha (.record d) (.tail _ (.head _)))
+  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.createAccessorProperty, hF.key? (v := k) hk, flag_eq h hF hR he, flag_eq h hF hR hc]
   cases k.key? with
   | none => exact .fail
-  | some k => cases Act.fieldOr σ d n%"Get" .undefined with
+  | some k => cases hg : Act.fieldOr σ d n%"Get" .undefined with
     | none => exact .fail
-    | some g => cases Act.fieldOr σ d n%"Set" .undefined with
+    | some g => cases hs : Act.fieldOr σ d n%"Set" .undefined with
       | none => exact .fail
-      | some s => exact .ok (h.setProp o k (.accessor g s _ _) hR)
+      | some s => rw [fieldOr_undefined h hR hg, fieldOr_undefined h hR hs]; exact .ok (h.setProp o k (.accessor g s _ _) hR)
 
 theorem replaceWithAccessor : ActsAlike (M := M) .replaceWithAccessor := by
   intro F K R h hF E σ τ hR vs cx hk
   act_cases 10
   next k o c e d =>
-  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.replaceWithAccessor, hF.key? (v := k) hk, fieldOr_undefined h hF hR]
+  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.replaceWithAccessor, hF.key? (v := k) hk]
   cases k.key? with
   | none => exact .fail
-  | some k => cases Act.fieldOr σ d n%"Get" .undefined with
+  | some k => cases hg : Act.fieldOr σ d n%"Get" .undefined with
     | none => exact .fail
-    | some g => cases Act.fieldOr σ d n%"Set" .undefined with
+    | some g => cases hs : Act.fieldOr σ d n%"Set" .undefined with
       | none => exact .fail
-      | some s => exact .ok (h.setProp o k (.accessor g s e c) hR)
+      | some s => rw [fieldOr_undefined h hR hg, fieldOr_undefined h hR hs]; exact .ok (h.setProp o k (.accessor g s e c) hR)
 
 theorem replaceWithData : ActsAlike (M := M) .replaceWithData := by
   intro F K R h hF E σ τ hR vs cx hk
   act_cases 10
   next k o c e d =>
-  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.replaceWithData, hF.key? (v := k) hk, fieldOr_undefined h hF hR, flag_eq h hF hR]
+  obtain ⟨hk, ha⟩ := Bool.and_eq_true_iff.1 (show (K.clear k && [.obj o, .record d, .bool c, .bool e].all (K.knowsAttributes σ)) = true from hk)
+  obtain ⟨hw, _, _⟩ := knowsAttributes_field (List.all_eq_true.1 ha (.record d) (.tail _ (.head _)))
+  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.replaceWithData, hF.key? (v := k) hk, flag_eq h hF hR hw]
   cases k.key? with
   | none => exact .fail
-  | some k => cases Act.fieldOr σ d n%"Value" .undefined with
+  | some k => cases hv : Act.fieldOr σ d n%"Value" .undefined with
     | none => exact .fail
-    | some x => exact .ok (h.setProp o k (.data x _ e c) hR)
+    | some x => rw [fieldOr_undefined h hR hv]; exact .ok (h.setProp o k (.data x _ e c) hR)
 
 theorem setAttributes : ActsAlike (M := M) .setAttributes := by
   intro F K R h hF E σ τ hR vs cx hk
   act_cases 6
   next k o d =>
+  obtain ⟨hk, ha⟩ := Bool.and_eq_true_iff.1 (show (K.clear k && [.obj o, .record d].all (K.knowsAttributes σ)) = true from hk)
+  have ha := List.all_eq_true.1 ha (.record d) (.tail _ (.head _))
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.setAttributes, hF.key? (v := k) hk]
   cases k.key? with
   | none => exact .fail
@@ -381,10 +410,10 @@ theorem setAttributes : ActsAlike (M := M) .setAttributes := by
     cases M.prop σ o k with
     | none => exact .fail
     | some p =>
-      simp only [Option.map_some, written_eq h hF hR]
-      cases Act.written σ d p with
+      simp only [Option.map_some]
+      cases hq : Act.written σ d p with
       | none => exact .fail
-      | some q => exact .ok (h.setProp o k q hR)
+      | some q => rw [written_some h hF hR ha hq]; exact .ok (h.setProp o k q hR)
 
 theorem removeOwnProperty : ActsAlike (M := M) .removeOwnProperty := by
   intro F K R h hF E σ τ hR vs cx hk
@@ -435,12 +464,12 @@ theorem setBoundValue : ActsAlike (M := M) .setBoundValue := by
   rintro F K R h hF E σ τ hR vs cx -
   act_cases 6
   next env n x =>
-  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.setBoundValue, h.binding env n hR, F.language?]
-  cases x.language? with
+  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.setBoundValue, h.binding env n hR]
+  cases hx : x.language? with
   | none => cases M.binding σ env n with
     | none => exact .fail
     | some b => cases b <;> exact .fail
-  | some x => cases M.binding σ env n with
+  | some x => rw [F.language? hx]; cases M.binding σ env n with
     | none => exact .fail
     | some b => cases b with
       | direct u m s d => exact .ok (h.setBinding env n (.direct x m s d) hR)

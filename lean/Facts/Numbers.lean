@@ -142,8 +142,8 @@ def makesReal : Check M := fun K _ args _ => match args with
 
 namespace Prims
 
-theorem mul : Follows (M := M) Prim.mul := by
-  intro F R h E σ τ hR args hk
+theorem mul : FollowsOperator (M := M) Prim.mul := by
+  intro F R h E σ τ hR args hk ho
   have ha := realArith_alike (F := F) hR RealTerm.mul (fun _ _ => rfl) hk
   peel 12
   all_goals (try simp only [known_cons, Filling.isUnknown, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hk)
@@ -151,15 +151,16 @@ theorem mul : Follows (M := M) Prim.mul := by
   all_goals first
     | exact ha
     | arith_case hR hk
+    | exact withRoom_alike ho _ _ _ (bigOf_alike hR _)
     | (simp only [Prim.mul]; split <;> first | exact ok_same hR (val_scaledTen ..) | exact .fail)
 
-theorem pow : Follows (M := M) Prim.pow := by
-  intro F R h E σ τ hR args hk
+theorem pow : FollowsOperator (M := M) Prim.pow := by
+  intro F R h E σ τ hR args hk ho
   unfold Prim.pow
   split
   · simp only [List.map_cons, List.map_nil, Filling.val]
     split
-    · exact withRoom_alike hR _ _ _ _ (bigPow_alike hR _ _)
+    · exact withRoom_alike ho _ _ _ (bigPow_alike hR _ _)
     · exact .fail
   · simp only [List.map_cons, List.map_nil, Filling.val]
     split

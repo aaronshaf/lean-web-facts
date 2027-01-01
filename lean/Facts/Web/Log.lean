@@ -22,7 +22,7 @@ def Outside.reported (o : Outside) (step : Nat) (kind : Host.ErrorKind) (name me
 
 /-! ## What is read of something that was thrown -/
 
-/-- Whether the value of a property is no unknown, wherever it stands in the prototype chain (`Web.read`). -/
+/-- Whether the value of a property is no unknown, wherever it stands in the prototype chain, and it is known of each [[Prototype]] what kind of value it is (`Web.read`). -/
 def Knowledge.knowsRead (K : Knowledge M.toSorts) (σ : M.Store) (key : Utf16) : (fuel : Nat) → Ref → Bool
   | 0, _ => true
   | fuel + 1, o => match M.prop σ o (.str (M.strLit key)) with
@@ -30,7 +30,7 @@ def Knowledge.knowsRead (K : Knowledge M.toSorts) (σ : M.Store) (key : Utf16) :
     | some (.accessor ..) => true
     | none => match M.field σ o n%"Prototype" with
       | .obj p => K.knowsRead σ key fuel p
-      | _ => true
+      | v => K.hasKind v
 
 /-- Whether nothing that a report says of a thrown object is an unknown (`Web.describeThrown`). -/
 def Knowledge.knowsThrown (K : Knowledge M.toSorts) (σ : M.Store) (o : Ref) : Bool :=
@@ -69,8 +69,8 @@ theorem read_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (key : Utf16) 
         intro hk
         cases v with
         | obj p => exact ih p hk
-        | sym r => rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
-        | real x => by_real
+        | sym r => rcases hF.cases hk with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
+        | real x => by_real (hF.hides (not_hidden hk))
         | _ => rfl
       | some p =>
         rw [hv] at hk
@@ -135,9 +135,9 @@ theorem describeThrown_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {o :
 
 /-! ## The operations -/
 
-/-- `LogAnError` when some values are not known: an object is reported when nothing that the report says of it is an unknown. -/
+/-- `LogAnError` when some values are not known: it must be known whether an object was thrown, and one is reported when nothing that the report says of it is an unknown. -/
 def Knowledge.logAnError (K : Knowledge M.toSorts) (kind : Name) (thrown : Value M) (string : M.Str) : Host.Op M (Web.State M) := fun step σ s =>
-  match (match thrown with | .obj o => K.knowsThrown σ o | _ => true) with
+  match (match thrown with | .obj o => K.knowsThrown σ o | v => K.hasKind v) with
   | true => Web.logAnError kind thrown string step σ s
   | false => .stop (.unsupported n%"#unknown")
 
@@ -172,10 +172,10 @@ theorem logAnError_alike (h : Fills M F R) (hF : F.Knows K)
         rw [describeThrown_eq h hF hR hk]
       | sym r =>
         refine ⟨"", Web.text string, fun kind => ⟨rfl, ?_⟩⟩
-        rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
+        rcases hF.cases hk with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
       | real x =>
         refine ⟨"", Web.text string, fun kind => ⟨rfl, ?_⟩⟩
-        by_real
+        by_real (hF.hides (not_hidden hk))
       | _ => exact ⟨"", Web.text string, fun kind => ⟨rfl, rfl⟩⟩
     obtain ⟨name, message, hv⟩ := hv
     unfold Web.logAnError

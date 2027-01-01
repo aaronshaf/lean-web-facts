@@ -104,11 +104,11 @@ def listLength? (σ : M.Store) : Value M → Option Nat
   | .list l => some (M.length σ l)
   | _ => none
 
-theorem listLength?_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (v : Value M) : listLength? τ (F.val v) = listLength? σ v := by
+theorem listLength?_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {v : Value M} (hk : K.isHidden v = false) : listLength? τ (F.val v) = listLength? σ v := by
   cases v with
   | list l => exact congrArg some (h.length l hR)
-  | sym r => rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
-  | real x => by_real
+  | sym r => by_unknown
+  | real x => by_real (hF.hides hk)
   | _ => rfl
 
 /-- `tooMuch`, by the lengths alone. -/
@@ -142,10 +142,10 @@ theorem tooMuch_of (σ : M.Store) (cx : List Ref) (m : Name) (vs : List (Value M
     | (cases w <;> rfl)
     | (cases v <;> cases w <;> rfl)
 
-/-- What a call is refused for, if for anything, when that is known: for some calls it depends on how many there are already. -/
+/-- What a call is refused for, if for anything, when that is known: for some calls it depends on how many there are already, and on how many arguments there are. -/
 def Knowledge.tooMuch (K : Knowledge M.toSorts) (σ : M.Store) (cx : List Ref) (f : Callee) (vs : List (Value M)) : Option (Option Name) :=
   match f with
-  | .internalMethod _ => match K.clearDepth σ cx with
+  | .internalMethod _ => match K.clearDepth σ cx && !vs.any K.isHidden with
     | true => some (Machine.tooMuch σ cx f vs)
     | false => none
   | _ => some (Machine.tooMuch σ cx f vs)
@@ -162,12 +162,17 @@ theorem tooMuch_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {cx : Li
   simp only [Knowledge.tooMuch] at hw
   split at hw <;> cases hw
   next hd =>
+  obtain ⟨hd, seen⟩ := Bool.and_eq_true_iff.1 hd
+  rw [Bool.not_eq_true'] at seen
   have hd := contextDepth_eq h hF hR hd
+  have length (v : Value M) (hv : v ∈ vs) : listLength? τ (F.val v) = listLength? σ v := listLength?_eq h hF hR (Bool.not_eq_true _ ▸ List.any_eq_false.1 seen v hv)
+  clear seen
   rw [tooMuch_of, tooMuch_of, hd]
   generalize Nat.beq m n%"Call" = a, Nat.beq m n%"Construct" = b, Nat.ble M.limits.callDepth (Act.contextDepth σ cx) = c
   rcases vs with _ | ⟨u, _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩⟩ <;> cases a <;> cases b <;> cases c <;> first
     | rfl
-    | (simp only [List.map_cons, List.map_nil, tooMuchOf, listLength?_eq h hF hR]; done)
+    | (simp only [List.map_cons, List.map_nil, tooMuchOf, length v (.tail _ (.head _))]; done)
+    | (simp only [List.map_cons, List.map_nil, tooMuchOf, length w (.tail _ (.tail _ (.head _)))]; done)
 
 /-- "a newly created" error (§5.2.4.2). -/
 theorem newError_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (c : Name) :
@@ -178,19 +183,35 @@ theorem newError_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (c : Na
 /-- The algorithm and its arguments, the unknowns filled in. -/
 def Filling.target (F : Filling M.toSorts) (t : Target M) : Target M := ⟨t.alg, t.args.map F.val, t.lenient⟩
 
-theorem ruleTarget_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (op : Name) (t : Ref) (args : List (Value M)) (r : Rule) (n : ParseNode) :
+/-- What a call runs (`Machine.resolve`), when it isn't hidden that other steps are in the place of those of the rule for a Parse Node. -/
+def Knowledge.resolve (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) (f : Callee) (vs : List (Value M)) : Except Fault (Target M) :=
+  match Machine.resolve E σ f vs with
+  | .ok t => match f, t.args with
+    | .sdo op, .node tree n :: _ => match Nat.beq op n%"Evaluation" && K.isHidden (M.field σ tree (evaluationOf n)) with
+      | true => .error unknownFault
+      | false => .ok t
+    | _, _ => .ok t
+  | .error why => .error why
+
+theorem ruleTarget_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {op : Name} {t : Ref} {args : List (Value M)} {r : Rule} {n : ParseNode}
+    (hs : ∀ tree n' more, (ruleTarget σ op t args r n).args = .node tree n' :: more → (Nat.beq op n%"Evaluation" && K.isHidden (M.field σ tree (evaluationOf n'))) = false) :
     ruleTarget τ op (F.addr t) (args.map F.val) r n = F.target (ruleTarget σ op t args r n) := by
   have hk : (⟨r.proc, .node (F.addr t) n :: kidArgs (F.addr t) n.kids r.kids ++ args.map F.val, false⟩ : Target M) =
       F.target ⟨r.proc, .node t n :: kidArgs t n.kids r.kids ++ args, false⟩ := by
     simp only [Filling.target, List.map_append, List.map_cons, Filling.val, kidArgs_eq]
-  unfold ruleTarget
+  unfold ruleTarget at hs ⊢
   split
-  · rw [h.field t _ hR]
-    generalize M.field σ t (evaluationOf n) = v
-    cases v with
+  · next ho =>
+    simp only [ho] at hs
+    rw [h.field t _ hR]
+    cases hv : M.field σ t (evaluationOf n) with
     | closure a vs => simp only [Filling.val, F.vals_eq, Filling.target]
-    | sym s => rcases hF.cases s with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> exact hk
-    | real x => rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [e] <;> exact hk
+    | sym s => obtain ⟨⟨w, hw⟩, e⟩ := F.val_sym_lang s; rw [e]; cases w <;> first | (cases hw; done) | exact hk
+    | real x =>
+      rw [hv] at hs
+      have seen := hs t n _ rfl
+      rw [hv, Bool.true_and] at seen
+      rcases hF.real_cases seen with e | ⟨_, e⟩ <;> rw [e] <;> exact hk
     | _ => exact hk
   · exact hk
 
@@ -200,9 +221,22 @@ theorem behaviourArgs_eq (P : Machine.Program) (a : AlgId) (this newTarget : Val
   split <;> rfl
 
 /-- What a call runs, if it is known, is what it runs with any values in the place of the unknowns. -/
-theorem resolve_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {f : Callee} {vs : List (Value M)} {t : Target M} (ht : resolve E σ f vs = .ok t) :
-    resolve (F.env E) τ f (vs.map F.val) = .ok (F.target t) := by
-  unfold resolve at ht
+theorem resolve_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {f : Callee} {vs : List (Value M)} {t : Target M} (ht : K.resolve E σ f vs = .ok t) :
+    Machine.resolve (F.env E) τ f (vs.map F.val) = .ok (F.target t) := by
+  have known : Machine.resolve E σ f vs = .ok t ∧ ∀ op tree n more, f = .sdo op → t.args = .node tree n :: more →
+      (Nat.beq op n%"Evaluation" && K.isHidden (M.field σ tree (evaluationOf n))) = false := by
+    unfold Knowledge.resolve at ht
+    split at ht
+    case h_2 => cases ht
+    next t' ht' =>
+    split at ht
+    · next hv =>
+      split at ht <;> cases ht
+      next seen => exact ⟨ht', fun op tree n more hf ha => by cases hf; rw [hv] at ha; cases ha; exact seen⟩
+    · next hv => cases ht; exact ⟨ht', fun op tree n more hf ha => absurd ha (hv op tree n more hf)⟩
+  clear ht
+  obtain ⟨ht, seen⟩ := known
+  unfold Machine.resolve at ht
   split at ht
   · cases ht; rfl
   · next m r args =>
@@ -219,7 +253,7 @@ theorem resolve_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {f : Cal
     · cases ht
   · next m r args =>
     show (match internalMethodOf (F.env E) τ (F.addr r) m with | .alg a => _ | .closure a caps => _ | _ => _) = _
-    rw [internalMethodOf_eq h hF hR]
+    rw [internalMethodOf_eq h hR]
     split at ht
     · next a ha => cases ht; rw [ha]; rfl
     · next a caps ha =>
@@ -244,7 +278,7 @@ theorem resolve_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {f : Cal
         show (match E.prog.sdos.find? op with | some table => _ | none => _) = _
         rw [hs]
         simp only [hr]
-        exact congrArg Except.ok (ruleTarget_eq h hF hR op t args r n')
+        exact congrArg Except.ok (ruleTarget_eq h hF hR fun tree n more ha => seen op tree n more rfl ha)
       · cases ht
     · cases ht
   · next f this l newTarget =>

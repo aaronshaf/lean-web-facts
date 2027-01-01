@@ -40,6 +40,7 @@ elab "carried_table" : command => do
     let states (what : Lean.Name) : Bool := (known.type.find? (·.isConstOf what)).isSome
     let term ← if states ``StandsFor then `($(mkIdent proof))
       else if states ``CarriesIf then `(CarriesIf.stands $(mkIdent proof))
+      else if states ``FollowsOperator then `(CarriesIf.stands (FollowsOperator.carries $(mkIdent proof)))
       else if states ``Carries then `(CarriesIf.stands (Carries.always $(mkIdent proof)))
       else `(CarriesIf.stands (Carries.always (Follows.carries $(mkIdent proof))))
     arms := arms.push (← `(Lean.Parser.Term.matchAltExpr| | $(mkIdent c) => ⟨_, $term⟩))
@@ -123,6 +124,30 @@ theorem carried_nothing (p : Notation.Prim) (hp : p ≠ .garbage) (args : List (
   case nativeFunctionSource =>
     refine itself_nothing ?_
     unfold hasClearName
-    split <;> first | exact clear_none _ | rfl
+    split <;> first | (rw [clear_none, isHidden_none]; rfl) | rfl
+  case add => exact itself_nothing (by rw [knowsOperator, isHidden_none]; rfl)
+  case sub => exact itself_nothing (by rw [knowsOperator, isHidden_none]; rfl)
+  case mul => exact itself_nothing (by rw [knowsOperator, isHidden_none]; rfl)
+  case pow => exact itself_nothing (by rw [knowsOperator, isHidden_none]; rfl)
+  case executionContexts => exact itself_nothing (List.all_eq_true.2 fun _ _ => hasKind_none _)
+  case topScriptContext =>
+    refine itself_nothing ?_
+    unfold knowsScripts
+    generalize E.context = cs
+    induction cs with
+    | nil => rfl
+    | cons c cs ih => unfold Knowledge.knowsScript; split <;> first | exact ih | exact hasKind_none _
+  case anyEmptyCell =>
+    refine itself_nothing ?_
+    unfold knowsCells
+    split
+    · exact List.all_eq_true.2 fun _ _ => by split <;> rw [isHidden_none] <;> rfl
+    · rfl
+  case entries =>
+    refine itself_nothing ?_
+    unfold hasFields
+    split
+    · rw [Knowledge.knowsAsked, isHidden_none]; rfl
+    · rfl
 
 end Facts

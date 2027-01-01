@@ -28,30 +28,17 @@ theorem Filling.Knows.key? (hF : F.Knows K) {v : Value M} (h : K.clear v = true)
     | (rw [hF.sym (hF.clear_sym h)]; rfl)
     | (rw [hF.real (hF.clear_real h)]; rfl)
 
-theorem Filling.Knows.visit (hF : F.Knows K) {v : Value M} {o : Option (Value M × Value M)} (h : v.visit = some o) :
+theorem visit_eq {v : Value M} {o : Option (Value M × Value M)} (h : v.visit = some o) :
     (F.val v).visit = some (o.map fun p => (F.val p.1, F.val p.2)) := by
   cases v with
   | rest vs => cases vs <;> cases h <;> rfl
   | interval a n d => cases n <;> cases h <;> rfl
   | _ => cases h
 
-theorem Filling.language? {S : Sorts} (F : Filling S) (v : Val S) : (F.val v).language? = v.language?.map F.lang := by
-  cases h : v.language? with
-  | some w =>
-    obtain rfl := Val.language?_eq_some.1 h
-    exact Val.language?_eq_some.2 rfl
-  | none =>
-    have hv : v.isLanguageValue = false := by
-      unfold Val.language? at h
-      split at h
-      · cases h
-      · assumption
-    cases h' : (F.val v).language? with
-    | none => rfl
-    | some w =>
-      have := w.isLanguageValue
-      rw [Val.language?_eq_some.1 h', F.isLanguageValue_eq, hv] at this
-      cases this
+/-- A value of the language stays one. What is none can be a mark that stands for one. -/
+theorem Filling.language? {S : Sorts} (F : Filling S) {v : Val S} {w : LanguageValue S} (h : v.language? = some w) : (F.val v).language? = some (F.lang w) := by
+  obtain rfl := Val.language?_eq_some.1 h
+  exact Val.language?_eq_some.2 rfl
 
 variable {R : M.Store → M.Store → Prop} {σ τ : M.Store}
 
@@ -180,7 +167,7 @@ theorem Shape.differs_val (hF : F.Knows K) {s : Shape} {w : Value M} (h : K.diff
   simp only [Knowledge.differ, Bool.and_eq_true] at h
   obtain ⟨hc, hd⟩ := h
   cases w <;> first
-    | (rw [hF.sym (hF.clear_sym hc)]; cases s <;> rfl)
+    | (rw [hF.sym (hF.clear_sym hc)]; cases s <;> first | rfl | exact hd)
     | (rw [hF.real (hF.clear_real hc)]; exact hd)
     | (cases s <;> first | rfl | (cases hd; done))
 
@@ -277,6 +264,12 @@ def CarriesIf (check : Check M) (p : Env M → List (Value M) → M.Store → Re
 /-- Where nothing else matters, nothing else is checked. -/
 theorem Carries.always {p : Env M → List (Value M) → M.Store → Res M (Value M)} (h : Carries p) : CarriesIf (fun _ _ _ _ => true) p :=
   fun hs hF _ _ _ hR args hc _ => h hs hF hR args hc
+
+/-- Whether the operator of the expression that is being evaluated is known. -/
+def knowsOperator : Check M := fun K E _ _ => !K.isHidden (operatorOf E)
+
+theorem FollowsOperator.carries {p : Env M → List (Value M) → M.Store → Res M (Value M)} (h : FollowsOperator p) : CarriesIf knowsOperator p :=
+  fun hs hF _ _ _ hR args hc ho => h hs hR args (hF.of_clears hc) (hF.hides (by simpa only [knowsOperator, Bool.not_eq_true'] using ho))
 
 /-- What a run with unknowns does in the place of a primitive. -/
 abbrev Stand (M : Model) : Type := Knowledge M.toSorts → Env M → List (Value M) → M.Store → Res M (Value M)

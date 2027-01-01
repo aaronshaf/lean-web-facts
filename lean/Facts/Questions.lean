@@ -26,16 +26,18 @@ def isNotANumber : Value M → Bool
 
 /-- The same of a value that can be unknown, when that is known. -/
 def Knowledge.isNaN (K : Knowledge M.toSorts) (v : Value M) : Told M.toSorts Bool :=
-  match v with
-  | .sym r => match K.shape r with
+  match K.hasKind v, v with
+  | false, _ => .error none
+  | true, .sym r => match K.shape r with
     | some .number => K.answer .isNaN [v]
     | _ => .ok false
-  | v => .ok (isNotANumber v)
+  | true, v => .ok (isNotANumber v)
 
 theorem isNaN_sound (hF : F.Knows K) {v : Value M} {b : Bool} (h : K.isNaN v = .ok b) : isNotANumber (F.val v) = b := by
   unfold Knowledge.isNaN at h
   split at h
-  · next r =>
+  · cases h
+  · next r hk =>
     split at h
     · next hr =>
       have hv := hF.val_has (v := .sym r) hr
@@ -52,6 +54,8 @@ theorem isNaN_sound (hF : F.Knows K) {v : Value M} {b : Bool} (h : K.isNaN v = .
       | none => rw [hF.sym hs]; rfl
       | some s =>
         have hv := hF.val_has (v := .sym r) hs
+        have hk : (match K.shape r with | some s => s.hasKind | none => true) = true := hk
+        rw [hs] at hk
         revert hv
         generalize F.val (.sym r) = v
         intro hv
@@ -63,13 +67,14 @@ theorem isNaN_sound (hF : F.Knows K) {v : Value M} {b : Bool} (h : K.isNaN v = .
           intro h
           rw [(M.laws.numIs_iff _ _).1 h, M.laws.numView_nan] at hx
           cases hx
+        | any | hidden => cases hk
         | _ => rfl
-  · next hv =>
+  · next v _ _ hv hk =>
     cases h
     cases v <;> first
       | rfl
       | exact absurd rfl (hv _)
-      | by_real
+      | by_real (hF.hides (not_hidden hk))
 
 /-! ## The comparisons of §7.2 -/
 

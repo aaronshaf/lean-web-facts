@@ -125,6 +125,11 @@ theorem sortRecords_sound (h : Fills M F R) (hR : R σ τ) (f : Name) : ∀ {vs 
 
 /-! ## Entries -/
 
+/-- Whether it is known if the implementation has the fields of a Record. -/
+def hasFields : Check M := fun K _ args σ => match args with
+  | [.record r] => K.knowsAsked σ r
+  | _ => true
+
 theorem pairs_alike (h : Fills M F R) : ∀ (fs : List (Name × Value M)) {σ τ : M.Store}, R σ τ →
     (Prim.pairs (F.fields fs) τ).1 = (Prim.pairs fs σ).1.map F.val ∧ R (Prim.pairs fs σ).2 (Prim.pairs (F.fields fs) τ).2
   | [], _, _, hR => ⟨rfl, hR⟩
@@ -189,12 +194,13 @@ theorem sortedBy : Follows (M := M) Prim.sortedBy := by
       exact newList_alike h hR vs
   · exact .fail
 
-theorem entries : Carries (M := M) Prim.entries := by
-  intro F K R h hF E σ τ hR args hc
+/-- "the entries of" a Record, when it has all of its fields itself, or it is known that it hasn't. -/
+theorem entries : CarriesIf (M := M) hasFields Prim.entries := by
+  intro F K R h hF E σ τ hR args hc hs
   unfold Prim.entries
   split
   · next r =>
-    simp only [List.map_cons, List.map_nil, Filling.val, allFieldsOf_eq h hF hR]
+    simp only [List.map_cons, List.map_nil, Filling.val, allFieldsOf_eq h hF hR hs]
     cases Prim.allFieldsOf σ r with
     | error why => exact .fail
     | ok fs =>

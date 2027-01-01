@@ -36,23 +36,17 @@ theorem extended_alike (h : Fills M F R) (hR : R σ τ) (r : Ref) (vs : List (Va
   rw [hr]
   exact .ok (h.extend _ r vs hs)
 
-/-- The slots of a new object are named by the specification, so an unknown is none of the names. -/
-theorem slots_eq : ∀ vs : List (Value M), Prim.slots (vs.map F.val) = (Prim.slots vs).map F.fields
-  | [] => rfl
+/-- The slots of a new object are named by the specification: none of the names is an unknown. -/
+theorem slots_or : ∀ vs : List (Value M), Prim.slots (vs.map F.val) = (Prim.slots vs).map F.fields ∨ Prim.slots vs = none
+  | [] => .inl rfl
   | v :: vs => by
-    have ih := slots_eq vs
     cases v with
     | enum f =>
-      simp only [List.map_cons, Filling.val, Prim.slots, ih]
-      cases Prim.slots vs <;> rfl
-    | sym r =>
-      obtain ⟨⟨w, hw⟩, e⟩ := F.val_sym_lang r
-      rw [List.map_cons, e]
-      cases w <;> first
-        | (cases hw; done)
-        | rfl
-    | real x => rw [List.map_cons]; by_real
-    | _ => rfl
+      simp only [List.map_cons, Filling.val, Prim.slots]
+      rcases slots_or vs with ih | ih <;> rw [ih]
+      · exact .inl (by cases Prim.slots vs <;> rfl)
+      · exact .inr rfl
+    | _ => exact .inr rfl
 
 namespace Prims
 
@@ -104,10 +98,12 @@ theorem newObject : Follows (M := M) Prim.newObject := by
         (match Prim.slots (M.elems τ (F.addr r)) with
           | some fs => (match M.alloc τ n%"Object" fs with | (o, τ) => .ok (.obj o) τ)
           | none => Prim.badArgs τ)
-      rw [h.elems r hR, slots_eq]
-      cases Prim.slots (M.elems σ r) with
-      | none => exact .fail
-      | some fs => exact alloc_alike h hR _ fs .obj fun _ => rfl
+      rw [h.elems r hR]
+      rcases slots_or (F := F) (M.elems σ r) with e | e <;> rw [e]
+      · cases Prim.slots (M.elems σ r) with
+        | none => exact .fail
+        | some fs => exact alloc_alike h hR _ fs .obj fun _ => rfl
+      · exact .fail
     | sym r => rw [List.map_cons, F.val_known hk.head]; exact .fail
     | _ => exact .fail
   · cases v with
@@ -123,8 +119,8 @@ theorem currentRealm : Follows (M := M) Prim.currentRealm := by
     | cons c cs => exact fieldOf_alike h hR c _
   · cases cx <;> exact .fail
 
-theorem add : Follows (M := M) Prim.add := by
-  intro F R h E σ τ hR args hk
+theorem add : FollowsOperator (M := M) Prim.add := by
+  intro F R h E σ τ hR args hk ho
   have ha := realArith_alike (F := F) hR RealTerm.add (fun _ _ => rfl) hk
   peel 12
   all_goals (try simp only [known_cons, Filling.isUnknown, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hk)
@@ -132,10 +128,11 @@ theorem add : Follows (M := M) Prim.add := by
   all_goals first
     | exact ha
     | arith_case hR hk
+    | exact withRoom_alike ho _ _ _ (bigOf_alike hR _)
     | (simp only [Prim.add]; split <;> first | exact addDecimal_alike hR _ _ _ | exact .fail)
 
-theorem sub : Follows (M := M) Prim.sub := by
-  intro F R h E σ τ hR args hk
+theorem sub : FollowsOperator (M := M) Prim.sub := by
+  intro F R h E σ τ hR args hk ho
   have ha := realArith_alike (F := F) hR RealTerm.sub (fun _ _ => rfl) hk
   peel 12
   all_goals (try simp only [known_cons, Filling.isUnknown, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hk)
@@ -143,6 +140,7 @@ theorem sub : Follows (M := M) Prim.sub := by
   all_goals first
     | exact ha
     | arith_case hR hk
+    | exact withRoom_alike ho _ _ _ (bigOf_alike hR _)
     | (simp only [Prim.sub]; split <;> first | exact .ok hR | exact .fail)
 
 end Prims

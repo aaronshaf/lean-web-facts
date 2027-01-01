@@ -13,14 +13,30 @@ open Ecma Ecma.Machine
 
 variable {M : Model} {F : Filling M.toSorts} {K : Knowledge M.toSorts} {R : M.Store → M.Store → Prop} {σ τ : M.Store} {E : Env M}
 
-theorem isStrictEval_eq (hF : F.Knows K) (P : Machine.Program) : ∀ fs : List (Frame M.toSorts), isStrictEval P (fs.map F.frame) = isStrictEval P fs
-  | [] => rfl
-  | f :: _ => says_eq hF P _ _ _ f
+/-- Whether it is known if the text that is parsed is contained in strict mode code: a direct eval says so. -/
+def Knowledge.knowsStrict (K : Knowledge M.toSorts) (E : Env M) : Bool :=
+  match E.callers with
+  | f :: _ => K.knowsSays E.prog n%"PerformEval" n%"strictCaller" f
+  | [] => true
 
-theorem parseText_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (s : M.Str) (goal : Name) :
+theorem isStrictEval_eq (hF : F.Knows K) (hk : K.knowsStrict E = true) : isStrictEval E.prog (E.callers.map F.frame) = isStrictEval E.prog E.callers := by
+  unfold Knowledge.knowsStrict at hk
+  revert hk
+  cases E.callers with
+  | nil => exact fun _ => rfl
+  | cons f fs => exact fun hk => says_eq hF none hk
+
+/-- `parseValues`, when that is known. -/
+def Knowledge.parseValues (K : Knowledge M.toSorts) (E : Env M) : Res M (List (Value M)) → Res M (Value M)
+  | .ok vs σ => match K.knowsStrict E with
+    | true => Machine.parseValues E (.ok vs σ)
+    | false => .fail unknownFault σ
+  | .fail why σ => .fail why σ
+
+theorem parseText_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (hk : K.knowsStrict E = true) (s : M.Str) (goal : Name) :
     Alike F R F.val (parseText E s goal σ) (parseText (F.env E) s goal τ) := by
   unfold parseText
-  rw [show (F.env E).prog = E.prog from rfl, show (F.env E).callers = E.callers.map F.frame from rfl, isStrictEval_eq hF]
+  rw [show (F.env E).prog = E.prog from rfl, show (F.env E).callers = E.callers.map F.frame from rfl, isStrictEval_eq hF hk]
   generalize E.prog.parser.parse (Prim.goalOf goal).1 (Prim.goalOf goal).2 (isStrictEval E.prog E.callers) (M.strUnits s) = r
   cases r with
   | ok root =>
@@ -38,10 +54,15 @@ theorem parseText_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (s : M
     | _ => exact .fail
 
 theorem parseValues_alike (h : Fills M F R) (hF : F.Knows K) {x y : Res M (List (Value M))} (hx : Alike F R (List.map F.val) x y) :
-    Alike F R F.val (parseValues E x) (parseValues (F.env E) y) := by
+    Alike F R F.val (K.parseValues E x) (parseValues (F.env E) y) := by
   cases hx with
   | fail => exact .fail
   | @ok vs σ τ hR =>
+    show Alike F R F.val (match K.knowsStrict E with | true => Machine.parseValues E (.ok vs σ) | false => .fail unknownFault σ) _
+    cases hk : K.knowsStrict E with
+    | false => exact .fail
+    | true =>
+    show Alike F R F.val (Machine.parseValues E (.ok vs σ)) _
     rcases vs with _ | ⟨v, _ | ⟨g, _ | ⟨w, ws⟩⟩⟩
     · exact .fail
     · cases v <;> exact .fail
@@ -66,10 +87,10 @@ theorem parseValues_alike (h : Fills M F R) (hF : F.Knows K) {x y : Res M (List 
         | some cs =>
           simp only [hv cs hc]
           split
-          · exact parseText_alike h hF hR _ goal
+          · exact parseText_alike h hF hR hk _ goal
           · exact .fail
       cases v <;> first
-        | exact parseText_alike h hF hR _ goal
+        | exact parseText_alike h hF hR hk _ goal
         | exact made fun _ => codePointsVal_sound h hR
         | exact .fail
     · cases v <;> first

@@ -72,7 +72,7 @@ theorem Filling.Knows.assume (hF : F.Knows K) (hK : K.Closed) {op : Op} {args : 
     split at h
     · next e => cases h; exact .inl ⟨e.1, e.2, rfl⟩
     · exact .inr h
-  refine ⟨⟨hF.known, hF.has, fun o vs v w hm hw => ?_, hF.math⟩, fun o vs v hm => ?_⟩
+  refine ⟨⟨hF.known, hF.has, fun o vs v w hm hw => ?_, hF.marks⟩, fun o vs v hm => ?_⟩
   · rcases cases_ hm with ⟨rfl, rfl, rfl⟩ | hm
     · rw [hv] at hw; cases hw; rfl
     · exact hF.made o vs v w hm hw
@@ -162,9 +162,9 @@ theorem Cases.goTo_sound : ∀ {c : Cases M.toSorts α} {F : Filling M.toSorts} 
 
 /-- Two fillings that say the same of the unknowns lead to the same leaf, and say the same of the terms on the way, of the marks, too. -/
 theorem Cases.goTo_alike : ∀ {c : Cases M.toSorts α} {F G : Filling M.toSorts} {K : Knowledge M.toSorts}, F.Knows K → K.Closed → c.check test K = true → F.unknown = G.unknown →
-    (∀ r, (K.math r).isKnown = true → F.math r = G.math r) →
+    (∀ r, (K.marks r).isKnown = true → F.marks r = G.marks r) →
       (c.goTo F K).leaf = (c.goTo G K).leaf ∧ (c.goTo F K).known = (c.goTo G K).known ∧ (c.goTo F K).filling.unknown = (c.goTo G K).filling.unknown ∧
-        ∀ r, ((c.goTo F K).known.math r).isKnown = true → (c.goTo F K).filling.math r = (c.goTo G K).filling.math r
+        ∀ r, ((c.goTo F K).known.marks r).isKnown = true → (c.goTo F K).filling.marks r = (c.goTo G K).filling.marks r
   | .leaf _, _, _, _, _, _, _, hu, hm => ⟨rfl, rfl, hu, hm⟩
   | .term t rest, F, G, K, hF, hK, h, hu, hm => by
     simp only [Cases.check, Bool.and_eq_true] at h
@@ -182,7 +182,7 @@ theorem Cases.goTo_alike : ∀ {c : Cases M.toSorts α} {F G : Filling M.toSorts
 
 /-- The same for what stands for values of the language. -/
 theorem Cases.goTo_same {c : Cases M.toSorts α} {F G : Filling M.toSorts} {K : Knowledge M.toSorts} (hF : F.Knows K) (hK : K.Closed) (h : c.check test K = true)
-    (hu : F.unknown = G.unknown) (hm : ∀ r, (K.math r).isKnown = true → F.math r = G.math r := by exact fun _ h => Bool.noConfusion h) :
+    (hu : F.unknown = G.unknown) (hm : ∀ r, (K.marks r).isKnown = true → F.marks r = G.marks r := by exact fun _ h => Bool.noConfusion h) :
     (c.goTo F K).leaf = (c.goTo G K).leaf ∧ (c.goTo F K).known = (c.goTo G K).known ∧ (c.goTo F K).filling.unknown = (c.goTo G K).filling.unknown :=
   have same := Cases.goTo_alike hF hK h hu hm
   ⟨same.1, same.2.1, same.2.2.1⟩
@@ -209,14 +209,14 @@ theorem Cases.goTo_unknown : ∀ (c : Cases M.toSorts α) (F : Filling M.toSorts
     · exact Cases.goTo_unknown no F _ fun t ht => h t (List.mem_append_right _ ht)
 
 /-- And what the marks of the terms are. -/
-theorem Cases.goTo_math : ∀ (c : Cases M.toSorts α) (F : Filling M.toSorts) (K : Knowledge M.toSorts) {r : Nat}, (∀ t ∈ c.terms, r ≠ t.ref) → (c.goTo F K).filling.math r = F.math r
+theorem Cases.goTo_marks : ∀ (c : Cases M.toSorts α) (F : Filling M.toSorts) (K : Knowledge M.toSorts) {r : Nat}, (∀ t ∈ c.terms, r ≠ t.ref) → (c.goTo F K).filling.marks r = F.marks r
   | .leaf _, _, _, _, _ => rfl
-  | .term t rest, F, K, r, h => (Cases.goTo_math rest (F.also t) (K.also t) fun t ht => h t (List.mem_cons_of_mem _ ht)).trans (ite_eq_right fun c => h t List.mem_cons_self c.1)
+  | .term t rest, F, K, r, h => (Cases.goTo_marks rest (F.also t) (K.also t) fun t ht => h t (List.mem_cons_of_mem _ ht)).trans (ite_eq_right fun c => h t List.mem_cons_self c.1)
   | .ask op args yes no, F, K, r, h => by
     unfold Cases.goTo
     split
-    · exact Cases.goTo_math yes F _ fun t ht => h t (List.mem_append_left _ ht)
-    · exact Cases.goTo_math no F _ fun t ht => h t (List.mem_append_right _ ht)
+    · exact Cases.goTo_marks yes F _ fun t ht => h t (List.mem_append_left _ ht)
+    · exact Cases.goTo_marks no F _ fun t ht => h t (List.mem_append_right _ ht)
 
 end
 

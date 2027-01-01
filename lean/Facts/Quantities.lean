@@ -28,7 +28,7 @@ theorem isInteger_sound (hF : F.Knows K) {v : Value M} (h : K.isInteger v = true
   · exact ⟨_, rfl⟩
   · obtain ⟨⟨l, m⟩, hl⟩ := Option.isSome_iff_exists.1 h
     obtain ⟨n, hn, _⟩ := limits_sound hF hl
-    exact ⟨n, real_integer hn⟩
+    exact ⟨n, real_integer (limits_seen hF hl) hn⟩
   · cases h
 
 /-- Whether a value is a known mathematical value, or an unknown integer. -/
@@ -46,14 +46,14 @@ theorem isQuantity_sound (hF : F.Knows K) {v : Value M} (h : K.isQuantity v = tr
 theorem place_math (hF : F.Knows K) {v : Value M} {n : Int} (hv : F.val v = .math (.int n)) :
     match K.place v with | (none, k) => n = k | (some b, k) => F.val b = .math (.int (n - k)) := by
   have at_ := place_sound hF (v := v) (n := n) (by rw [hv]; rfl)
-  have which : ∀ b k, K.place v = (some b, k) → (b = v ∧ k = 0) ∨ ∃ x, b = .real x := by
+  have which : ∀ b k, K.place v = (some b, k) → (b = v ∧ k = 0) ∨ ∃ x l, b = .real x ∧ K.limits (.real x) = some l := by
     intro b k h
     unfold Knowledge.place at h
     split at h
     · cases h
     · split at h
       · split at h
-        · cases h; exact .inr ⟨_, rfl⟩
+        · next hl => cases h; exact .inr ⟨_, _, rfl, hl⟩
         · cases h; exact .inl ⟨rfl, rfl⟩
       · cases h; exact .inl ⟨rfl, rfl⟩
   revert at_ which
@@ -63,9 +63,9 @@ theorem place_math (hF : F.Knows K) {v : Value M} {n : Int} (hv : F.val v = .mat
   cases b with
   | none => exact at_
   | some b =>
-    rcases which b k rfl with ⟨rfl, rfl⟩ | ⟨x, rfl⟩
+    rcases which b k rfl with ⟨rfl, rfl⟩ | ⟨x, l, rfl, hl⟩
     · show F.val b = _; rw [Int.sub_zero]; exact hv
-    · exact real_integer at_
+    · exact real_integer (limits_seen hF hl) at_
 
 /-! ## Sums -/
 
@@ -287,11 +287,11 @@ theorem asMath_sound (hF : F.Knows K) {v w : Value M} {y : M.Number} (hv : F.val
       · next he =>
         cases h
         obtain ⟨k, hk, hb⟩ := limits_sound hF hl
-        have := hF.madeOf hm (by rw [List.map_cons, List.map_nil, real_integer hk]; rfl)
+        have := hF.madeOf hm (by rw [List.map_cons, List.map_nil, real_integer (limits_seen hF hl) hk]; rfl)
         rw [hv] at this; cases this
         rw [show integerOf (.num (M.numOf (.int k)) : Value M) = some k from integerOf_num (areExact_sound he hb)] at hn
         cases hn
-        exact real_integer hk
+        exact real_integer (limits_seen hF hl) hk
       · exact made h
     · exact made h
   · exact made h

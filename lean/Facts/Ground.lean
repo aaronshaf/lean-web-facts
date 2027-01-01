@@ -18,7 +18,7 @@ open Ecma Ecma.Machine
 /-- Of whatever something is known with `K`, something is known with `K'`, too. -/
 structure Knowledge.Less {S : Sorts} (K K' : Knowledge S) : Prop where
   shape : ∀ r, (K.shape r).isSome = true → (K'.shape r).isSome = true
-  math : ∀ r, (K.math r).isKnown = true → (K'.math r).isKnown = true
+  marks : ∀ r, (K.marks r).isKnown = true → (K'.marks r).isKnown = true
 
 theorem Knowledge.Less.refl {S : Sorts} (K : Knowledge S) : K.Less K := ⟨fun _ h => h, fun _ h => h⟩
 
@@ -37,7 +37,7 @@ theorem Knowledge.within_mono : ∀ {v : Val S}, K.within n v = true → K'.with
     simp only [Knowledge.within] at h ⊢
     split at h
     · simp only [Bool.or_eq_true, Nat.blt_eq] at h ⊢
-      exact h.imp (hK.math _) fun h => Nat.lt_of_lt_of_le h hn
+      exact h.imp (hK.marks _) fun h => Nat.lt_of_lt_of_le h hn
     · rfl
   | .obj r, h | .list r, h | .record r, h | .node r _, h => by
     simp only [Knowledge.within, Nat.blt_eq] at h ⊢
@@ -101,7 +101,7 @@ theorem same_val : ∀ v : Val S, same.val v = v
   | .completion _ v w => by simp only [val, same_val v, same_val w]
   | .closure _ vs | .rest vs => by simp only [val, same_vals vs]
   | .prop _ k => by simp only [val, same_val k]; rfl
-  | .real x => val_real _ (by unfold mathOf; cases marked x <;> rfl)
+  | .real x => val_real _ (by unfold behind; cases marked x <;> rfl)
   | .undefined | .null | .bool _ | .str _ | .num _ | .big _ | .math _ | .enum _ | .alg _ | .text _ | .charSet _ | .interval _ _ _ | .absent => rfl
 theorem same_vals : ∀ vs : List (Val S), same.vals vs = vs
   | [] => rfl
@@ -289,7 +289,7 @@ theorem fits_sound {P : G.Place} {t : Table} {b τ : Store} {u : Ref → Option 
     rw [hs, Nat.add_assoc, P.addr_own, e]; omega
   have same : Agree (Knowledge.nothing (S := sorts)) G.store.size P.filling (P.fill t τ.size h u) := by
     have at_ (r : Nat) (hr : r < G.store.size) : P.filling.addr r = (P.fill t τ.size h u).addr r := (P.addr_ground t τ.size hr).symm
-    refine ⟨at_, fun r hr => ?_, fun r _ => P.pure.math r⟩
+    refine ⟨at_, fun r hr => ?_, fun r _ => P.pure.marks r⟩
     have hr : r < G.store.size := hr.resolve_left Bool.noConfusion
     rw [P.filling.val_sym (P.pure.unknown r), (P.fill t τ.size h u).val_sym (r := r) (hu r hr), at_ r hr]
   refine ⟨next, fun (r : Nat) => ?_⟩

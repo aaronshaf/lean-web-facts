@@ -100,7 +100,7 @@ def countsByValue (p : Notation.Prim) (vs : List (Value M)) : Bool := isOfMathem
 
 /-- A primitive of evaluated arguments, by value. What an unknown counts for depends on which one it is. -/
 def Knowledge.runPrimByValue (K : Knowledge M.toSorts) (p : Notation.Prim) (E : Env M) : Res M (List (Value M)) → Res M (Value M)
-  | .ok vs σ => match K.clears vs || !countsByValue p vs with
+  | .ok vs σ => match !countsByValue p vs || K.clears vs with
     | true => K.runPrim p E (.ok (operands p vs) σ)
     | false => .fail unknownFault σ
   | .fail why σ => .fail why σ
@@ -152,7 +152,7 @@ def Knowledge.eval (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) : Exp �
   | .asCompletion e, σ => toCompletion (K.eval E L e σ)
   | .same how a b, σ => K.compareTwo how (andThen (fun σ => andThen (.ok []) (K.eval E L b σ)) (K.eval E L a σ))
   | .byValue p es, σ => K.runPrimByValue p E (K.evalArgs E L es σ)
-  | .parse e g, σ => parseValues E (andThen (fun σ => andThen (.ok []) (K.eval E L g σ)) (K.eval E L e σ))
+  | .parse e g, σ => K.parseValues E (andThen (fun σ => andThen (.ok []) (K.eval E L g σ)) (K.eval E L e σ))
   | .earlyErrors e, σ => earlyErrorsOf E.prog (K.eval E L e σ)
 /-- The values of expressions, from left to right. -/
 def Knowledge.evalAll (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) : List Exp → M.Store → Res M (List (Value M))
@@ -223,12 +223,32 @@ def Knowledge.compareOrder (K : Knowledge M.toSorts) (op : Compare) (vs : List (
   | .error _, [v, w] => orRefuse (K.inThisOrder op v w).toOption
   | .error _, _ => .error unknownFault
 
-/-- The same by value. Two Numbers or two mathematical values are compared as elsewhere. -/
+/-- The same by value. Two Numbers or two mathematical values are compared as elsewhere. Whether a Number is compared with something by its value depends on what that is. -/
 def Knowledge.compareOrderByValue (K : Knowledge M.toSorts) (op : Compare) (vs : List (Value M)) (σ : M.Store) : Except Fault Bool :=
   match Machine.compareTwoByValue op vs σ, vs with
-  | .ok b, _ => .ok b
+  | .ok b, vs => match vs.any K.isHidden with
+    | false => .ok b
+    | true => .error unknownFault
   | .error _, [v, w] => orRefuse (K.inThisOrder op v w).toOption
   | .error _, _ => .error unknownFault
+
+/-- Whether a Record or an object has a field, when it is known if the implementation has it. -/
+def Knowledge.hasFieldOf (K : Knowledge M.toSorts) (f : Name) (v : Value M) (σ : M.Store) : Except Fault Bool :=
+  match v with
+  | .record r | .obj r => match K.knowsAsked σ r with
+    | true => Machine.hasFieldOf f v σ
+    | false => .error unknownFault
+  | v => Machine.hasFieldOf f v σ
+
+/-- Whether something is an object that has an internal method, when it is known if it is an object. -/
+def Knowledge.hasMethod (K : Knowledge M.toSorts) (E : Env M) (m : Name) (v : Value M) (σ : M.Store) : Except Fault Bool :=
+  orRefuse (when (K.hasKind v) (hasInternalMethod E σ m v))
+
+/-- Whether a Parse Node matches one of some alternatives, when nothing else is hidden there. -/
+def Knowledge.isOneOfAlts (K : Knowledge M.toSorts) (alts : List AltPattern) (v : Value M) (σ : M.Store) : Except Fault Bool :=
+  match K.isHidden v with
+  | false => Machine.isOneOfAlts alts v σ
+  | true => .error unknownFault
 
 /-- Whether a value is of a type, when that is known. Whether an unknown Number is an integral one is a question. -/
 def Knowledge.isOf (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) (t : Ty) (v : Value M) : Told M.toSorts Bool :=
@@ -250,11 +270,11 @@ def Knowledge.test (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) : Test �
   | .or cs, σ => K.testAny E L cs σ
   | .implies c d, σ => ifFalse (fun σ => .ok true σ) (ifTrue (K.test E L d) (K.test E L c σ))
   | .isPresent e, σ => aboutAll onePresent (K.evalArgs E L [e] σ)
-  | .hasField e f, σ => about (hasFieldOf f) (K.eval E L e σ)
+  | .hasField e f, σ => about (K.hasFieldOf f) (K.eval E L e σ)
   | .hasSlot e f, σ => about (hasSlotOf f) (K.eval E L e σ)
-  | .hasInternalMethod e m, σ => about (fun v σ => .ok (hasInternalMethod E σ m v)) (K.eval E L e σ)
+  | .hasInternalMethod e m, σ => about (K.hasMethod E m) (K.eval E L e σ)
   | .contains xs x, σ => aboutAll K.listHas (K.evalAll E L [xs, x] σ)
-  | .isInstanceOf e alts, σ => about (isOneOfAlts alts) (K.eval E L e σ)
+  | .isInstanceOf e alts, σ => about (K.isOneOfAlts alts) (K.eval E L e σ)
   | .pred p es, σ => aboutAll (fun vs σ => K.asks E σ p vs) (K.evalAll E L es σ)
   | .isByValue a bs, σ => aboutAll K.firstIsAmongByValue (K.evalAll E L (a :: bs) σ)
   | .isAByValue e t, σ => about (fun v σ => orRefuse (K.isAIn true E σ t v)) (K.eval E L e σ)
@@ -285,11 +305,9 @@ theorem readLocal_alike (hR : R σ τ) (v : Value M) : Alike F R F.val (readLoca
   · subst h; exact .fail
   · rw [readLocal_there h, readLocal_there fun e => h ((F.val_absent_iff v).1 e)]; exact .ok hR
 
-theorem readLiteral_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (l : Lit) :
-    Alike F R F.val (readLiteral (Prim.literal E σ l) σ) (readLiteral (Prim.literal (F.env E) τ l) τ) := by
-  rw [literal_eq h hF hR]
-  cases Prim.literal E σ l with
-  | ok v => exact .ok hR
+theorem readLiteral_alike (h : Fills M F R) (hR : R σ τ) (l : Lit) : Alike F R F.val (readLiteral (Prim.literal E σ l) σ) (readLiteral (Prim.literal (F.env E) τ l) τ) := by
+  cases hl : Prim.literal E σ l with
+  | ok v => rw [literal_ok h hR hl]; exact .ok hR
   | error e => exact .fail
 
 theorem prependTo_alike {v : Value M} {x y : Res M (List (Value M))} (h : Alike F R (List.map F.val) x y) :
@@ -330,19 +348,6 @@ theorem completionField_alike (hR : R σ τ) (f t : Name) (v w : Value M) :
     | exact .ok hR
     | exact .fail
 
-/-- What is there, as a result, and nothing where nothing is. -/
-theorem there_alike (hF : F.Knows K) (hR : R σ τ) (f : Name) (v : Value M) :
-    Alike F R F.val (match v with | .absent => .fail (.stuck f) σ | v => .ok v σ) (match F.val v with | .absent => .fail (.stuck f) τ | v => .ok v τ) := by
-  cases v with
-  | sym r =>
-    have := Alike.ok (F := F) (to := F.val) (a := (.sym r : Value M)) hR
-    rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] at this ⊢ <;> exact this
-  | real x =>
-    have := Alike.ok (F := F) (to := F.val) (a := (.real x : Value M)) hR
-    rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [e] at this ⊢ <;> exact this
-  | absent => exact .fail
-  | _ => exact .ok hR
-
 theorem getField_alike (h : Fills M F R) (hF : F.Knows K) (f : Name) {x y : Res M (Value M)} (hx : Alike F R F.val x y) (hn : ∀ v σ, x = .ok v σ → K.of v = none) :
     Alike F R F.val (getField E f x) (getField (F.env E) f y) := by
   cases hx with
@@ -352,8 +357,8 @@ theorem getField_alike (h : Fills M F R) (hF : F.Knows K) (f : Name) {x y : Res 
     | obj r =>
       show Alike F R F.val (match internalMethodOf E σ r f with | .absent => .fail (.stuck f) σ | v => .ok v σ)
         (match internalMethodOf (F.env E) τ (F.addr r) f with | .absent => .fail (.stuck f) τ | v => .ok v τ)
-      rw [internalMethodOf_eq h hF hR]
-      exact there_alike hF hR f _
+      rw [internalMethodOf_eq h hR]
+      exact there_or_fail hR _ _
     | sym r => rw [hF.sym (hn _ _ rfl)]; exact fieldOf_alike h hR r f
     | completion t v w => exact completionField_alike hR f t v w
     | _ => exact .fail
@@ -366,13 +371,14 @@ theorem zip_fields : ∀ (fs : List Name) (vs : List (Value M)), fs.zip (vs.map 
     rw [zip_fields fs vs]
 
 /-- An unknown is no Completion Record, and one stays one. -/
-theorem isCompletion_val (hF : F.Knows K) {v : Value M} (hv : ∀ t a b, v ≠ .completion t a b) (t : Name) (a b : Value M) : F.val v ≠ .completion t a b := by
+theorem isCompletion_val {v : Value M} (hv : ∀ t a b, v ≠ .completion t a b) (t : Name) (a b : Value M) : F.val v ≠ .completion t a b := by
   intro e
+  have there := F.isThing_eq v
+  rw [e] at there
   cases v <;> first
     | exact hv _ _ _ rfl
+    | (cases there; done)
     | (cases e; done)
-    | (rcases hF.cases _ with e' | ⟨_, e'⟩ | ⟨_, e'⟩ <;> rw [e'] at e <;> cases e; done)
-    | (rcases F.real_cases _ with e' | ⟨_, e'⟩ <;> rw [e'] at e <;> cases e)
 
 theorem makeCompletion_ok {fs : List (Name × Value M)} {t : Name} {v w : Value M} (ha : Ecma.find? n%"Type" fs = some (.enum t)) (hb : Ecma.find? n%"Value" fs = some v)
     (hc : Ecma.find? n%"Target" fs = some w) (hv : ∀ t a b, v ≠ .completion t a b) (σ : M.Store) : makeCompletion fs σ = .ok (.completion t v w) σ := by
@@ -382,7 +388,7 @@ theorem makeCompletion_ok {fs : List (Name × Value M)} {t : Name} {v w : Value 
     | rfl
     | exact absurd rfl (hv _ _ _)
 
-theorem makeCompletion_alike (hF : F.Knows K) (hR : R σ τ) (fs : List (Name × Value M)) :
+theorem makeCompletion_alike (hR : R σ τ) (fs : List (Name × Value M)) :
     Alike F R F.val (makeCompletion fs σ) (makeCompletion (F.fields fs) τ) := by
   cases hm : makeCompletion fs σ with
   | fail => exact .fail
@@ -393,21 +399,21 @@ theorem makeCompletion_alike (hF : F.Knows K) (hR : R σ τ) (fs : List (Name ×
     · next t v w hv ha hb hc =>
       cases hm
       rw [makeCompletion_ok (t := t) (v := F.val v) (w := F.val w) (by rw [F.find?_fields, ha]; rfl) (by rw [F.find?_fields, hb]; rfl) (by rw [F.find?_fields, hc]; rfl)
-        (isCompletion_val hF fun a b c e => hv a b c (by rw [e])) τ]
+        (isCompletion_val fun a b c e => hv a b c (by rw [e])) τ]
       exact Alike.ok (a := (.completion t v w : Value M)) hR
     · cases hm
 
-theorem makeRecord_alike (h : Fills M F R) (hF : F.Knows K) (s : Name) (fs : List Name) {x y : Res M (List (Value M))} (hx : Alike F R (List.map F.val) x y) :
+theorem makeRecord_alike (h : Fills M F R) (s : Name) (fs : List Name) {x y : Res M (List (Value M))} (hx : Alike F R (List.map F.val) x y) :
     Alike F R F.val (makeRecord s fs x) (makeRecord s fs y) := by
   cases hx with
   | fail => exact .fail
   | @ok vs σ τ hR =>
     simp only [makeRecord, zip_fields]
     split
-    · exact makeCompletion_alike hF hR _
+    · exact makeCompletion_alike hR _
     · exact alloc_alike h hR s _ .record fun _ => rfl
 
-theorem elements?_eq (hF : F.Knows K) (v : Value M) : elements? (F.val v) = (elements? v).map F.addr := by by_value v hF
+theorem elements?_some {v : Value M} {r : Ref} (h : elements? v = some r) : elements? (F.val v) = some (F.addr r) := by cases v <;> cases h <;> rfl
 
 theorem elementAt_alike (h : Fills M F R) (r : Ref) {x y : Res M (Value M)} (hx : Alike F R F.val x y) :
     Alike F R F.val (elementAt r x) (elementAt (F.addr r) y) := by
@@ -449,19 +455,19 @@ theorem childNodesOf_alike {x y : Res M (List (Value M))} (hx : Alike F R (List.
       | _ => exact .fail
     · cases v <;> exact .fail
 
-theorem toCompletion_alike (hF : F.Knows K) {x y : Res M (Value M)} (hx : Alike F R F.val x y) : Alike F R F.val (toCompletion x) (toCompletion y) := by
+theorem toCompletion_alike {x y : Res M (Value M)} (hx : Alike F R F.val x y) : Alike F R F.val (toCompletion x) (toCompletion y) := by
   cases hx with
   | fail => exact .fail
   | @ok v σ τ hR => cases v with
     | sym r =>
       rw [show toCompletion (.ok (F.val (.sym r)) τ) = .ok (F.val (.normal (.sym r) : Value M)) τ from by
         show _ = (Res.ok (.normal (F.val (.sym r))) τ : Res M (Value M))
-        rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl]
+        by_unknown]
       exact Alike.ok (a := (.normal (.sym r) : Value M)) hR
     | real x =>
       rw [show toCompletion (.ok (F.val (.real x)) τ) = .ok (F.val (.normal (.real x) : Value M)) τ from by
         show _ = (Res.ok (.normal (F.val (.real x))) τ : Res M (Value M))
-        by_real]
+        by_thing]
       exact Alike.ok (a := (.normal (.real x) : Value M)) hR
     | _ => exact .ok hR
 
@@ -620,10 +626,23 @@ theorem runPrim_alike (h : Fills M F R) (hF : F.Knows K) {p : Notation.Prim} {x 
       rw [gives]; exact .ok hR
     · exact (carried M _).proof h hF hR vs
 
-theorem countsByValue_eq (hF : F.Knows K) (p : Notation.Prim) (vs : List (Value M)) : countsByValue p (vs.map F.val) = countsByValue p vs := by
-  have : (vs.map F.val).any isMathematical = vs.any isMathematical := by
-    rw [List.any_map]; exact congrArg vs.any (funext fun v => isMathematical_eq hF v)
-  simp only [countsByValue, this]
+theorem countsByValue_eq (hF : F.Knows K) {p : Notation.Prim} {vs : List (Value M)} (hc : (!countsByValue p vs || K.clears vs) = true) : countsByValue p (vs.map F.val) = countsByValue p vs := by
+  have clear : ∀ {vs : List (Value M)}, K.clears vs = true → (vs.map F.val).any isMathematical = vs.any isMathematical := by
+    intro vs
+    induction vs with
+    | nil => exact fun _ => rfl
+    | cons v vs ih => intro h; have h := K.clears_cons h; simp only [List.map_cons, List.any_cons, isMathematical_eq hF (of_clear h.1), ih h.2]
+  rcases Bool.or_eq_true_iff.1 hc with hc | hc
+  · rw [Bool.not_eq_true'] at hc
+    rw [hc]
+    unfold countsByValue at hc ⊢
+    rw [Bool.or_eq_false_iff, Bool.and_eq_false_iff] at hc ⊢
+    refine ⟨hc.1, hc.2.imp id fun h => ?_⟩
+    rw [List.any_eq_false] at h ⊢
+    intro w hw
+    obtain ⟨v, hv, rfl⟩ := List.mem_map.1 hw
+    rw [Bool.not_eq_true]; exact isMathematical_false (Bool.not_eq_true _ ▸ h v hv)
+  · simp only [countsByValue, clear hc]
 
 theorem quantities_eq (hF : F.Knows K) : ∀ {vs : List (Value M)}, K.clears vs = true → (vs.map F.val).map asQuantity = (vs.map asQuantity).map F.val
   | [], _ => rfl
@@ -642,9 +661,9 @@ theorem runPrimByValue_alike (h : Fills M F R) (hF : F.Knows K) {p : Notation.Pr
       have ho : operands p (vs.map F.val) = (operands p vs).map F.val := by
         show (match countsByValue p (vs.map F.val) with | true => (vs.map F.val).map asQuantity | false => vs.map F.val) =
           (match countsByValue p vs with | true => vs.map asQuantity | false => vs).map F.val
-        rw [countsByValue_eq hF]
+        rw [countsByValue_eq hF hc]
         cases hb : countsByValue p vs with
-        | true => rw [hb, Bool.not_true, Bool.or_false] at hc; exact quantities_eq hF hc
+        | true => rw [hb, Bool.not_true, Bool.false_or] at hc; exact quantities_eq hF hc
         | false => rfl
       show Alike F R F.val _ (Machine.runPrim p (F.env E) (.ok (operands p (vs.map F.val)) τ))
       rw [ho]
@@ -721,12 +740,12 @@ mutual
 /-- spec 025 FR2: what an expression gives with unknowns is what it gives with any values in their place. -/
 theorem eval_alike (h : Fills M F R) (hF : F.Knows K) : ∀ (e : Exp) {σ τ : M.Store}, R σ τ → Alike F R F.val (K.eval E L e σ) (Machine.eval (F.env E) (F.locals L) e τ)
   | .var i, _, _, hR => by simp only [Knowledge.eval, Machine.eval, F.local?_locals]; rw [← exactly_eq hF (local? L i)]; exact readLocal_alike hR _
-  | .lit l, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact readLiteral_alike h hF hR l
+  | .lit l, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact readLiteral_alike h hR l
   | .closure a is, σ, _, hR => by
     simp only [Knowledge.eval, Machine.eval, capture_eq, ← F.vals_eq]
     exact Alike.ok (a := (.closure a (capture L is) : Value M)) hR
   | .list es, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact makeList_alike h (evalAll_alike h hF es hR)
-  | .record s fs es, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact makeRecord_alike h hF s fs (evalAll_alike h hF es hR)
+  | .record s fs es, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact makeRecord_alike h s fs (evalAll_alike h hF es hR)
   | .field e f, _, _, hR => by
     simp only [Knowledge.eval, Machine.eval]
     have := only_alike (K := K) (eval_alike h hF e hR)
@@ -741,14 +760,14 @@ theorem eval_alike (h : Fills M F R) (hF : F.Knows K) : ∀ (e : Exp) {σ τ : M
     cases he with
     | fail => exact .fail
     | @ok v σ τ hR =>
-      simp only [getElement, elements?_eq hF]
-      cases elements? v with
+      simp only [getElement]
+      cases hr : elements? v with
       | none => exact .fail
-      | some r => exact elementAt_alike h r (eval_alike h hF i hR)
+      | some r => rw [elements?_some hr]; exact elementAt_alike h r (eval_alike h hF i hR)
   | .prim p es, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact actually_alike hF (runPrim_alike h hF (evalArgs_alike h hF es hR))
   | .elements e, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact elementsOf_alike h (eval_alike h hF e hR)
   | .childNodes es, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact childNodesOf_alike (evalArgs_alike h hF es hR)
-  | .asCompletion e, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact toCompletion_alike hF (eval_alike h hF e hR)
+  | .asCompletion e, _, _, hR => by simp only [Knowledge.eval, Machine.eval]; exact toCompletion_alike (eval_alike h hF e hR)
   | .same how a b, _, _, hR => by
     simp only [Knowledge.eval, Machine.eval]
     exact compareTwo_alike hF how (andThen_alike (eval_alike h hF a hR) fun hR => andThen_alike (eval_alike h hF b hR) fun hR => Alike.ok (a := []) hR)
@@ -884,19 +903,28 @@ theorem compareOrder_says (hF : F.Knows K) (op : Compare) : Says F R (List.map F
       | skip
     exact (inThisOrder_sound hF (toOption_ok (orRefuse_ok hb))).1
 
-theorem onePresent_says (hF : F.Knows K) : Says F R (List.map F.val) onePresent onePresent := by
+theorem onePresent_says : Says F R (List.map F.val) onePresent onePresent := by
   intro vs σ τ b _ hb
   rcases vs with _ | ⟨v, _ | ⟨w, ws⟩⟩ <;> first
     | (cases hb; done)
-    | exact (congrArg Except.ok (isPresent_eq hF v)).trans hb
+    | exact (congrArg Except.ok (isPresent_eq v)).trans hb
 
-theorem hasFieldOf_says (h : Fills M F R) (hF : F.Knows K) (f : Name) : Says F R F.val (hasFieldOf f) (hasFieldOf f) := by
+theorem hasFieldOf_says (h : Fills M F R) (hF : F.Knows K) (f : Name) : Says F R F.val (K.hasFieldOf f) (hasFieldOf f) := by
   intro v σ τ b hR hb
   cases v with
-  | record r => exact (hasField_eq h hF hR r f).trans hb
-  | obj r => exact (hasField_eq h hF hR r f).trans hb
+  | record r | obj r =>
+    unfold Knowledge.hasFieldOf at hb
+    simp only at hb
+    split at hb
+    · next hk => exact (hasField_eq h hF hR hk f).trans hb
+    · cases hb
   | completion t v w => exact hb
   | _ => cases hb
+
+theorem hasMethod_says (h : Fills M F R) (hF : F.Knows K) (m : Name) : Says F R F.val (K.hasMethod E m) (fun v σ => .ok (hasInternalMethod (F.env E) σ m v)) := by
+  intro v σ τ b hR hb
+  obtain ⟨hk, rfl⟩ := when_some (orRefuse_ok hb)
+  exact congrArg Except.ok (hasInternalMethod_eq h hF hR m hk)
 
 theorem hasSlotOf_says (h : Fills M F R) (f : Name) : Says F R F.val (hasSlotOf f) (hasSlotOf f) := by
   intro v σ τ b hR hb
@@ -907,10 +935,15 @@ theorem hasSlotOf_says (h : Fills M F R) (f : Name) : Says F R F.val (hasSlotOf 
     rw [h.field r f hR, isThere_eq]
   | _ => cases hb
 
-theorem isOneOfAlts_says (hF : F.Knows K) (alts : List AltPattern) : Says F R F.val (isOneOfAlts alts) (isOneOfAlts alts) := by
+theorem isOneOfAlts_says (hF : F.Knows K) (alts : List AltPattern) : Says F R F.val (K.isOneOfAlts alts) (isOneOfAlts alts) := by
   intro v σ τ b _ hb
-  refine Eq.trans ?_ hb
-  by_value v hF
+  unfold Knowledge.isOneOfAlts at hb
+  split at hb
+  · next hk =>
+    refine Eq.trans ?_ hb
+    have seen := hF.hides hk
+    by_kind v seen
+  · cases hb
 
 theorem listHas_says (h : Fills M F R) (hF : F.Knows K) : Says F R (List.map F.val) K.listHas Machine.listHas := by
   intro vs σ τ b hR hb
@@ -943,7 +976,7 @@ theorem isItByValue_sound (hF : F.Knows K) {v w : Value M} {b : Bool} (h : K.isI
   · next hs => cases h; exact Knowledge.sameIn_sound hF hs
   · next hm =>
     obtain ⟨hv, hw⟩ := Bool.or_eq_false_iff.1 hm
-    exact (isSameByValue_other ((isMathematical_eq hF v).trans hv) ((isMathematical_eq hF w).trans hw)).trans (isIt_sound hF h)
+    exact (isSameByValue_other (isMathematical_false hv) (isMathematical_false hw)).trans (isIt_sound hF h)
   · cases h
 
 theorem isOneOfByValue_sound (hF : F.Knows K) {v : Value M} : ∀ {ws : List (Value M)} {b : Bool}, K.isOneOfByValue v ws = .ok b →
@@ -967,10 +1000,14 @@ theorem compareOrderByValue_says (hF : F.Knows K) (op : Compare) : Says F R (Lis
   unfold Knowledge.compareOrderByValue at hb
   cases hc : Machine.compareTwoByValue op vs σ with
   | ok c =>
-    rw [hc] at hb; cases hb
+    rw [hc] at hb
+    simp only at hb
+    split at hb <;> cases hb
+    next seen =>
+    have seen := fun v hv => hF.hides (Bool.not_eq_true _ ▸ List.any_eq_false.1 seen v hv)
     rcases vs with _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩ <;> first
       | (cases hc; done)
-      | exact compareByValue_sound hc
+      | exact compareByValue_sound (seen v (.head _)) (seen w (.tail _ (.head _))) hc
   | error e =>
     rw [hc] at hb
     rcases vs with _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩ <;> first
@@ -985,13 +1022,13 @@ theorem listHasByValue_other {vs : List (Value M)} (hn : ∀ r v, vs ≠ [.list 
   · exact absurd rfl (hn _ _)
   · rfl
 
-/-- No unknown is a List. -/
-theorem list_of_val (hF : F.Knows K) {v : Value M} {r : Ref} (h : F.val v = .list r) : ∃ r', v = .list r' := by
+/-- What is a List was one, or it is hidden. -/
+theorem list_of_val {v : Value M} {r : Ref} (h : F.val v = .list r) : (∃ r', v = .list r') ∨ ∃ x, v = .real x := by
   cases v <;> first
-    | exact ⟨_, rfl⟩
+    | exact .inl ⟨_, rfl⟩
+    | exact .inr ⟨_, rfl⟩
     | (cases h; done)
-    | (rcases hF.cases _ with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] at h <;> cases h; done)
-    | (rcases F.real_cases _ with e | ⟨_, e⟩ <;> rw [e] at h <;> cases h)
+    | (obtain ⟨w, e⟩ := F.val_sym_lang _; have := w.isLanguageValue; rw [← e, h] at this; cases this)
 
 theorem listHasByValue_says (h : Fills M F R) (hF : F.Knows K) : Says F R (List.map F.val) K.listHasByValue Machine.listHasByValue := by
   intro vs σ τ b hR hb
@@ -1005,8 +1042,9 @@ theorem listHasByValue_says (h : Fills M F R) (hF : F.Knows K) : Says F R (List.
     obtain ⟨w, ws, rfl, hw, e⟩ := List.map_eq_cons_iff.1 e
     obtain ⟨x, xs, rfl, _, e⟩ := List.map_eq_cons_iff.1 e
     obtain rfl := List.map_eq_nil_iff.1 e
-    obtain ⟨r', rfl⟩ := list_of_val hF hw
-    exact hn r' x rfl
+    rcases list_of_val hw with ⟨r', rfl⟩ | ⟨y, rfl⟩
+    · exact hn r' x rfl
+    · cases hb
 
 mutual
 /-- spec 025 FR2: what is said of a condition with unknowns is so with any values in their place. -/
@@ -1023,12 +1061,12 @@ theorem test_alike (h : Fills M F R) (hF : F.Knows K) : ∀ (c : Test) {σ τ : 
   | .implies c d, _, _, hR => by
     simp only [Knowledge.test, Machine.test]
     exact ifFalse_alike (ifTrue_alike (test_alike h hF c hR) fun hR => test_alike h hF d hR) fun hR => Alike.ok (a := true) hR
-  | .isPresent e, _, _, hR => by simp only [Knowledge.test, Machine.test]; exact aboutAll_alike (evalArgs_alike h hF [e] hR) (onePresent_says hF)
+  | .isPresent e, _, _, hR => by simp only [Knowledge.test, Machine.test]; exact aboutAll_alike (evalArgs_alike h hF [e] hR) onePresent_says
   | .hasField e f, _, _, hR => by simp only [Knowledge.test, Machine.test]; exact about_alike (eval_alike h hF e hR) (hasFieldOf_says h hF f)
   | .hasSlot e f, _, _, hR => by simp only [Knowledge.test, Machine.test]; exact about_alike (eval_alike h hF e hR) (hasSlotOf_says h f)
   | .hasInternalMethod e m, _, _, hR => by
     simp only [Knowledge.test, Machine.test]
-    exact about_alike (eval_alike h hF e hR) fun v _ _ _ hR hb => (congrArg Except.ok (hasInternalMethod_eq h hF hR m v)).trans hb
+    exact about_alike (eval_alike h hF e hR) (hasMethod_says h hF m)
   | .contains a b, _, _, hR => by simp only [Knowledge.test, Machine.test, containsOf]; exact aboutAll_alike (evalAll_alike h hF _ hR) (listHas_says h hF)
   | .isInstanceOf e alts, _, _, hR => by simp only [Knowledge.test, Machine.test]; exact about_alike (eval_alike h hF e hR) (isOneOfAlts_says hF alts)
   | .pred p es, _, _, hR => by

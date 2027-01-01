@@ -26,7 +26,7 @@ Put 41 in the place of A. Then B is 42, C is "42" and D is "Clicked 42 times", a
 
 All of it is in [lean/Facts](lean/Facts).
 
-- **Unknown values** (`Filling`, `Shape`, `Knows`): an unknown is some Number, some integer between two others, or some String with at most so many code units. A shape answers what the standard asks of a value (is it an object? a String?) when the answer is the same for all.
+- **Unknown values** (`Filling`, `Shape`, `Knows`): an unknown is some Number, some integer between two others, or some String with at most so many code units. A shape answers what the standard asks of a value (is it an object? a String?) when the answer is the same for all. An unknown can also be any value, and a field can hide anything at all. A run goes on with these as long as no step looks at them: a function is called although nothing is known of its [[Environment]] ([lean/Example/Hidden.lean](lean/Example/Hidden.lean)).
 - **The machine with unknowns** (`Carried`, `Actions`, `Questions`, `Step`): each of lean-web's 200 primitives, 46 actions and 74 predicates has a theorem. A new primitive in lean-web stops the build here until it has one.
 - **Terms** (`Terms`, `Concat`): what is computed of unknowns. Two runs that compute the same term have the same value, whatever the unknowns are.
 - **Integers** (`Integers`, `Quantities`, `Bounds`, `Lengths`): an unknown integer lies between two others, and each answer to a question brings these closer together. So `n >= 10` and `n > 9` are one question, a count stays between 0 and 2^53, and the length of an unknown String and what is cut out of it are known well enough to go on.
@@ -41,7 +41,7 @@ Every theorem rests on `propext`, `Quot.sound` and `Classical.choice` alone, and
 
 ## What is missing
 
-An unknown can't be a BigInt, an object, or a List of unknown length yet. Many built-in functions stop a run when they get an unknown. The [issues](https://github.com/vjeux/lean-web-facts/issues) say what would help next, and [CONTRIBUTING.md](CONTRIBUTING.md) how to go about it.
+Nothing can be said yet of an unknown that is a BigInt or an object, so a run stops where a step looks at one. There are no Lists of unknown length. Many built-in functions stop a run when they get an unknown. The [issues](https://github.com/vjeux/lean-web-facts/issues) say what would help next, and [CONTRIBUTING.md](CONTRIBUTING.md) how to go about it.
 
 ## Use it from Lean
 

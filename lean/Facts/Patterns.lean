@@ -49,14 +49,6 @@ theorem listOfLists_alike (h : Fills M F R) (hR : R σ τ) (ss : List (List Nat)
   rw [hl.1]
   exact newList_alike h hl.2 _
 
-/-- The flags of a RegExp Record are Booleans, and an unknown is none. -/
-theorem flagsOf_sound (h : Fills M F R) (hR : R σ τ) {rer : Ref} {fs : Bool × Bool} (hf : Prim.flagsOf σ rer = some fs) : Prim.flagsOf τ (F.addr rer) = some fs := by
-  unfold Prim.flagsOf at hf ⊢
-  simp only [h.field rer _ hR]
-  split at hf
-  · next hu hv hi => rw [hu, hv, hi]; exact hf
-  · cases hf
-
 /-! ## Names of the Unicode Character Database -/
 
 theorem nameOf_sound (h : Fills M F R) (hR : R σ τ) {v : Value M} {n : Name} (hn : Prim.nameOf σ v = some n) : Prim.nameOf τ (F.val v) = some n := by
@@ -176,9 +168,11 @@ theorem closest : Follows (M := M) Prim.closest := by
   unfold Prim.closest
   split
   · next r t n =>
-    simp only [List.map_cons, List.map_nil, Filling.val, h.elems r hR, names_eq]
-    split
-    · exact closestOf_alike h hR _ t n
+    simp only [List.map_cons, List.map_nil, Filling.val, h.elems r hR]
+    rcases names_or (F := F) (M.elems σ r) with e | e <;> rw [e]
+    · split
+      · exact closestOf_alike h hR _ t n
+      · exact .fail
     · exact .fail
   · exact .fail
 
