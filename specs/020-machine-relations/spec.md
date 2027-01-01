@@ -46,14 +46,14 @@ Where the runs of the two scripts can't be compared, because they are too long o
 | Req | Verification | Level |
 |---|---|---|
 | FR1 | TODO `def Facts.Relate.reachable`, `def Facts.Relate.Related`; `theorem Facts.Relate.related_refl` | proof |
-| FR2 | `theorem Facts.step_goes` (the steps that `Facts.Knowledge.step` takes; what a `Filling` doesn't mention is garbage), `theorem Facts.Exact.follow_sound`, `theorem Facts.Under.comp`; `def Facts.carried` (an entry with its proof for every primitive, and no default case); TODO the other steps, `theorem Facts.Relate.behavior_of_related` | proof |
+| FR2 | `theorem Facts.step_goes` (the steps that `Facts.Knowledge.step` takes; what a `Filling` doesn't mention is garbage), `theorem Facts.Exact.follow_sound`, `theorem Facts.Under.comp`, `theorem Facts.PageFilled.comp`; `def Facts.carried` (an entry with its proof for every primitive, and no default case); TODO the other steps, `theorem Facts.Relate.behavior_of_related` | proof |
 | FR3 | TODO `theorem Facts.Relate.Prim.equivariant` (one case per primitive) | proof |
 | FR4 | TODO `theorem Facts.Relate.renaming_simulation`; `theorem Facts.Relate.text_renaming`, `theorem Facts.Relate.name_renaming`, `theorem Facts.Relate.key_renaming` | proof |
 | FR5 | TODO `theorem Facts.Relate.call_returns_or_not`, `theorem Facts.Relate.frame_irrelevant`, `theorem Facts.Relate.replace_piece` | proof |
 | FR6 | TODO `theorem Facts.Rules.*`, each used by a transformation of lean-js-minifier spec 040 | proof |
 | FR7 | TODO `Facts.Test.relations_refuse` | unit |
 | FR8 | `theorem Facts.Exact.fills` (the store, and what an implementation answers); `theorem Facts.Prims.*` (one for each primitive: `Facts.carried` has to have them all); `theorem Facts.eval_alike`, `theorem Facts.test_alike`, `theorem Facts.act_alike` | proof |
-| FR9 | `theorem Facts.step_goes`, `theorem Facts.Cases.goTo_sound`; a comparison of two scripts that uses them is `theorem Minify.Click.verify_sound` of lean-js-minifier | proof |
+| FR9 | `theorem Facts.step_goes`, `theorem Facts.Cases.goTo_sound`; a comparison of two scripts that uses them is `theorem Minify.Watch.verify_sound` of lean-js-minifier | proof |
 
 ## Decision log
 

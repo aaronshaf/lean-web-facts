@@ -129,6 +129,30 @@ theorem PageFilled.agree {O : Outside → Outside → Prop} {s t : Web.State M} 
   · rw [hh.assembly]
     simp only [Filling.assembly, hA.map h₅, addrs_agree hA h₆, addrs_agree hA h₇]
 
+/-! ### One filling after another -/
+
+theorem assembly_comp (a : Web.Assembly M) : G.assembly (F.assembly a) = (G.comp F).assembly a := by
+  have refs {α : Type} (ps : List (α × Ref)) : ((ps.map fun p => (p.1, F.addr p.2)).map fun p => (p.1, G.addr p.2)) = ps.map fun p => (p.1, (G.comp F).addr p.2) := List.map_map ..
+  simp only [Filling.assembly, refs, Filling.comp_map]
+
+/-- When `t` is `s` filled in, and `u` is `t` filled in, `u` is `s` with both, one after the other. What is outside is for the one who follows the runs to say. -/
+theorem PageFilled.comp {O O' O'' : Outside → Outside → Prop} {s t u : Web.State M} (h : PageFilled F O s t) (h' : PageFilled G O' t u)
+    (ho : O'' (Facts.outside s) (Facts.outside u)) : PageFilled (G.comp F) O'' s u where
+  outside := ho
+  causes := h'.causes.trans h.causes
+  current := h'.current.trans h.current
+  tasks := by rw [h'.tasks, h.tasks, List.map_map]; exact List.map_congr_left fun t _ => by simp only [Function.comp, Filling.task, Filling.comp_val]
+  microtasks := by rw [h'.microtasks, h.microtasks, List.map_map]; exact List.map_congr_left fun t _ => by simp only [Function.comp, Filling.work, Filling.comp_val]
+  parallel := by rw [h'.parallel, h.parallel, List.map_map]; exact List.map_congr_left fun t _ => by simp only [Function.comp, Filling.parallel, Filling.comp_val]
+  clock := h'.clock.trans h.clock
+  made := h'.made.trans h.made
+  turn := h'.turn.trans h.turn
+  returning := h'.returning.trans h.returning
+  resume := h'.resume.trans h.resume
+  document := by rw [h'.document, h.document, Option.map_map]; rfl
+  registered := h'.registered.trans h.registered
+  assembly := by rw [h'.assembly, h.assembly, assembly_comp]
+
 /-! ## Microtasks -/
 
 theorem map_snoc {α β : Type} (f : α → β) (l : List α) (a : α) : l.map f ++ [f a] = (l ++ [a]).map f := by rw [List.map_append]; rfl
