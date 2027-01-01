@@ -336,4 +336,39 @@ theorem sortsTo_right (stands : Stands P Q) [AnswersFilled answers] [AnswersGrow
   rw [only, len, helems, arranged_val hF hu] at grows
   exact grows
 
+/-! ## Without unknowns -/
+
+/-- Nothing is unknown, and every cell is where it is. What both runs fail with isn't asked. -/
+def still : Filling sorts where
+  addr r := r
+  addr_inj h := .inl h
+  unknown _ := none
+
+theorem still_val (v : Val sorts) : still.val v = v := (Filling.val_congr (F := still) (G := .same) rfl rfl rfl v).trans (Filling.same_val v)
+
+theorem map_still {α : Type} {f : α → α} (h : ∀ a, f a = a) (as : List α) : as.map f = as := (List.map_congr_left fun a _ => h a).trans (List.map_id as)
+
+theorem filled_still (σ : Store) (hw : withinStore .nothing σ.size σ = true) : Filled still σ σ :=
+  (Filled.same σ).agree (K := .nothing) (n := σ.size) ⟨fun _ _ => rfl, fun _ _ => ((still_val _).trans (Filling.same_val _).symm).symm, fun _ _ => rfl, fun _ _ h => h, fun _ h => h⟩ rfl
+    (fun _ h => h) (fun _ => rfl) hw
+
+/-- spec 028 FR4: the same for a run of lean-web's machine in which nothing is unknown, such as that of a page that prints. Every engine that does what the standard asks of `SortItems`
+comes from there to the sorted List. -/
+theorem sortsTo_plain (stands : Stands P Q) [AnswersFilled answers] [AnswersGrow answers] {H : HostOps (withAnswers p answers)} (sorts_ : SortsAsAsked p answers Q) {σ : Store} {cx : List Ref} {ag : Ref}
+    (hw : withinStore .nothing σ.size σ = true) (hcx : cx.all (fun r => Nat.blt r σ.size) = true) (hag : Nat.blt ag σ.size = true) {r : Ref} (hr : (r : Nat) < σ.size) {a : AlgId}
+    {caps : List (Val sorts)} {q : Proc} (plain : isBehaviour P a = false) (steps : P.def? a = some (.proc q)) (known : q.shortcut = none)
+    (params : q.params = List.replicate (caps.length + 2) .required) {most budget : Nat} {new : List (Val sorts)}
+    (h : sortsTo (p := p) (answers := answers) .nothing [] P most budget cx ag σ (σ.elems r).toList q caps = some new)
+    {d : Nat} {a' : AlgId} {pc : Nat} {L : Locals (withAnswers p answers)} {dst : Nat} {below : List (Frame sorts)} (hq : quiet (M := withAnswers p answers) Q (.alg a' pc L dst :: below) = true) :
+    ∃ q', Q.def? n%"SortItems" = some (.proc q') ∧ q'.shortcut = none ∧ q'.params = [.required, .required] ∧ ∃ (k : Nat) (τ : Store), GrowsWith r new σ τ ∧
+      GoesTo (M := withAnswers p answers) Q H cx ag k
+        (.alg q'.id 0 (initialLocals (M := withAnswers p answers) [.list r, .closure a caps] q'.size) d :: .alg a' pc L dst :: below) σ
+        (.alg a' pc (setLocal L d (.normal (.enum n%"unused"))) dst :: below) τ := by
+  have knows : Filling.Knows (M := withAnswers p answers) still .nothing := Filling.Pure.knows ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl⟩
+  obtain ⟨q', hq', hs', hp', k, τ, grows, goes⟩ := sortsTo_right (H := H) stands sorts_ (ss := []) (fun _ h => by cases h) knows (fun _ _ _ h => by cases h) rfl (filled_still σ hw) hw hcx hag hr
+    plain steps known params h hq
+  refine ⟨q', hq', hs', hp', k, τ, ?_, ?_⟩
+  · rw [map_still still_val] at grows; exact grows
+  · rw [still_val, show cx.map still.addr = cx from List.map_id cx] at goes; exact goes
+
 end Facts.Exact
