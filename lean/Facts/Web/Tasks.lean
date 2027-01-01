@@ -160,18 +160,16 @@ theorem isOfThePage_sound (h : Fills M F R) {task : Value M} (hp : Web.isOfThePa
   cases task with
   | record r =>
     simp only [Web.isOfThePage] at hp
-    simp only [Filling.val, Web.isOfThePage, h.field r _ hR, hh.document]
+    simp only [Filling.val, Web.isOfThePage, h.field r _ hR, hh.documents]
     revert hp
     generalize M.field σ r n%"document" = d
     intro hp
     cases d with
     | null => rfl
-    | obj d => cases hd : s.document with
-      | none => rw [hd] at hp; cases hp
-      | some document =>
-        rw [hd] at hp
-        obtain rfl : d = document := Nat.eq_of_beq_eq_true hp
-        exact Nat.beq_refl _
+    | obj d =>
+      obtain ⟨r, hm, hr⟩ := List.any_eq_true.1 hp
+      obtain rfl : d = r := Nat.eq_of_beq_eq_true hr
+      exact List.any_eq_true.2 ⟨F.addr d, List.mem_map_of_mem hm, Nat.beq_refl _⟩
     | _ => cases hp
   | _ => cases hp
 
@@ -185,7 +183,7 @@ theorem appendToTaskQueue_alike (nb : F.both = false) (h : Fills M F R) (source 
     | true =>
       rw [isOfThePage_sound hR hh h hp]
       obtain ⟨o, rfl, hh⟩ := hh.to_page
-      obtain ⟨ledger, tasks, microtasks, parallel, clock, made, turn, returning, resume, page, document, events, server, registered, assembly⟩ := s
+      obtain ⟨ledger, tasks, microtasks, parallel, clock, made, turn, returning, resume, page, documents, events, server, registered, assembly⟩ := s
       cases turn with
       | nothing => exact .value (v := .enum _) hR { hh with tasks := map_snoc F.task tasks ⟨⟨task, ledger.current⟩, source, made⟩, made := rfl }
       | steps expected =>
@@ -204,7 +202,7 @@ theorem appendToTaskQueue_alike (nb : F.both = false) (h : Fills M F R) (source 
 
 theorem keepTheDocument_alike (document : Ref) :
     AnswersAlike to F R (PageFilled F O) (Web.keepTheDocument document k σ s) (Web.keepTheDocument (F.addr document) k' τ t) :=
-  .value (v := .enum _) hR { hh with document := rfl }
+  .value (v := .enum _) hR { hh with documents := by show t.documents ++ [F.addr document] = _; rw [hh.documents]; exact map_snoc F.addr s.documents document }
 
 /-! ## Steps in parallel -/
 
@@ -215,7 +213,7 @@ theorem startSteps_alike {id id' : Web.State M → Nat} (source : Name) {waiting
   rw [hi, hw]
   generalize id s = id, waiting s = waiting
   obtain ⟨o, rfl, hh⟩ := hh.to_page
-  obtain ⟨ledger, tasks, microtasks, parallel, clock, made, turn, returning, resume, page, document, events, server, registered, assembly⟩ := s
+  obtain ⟨ledger, tasks, microtasks, parallel, clock, made, turn, returning, resume, page, documents, events, server, registered, assembly⟩ := s
   cases Web.State.isSource source with
   | false => exact .stop
   | true => cases turn with
@@ -399,10 +397,10 @@ theorem values_page (s : Web.State M) (o : Outside) : (F.page s o).values = s.va
   have h₁ : (s.tasks.map F.task).map (·.item) = (s.tasks.map (·.item)).map F.val := by rw [List.map_map, List.map_map]; rfl
   have h₂ : (s.microtasks.map F.work).map (·.item) = (s.microtasks.map (·.item)).map F.val := by rw [List.map_map, List.map_map]; rfl
   have h₃ : (s.parallel.map F.parallel).map (·.item) = (s.parallel.map (·.item)).map F.val := by rw [List.map_map, List.map_map]; rfl
-  have h₄ : ((s.document.map F.addr).map Val.obj).toList = ((s.document.map Val.obj).toList : List (Value M)).map F.val := by cases s.document <;> rfl
+  have h₄ : (s.documents.map F.addr).map Val.obj = (s.documents.map Val.obj : List (Value M)).map F.val := by rw [List.map_map, List.map_map]; rfl
   have h₅ : (F.assembly s.assembly).values = s.assembly.values.map F.val := by
     simp only [Web.Assembly.values, Filling.assembly, List.map_append, List.map_map]; rfl
-  show (s.tasks.map F.task).map (·.item) ++ (s.microtasks.map F.work).map (·.item) ++ (s.parallel.map F.parallel).map (·.item) ++ ((s.document.map F.addr).map Val.obj).toList ++
+  show (s.tasks.map F.task).map (·.item) ++ (s.microtasks.map F.work).map (·.item) ++ (s.parallel.map F.parallel).map (·.item) ++ (s.documents.map F.addr).map Val.obj ++
     (F.assembly s.assembly).values = (_ ++ _ ++ _ ++ _ ++ _ : List (Value M)).map F.val
   rw [h₁, h₂, h₃, h₄, h₅, List.map_append, List.map_append, List.map_append, List.map_append]
 

@@ -34,6 +34,8 @@ inductive Asked where
   | joined
   /-- Is a TypedArray being sorted? -/
   | sorted
+  /-- Is `toSorted` making its copy? -/
+  | copied
   /-- Is this the environment of a catch clause? -/
   | caught
   /-- What is garbage? Nothing that an activation has is. -/
@@ -48,7 +50,7 @@ def primAsks : Notation.Prim → Asked → Bool
 
 /-- What a predicate asks. -/
 def predAsks : Notation.Pred → Asked → Bool
-  | .isDirectEval, .directEval | .isForParseJSON, .json | .isBeingJoined, .joined | .isSortingTypedArray, .sorted | .isForCatchClause, .caught => true
+  | .isDirectEval, .directEval | .isForParseJSON, .json | .isBeingJoined, .joined | .isSortingTypedArray, .sorted | .isSortingCopy, .copied | .isForCatchClause, .caught => true
   | _, _ => false
 
 mutual
@@ -146,13 +148,14 @@ def quietAbout (P : Machine.Program) (below : List (Frame M.toSorts)) : Asked �
   | .json => noneOf [n%"ParseJSON"] below
   | .joined => noneOf [n%"%Array.prototype.join%", n%"%Array.prototype.toLocaleString%"] below
   | .sorted => noneOf [n%"%TypedArray.prototype.sort%", n%"%TypedArray.prototype.toSorted%"] below
+  | .copied => noneOf [n%"%Array.prototype.toSorted%"] below
   | .caught => below.all fun f => match aliasOf P n%"catchEnv" f with | .record _ => false | _ => true
   | .garbage => false
 
-/-- Whether they make no difference to any step above them but one that looks for garbage: nobody there is in a direct `eval`, in JSON.parse, in `join`, in the sort of a TypedArray or in
-a catch clause, and the closest one isn't an operator that wants a BigInt. -/
+/-- Whether they make no difference to any step above them but one that looks for garbage: nobody there is in a direct `eval`, in JSON.parse, in `join`, in the sort of a TypedArray, in
+`toSorted` or in a catch clause, and the closest one isn't an operator that wants a BigInt. -/
 def quiet (P : Machine.Program) (below : List (Frame M.toSorts)) : Bool :=
-  [Asked.operator, .strictEval, .directEval, .json, .joined, .sorted, .caught].all (quietAbout P below)
+  [Asked.operator, .strictEval, .directEval, .json, .joined, .sorted, .copied, .caught].all (quietAbout P below)
 
 theorem quiet_about {P : Machine.Program} {below : List (Frame M.toSorts)} (h : quiet P below = true) (q : Asked) (hq : q ≠ .garbage) : quietAbout P below q = true := by
   have h := List.all_eq_true.1 h
@@ -280,43 +283,55 @@ theorem caught_over (h : quietAbout P below .caught = true) (env : Ref) (fs : Li
   | record r => exact fun h => by cases h
   | _ => exact fun _ => Bool.false_ne_true
 
-theorem sorted_over (h : quietAbout P below .sorted = true) : ∀ fs : List (Frame M.toSorts), isSortingTypedArray (fs ++ below) = isSortingTypedArray fs
+/-- Who calls SortIndexedProperties is no one below, when these are none of them. -/
+theorem sorting_over {callers : List AlgId} {of : Name → Bool} (ho : ∀ b, (∀ a ∈ callers, Nat.beq b a = false) → of b = false) (h : noneOf callers below = true) :
+    ∀ fs : List (Frame M.toSorts), isSortingFor of (fs ++ below) = isSortingFor of fs
   | f :: g :: fs => by
-    have ih := sorted_over h (g :: fs)
+    have ih := sorting_over ho h (g :: fs)
     simp only [List.cons_append] at ih ⊢
-    unfold isSortingTypedArray
+    unfold isSortingFor
     rw [ih]
     cases f <;> cases g <;> rfl
   | [f] => by
     rw [List.cons_append, List.nil_append]
-    have ih := sorted_over h []
+    have ih := sorting_over ho h []
     rw [List.nil_append] at ih
-    unfold isSortingTypedArray
+    unfold isSortingFor
     rw [ih]
     cases below with
     | nil => cases f <;> rfl
     | cons g below => cases f <;> cases g <;> first
       | rfl
       | (next a pc L d b pc' L' d' =>
-          have hb := (noneOf_cons (show noneOf _ _ = true from h)).1 b pc' L' d' rfl
-          simp only [hb _ (.head _), hb _ (.tail _ (.head _)), Bool.or_self]
+          simp only [ho b ((noneOf_cons h).1 b pc' L' d' rfl)]
           cases Nat.beq a n%"SortIndexedProperties" <;> rfl)
   | [] => by
     rw [List.nil_append]
     induction below with
     | nil => rfl
     | cons f below ih =>
-      have hb := (noneOf_cons (show noneOf _ _ = true from h)).2
-      unfold isSortingTypedArray
+      have hb := (noneOf_cons h).2
+      unfold isSortingFor
       rw [ih hb]
       cases below with
       | nil => cases f <;> rfl
       | cons g below => cases f <;> cases g <;> first
         | rfl
         | (next a pc L d b pc' L' d' =>
-            have hb := (noneOf_cons hb).1 b pc' L' d' rfl
-            simp only [hb _ (.head _), hb _ (.tail _ (.head _)), Bool.or_self]
+            simp only [ho b ((noneOf_cons hb).1 b pc' L' d' rfl)]
             cases Nat.beq a n%"SortIndexedProperties" <;> rfl)
+
+theorem sorted_over (h : quietAbout P below .sorted = true) (fs : List (Frame M.toSorts)) : isSortingTypedArray (fs ++ below) = isSortingTypedArray fs :=
+  sorting_over (callers := [n%"%TypedArray.prototype.sort%", n%"%TypedArray.prototype.toSorted%"])
+    (fun b hb => by simp only [hb _ (.head _), hb _ (.tail _ (.head _)), Bool.or_self]) h fs
+
+theorem copied_over (h : quietAbout P below .copied = true) (fs : List (Frame M.toSorts)) :
+    isSortingFor (Nat.beq n%"%Array.prototype.toSorted%") (fs ++ below) = isSortingFor (Nat.beq n%"%Array.prototype.toSorted%") fs :=
+  sorting_over (callers := [n%"%Array.prototype.toSorted%"]) (fun b hb => by
+    have := hb _ (.head _)
+    cases he : Nat.beq n%"%Array.prototype.toSorted%" b with
+    | false => rfl
+    | true => rw [← Nat.eq_of_beq_eq_true he, Nat.beq_refl] at this; cases this) h fs
 
 /-! ## What is evaluated -/
 
@@ -419,6 +434,7 @@ theorem predicate_over (p : Notation.Pred) (quiet : ∀ q, predAsks p q = true �
     | exact congrArg Except.ok (running_over (quiet .json rfl) fs)
     | exact congrArg Except.ok (joined_over (quiet .joined rfl) _ fs)
     | exact congrArg Except.ok (sorted_over (quiet .sorted rfl) fs)
+    | exact congrArg Except.ok (copied_over (quiet .copied rfl) fs)
     | exact congrArg Except.ok (directEval_over (quiet .directEval rfl) fs)
     | exact congrArg Except.ok (caught_over (quiet .caught rfl) _ fs)
 

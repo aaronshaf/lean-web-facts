@@ -18,8 +18,11 @@ open EcmaEngine.ShortcutCorrect.Numbers (HasNumbers)
 def linkedParts (es : Notation.Program) (parser : ParserOps) :=
   (linked es).map fun P => let P := lower P parser; (Click.partsOf P, (P.def? n%"Dom.Open").isSome, (P.def? n%"Dom.Visit").isSome)
 
+-- The kernel goes deeper here than it does by itself: there are 4,000 algorithms to link.
+set_option maxRecDepth 100000 in
 theorem linked_utc (parser : ParserOps) : linkedParts Ecma.Gen.Es2026.AnnexB.program parser = some (Click.partsOf Es2026, true, true) := by kernel_computes
 
+set_option maxRecDepth 100000 in
 /-- The same where the engine has more time zones than UTC. -/
 theorem linked_with_zones (parser : ParserOps) : linkedParts (Intl.Zones.withZones Ecma.Gen.Es2026.AnnexB.program) parser = some (Click.partsOf Es2026, true, true) := by
   kernel_computes

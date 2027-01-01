@@ -384,11 +384,11 @@ theorem isRunning_eq (a : AlgId) : ∀ fs : List (Frame M.toSorts), isRunning a 
   | .resumed c d :: fs => isRunning_eq a fs
   | .alg id pc L d :: fs => by simp only [List.map_cons, Filling.frame, isRunning, isRunning_eq a fs]
 
-theorem isSortingTypedArray_eq : ∀ fs : List (Frame M.toSorts), isSortingTypedArray (fs.map F.frame) = isSortingTypedArray fs
+theorem isSortingFor_eq (of : Name → Bool) : ∀ fs : List (Frame M.toSorts), isSortingFor of (fs.map F.frame) = isSortingFor of fs
   | [] => rfl
   | f :: fs => by
-    have ih := isSortingTypedArray_eq fs
-    simp only [List.map_cons, isSortingTypedArray, ih]
+    have ih := isSortingFor_eq of fs
+    simp only [List.map_cons, isSortingFor, ih]
     cases f with
     | resumed c d => rfl
     | alg id pc L d => cases fs with
@@ -652,7 +652,11 @@ theorem isForParseJSON : AsksAlike F E σ τ .isForParseJSON vs := by
 
 theorem isSortingTypedArray : AsksAlike F E σ τ .isSortingTypedArray vs := by
   by_arguments
-  exact .of_eq (congrArg Except.ok (isSortingTypedArray_eq _))
+  exact .of_eq (congrArg Except.ok (isSortingFor_eq _ _))
+
+theorem isSortingCopy : AsksAlike F E σ τ .isSortingCopy vs := by
+  by_arguments
+  exact .of_eq (congrArg Except.ok (isSortingFor_eq _ _))
 
 theorem isDirectEval (hF : F.Knows K) (hs : K.clearBehind E σ .isDirectEval vs = true) : AsksAlike F E σ τ .isDirectEval vs := by
   by_arguments
@@ -1079,6 +1083,7 @@ theorem Knowledge.asks_same (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (p
   | contextStackEmpty => exact Preds.contextStackEmpty vs
   | isForParseJSON => exact Preds.isForParseJSON vs
   | isSortingTypedArray => exact Preds.isSortingTypedArray vs
+  | isSortingCopy => exact Preds.isSortingCopy vs
   | isDirectEval => exact Preds.isDirectEval vs hF hs
   | isBeingJoined => exact Preds.isBeingJoined vs hF hs
   | isForCatchClause => exact Preds.isForCatchClause vs hF hs

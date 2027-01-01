@@ -61,7 +61,7 @@ structure PageFilled (F : Filling M.toSorts) (O : Outside → Outside → Prop) 
   turn : t.turn = s.turn
   returning : t.returning = s.returning
   resume : t.resume = s.resume
-  document : t.document = s.document.map F.addr
+  documents : t.documents = s.documents.map F.addr
   registered : t.registered = s.registered
   assembly : t.assembly = F.assembly s.assembly
 
@@ -77,14 +77,14 @@ def Filling.page (F : Filling M.toSorts) (s : Web.State M) (o : Outside) : Web.S
   returning := s.returning
   resume := s.resume
   page := o.page
-  document := s.document.map F.addr
+  documents := s.documents.map F.addr
   events := o.events
   server := o.server
   registered := s.registered
   assembly := F.assembly s.assembly
 
 theorem PageFilled.eq {O : Outside → Outside → Prop} {s t : Web.State M} (hh : PageFilled F O s t) : t = F.page s (Facts.outside t) := by
-  obtain ⟨⟨causes, current, effects, errors⟩, tasks, microtasks, parallel, clock, made, turn, returning, resume, page, document, events, server, registered, assembly⟩ := t
+  obtain ⟨⟨causes, current, effects, errors⟩, tasks, microtasks, parallel, clock, made, turn, returning, resume, page, documents, events, server, registered, assembly⟩ := t
   obtain ⟨-, h₁, h₂, h₃, h₄, h₅, h₆, h₇, h₈, h₉, h₁₀, h₁₁, h₁₂, h₁₃⟩ := hh
   simp only at h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₁ h₁₂ h₁₃
   subst h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₁ h₁₂ h₁₃
@@ -103,7 +103,7 @@ def Knowledge.withinAssembly (K : Knowledge M.toSorts) (n : Nat) (a : Web.Assemb
 /-- Whether each address in the state of a page is below `n`, but for the unknowns. -/
 def Knowledge.withinPage (K : Knowledge M.toSorts) (n : Nat) (s : Web.State M) : Bool :=
   s.tasks.all (fun t => K.within n t.item) && s.microtasks.all (fun t => K.within n t.item) && s.parallel.all (fun p => K.within n p.item) &&
-    (match s.document with | some r => Nat.blt r n | none => true) && K.withinAssembly n s.assembly
+    s.documents.all (fun r => Nat.blt r n) && K.withinAssembly n s.assembly
 
 theorem addrs_agree {n : Nat} {α : Type} (hA : Agree K n F G) {ps : List (α × Ref)} (hp : ps.all (fun p => Nat.blt p.2 n) = true) :
     (ps.map fun p => (p.1, F.addr p.2)) = ps.map fun p => (p.1, G.addr p.2) :=
@@ -114,18 +114,15 @@ theorem PageFilled.agree {O : Outside → Outside → Prop} {s t : Web.State M} 
     PageFilled G O s t := by
   simp only [Knowledge.withinPage, Knowledge.withinAssembly, Bool.and_eq_true] at hw
   obtain ⟨⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩, ⟨h₅, h₆⟩, h₇⟩ := hw
-  refine { hh with tasks := ?_, microtasks := ?_, parallel := ?_, document := ?_, assembly := ?_ }
+  refine { hh with tasks := ?_, microtasks := ?_, parallel := ?_, documents := ?_, assembly := ?_ }
   · rw [hh.tasks]
     exact List.map_congr_left fun t hm => by simp only [Filling.task, hA.val (List.all_eq_true.1 h₁ t hm)]
   · rw [hh.microtasks]
     exact List.map_congr_left fun t hm => by simp only [Filling.work, hA.val (List.all_eq_true.1 h₂ t hm)]
   · rw [hh.parallel]
     exact List.map_congr_left fun p hm => by simp only [Filling.parallel, hA.val (List.all_eq_true.1 h₃ p hm)]
-  · rw [hh.document]
-    revert h₄
-    cases s.document with
-    | none => intro _; rfl
-    | some r => intro h₄; exact congrArg some (hA.addr r (by simpa only [Nat.blt_eq] using h₄))
+  · rw [hh.documents]
+    exact List.map_congr_left fun r hm => hA.addr r (by simpa only [Nat.blt_eq] using List.all_eq_true.1 h₄ r hm)
   · rw [hh.assembly]
     simp only [Filling.assembly, hA.map h₅, addrs_agree hA h₆, addrs_agree hA h₇]
 
@@ -149,7 +146,7 @@ theorem PageFilled.comp {O O' O'' : Outside → Outside → Prop} {s t u : Web.S
   turn := h'.turn.trans h.turn
   returning := h'.returning.trans h.returning
   resume := h'.resume.trans h.resume
-  document := by rw [h'.document, h.document, Option.map_map]; rfl
+  documents := by rw [h'.documents, h.documents, List.map_map]; rfl
   registered := h'.registered.trans h.registered
   assembly := by rw [h'.assembly, h.assembly, assembly_comp]
 
@@ -164,14 +161,14 @@ include hR hh
 theorem enqueueAMicrotask_alike (task : Value M) :
     AnswersAlike to F R (PageFilled F O) (Web.enqueueAMicrotask task k σ s) (Web.enqueueAMicrotask (F.val task) k' τ t) := by
   obtain ⟨o, rfl, hh⟩ := hh.to_page
-  obtain ⟨ledger, tasks, microtasks, parallel, clock, made, turn, returning, resume, page, document, events, server, registered, assembly⟩ := s
+  obtain ⟨ledger, tasks, microtasks, parallel, clock, made, turn, returning, resume, page, documents, events, server, registered, assembly⟩ := s
   cases turn with
   | nothing => exact .value (v := .enum _) hR { hh with microtasks := map_snoc F.work microtasks ⟨task, ledger.current⟩ }
   | _ => exact .stop
 
 theorem hasAMicrotask_alike : AnswersAlike to F R (PageFilled F O) (Web.hasAMicrotask k σ s) (Web.hasAMicrotask k' τ t) := by
   obtain ⟨o, rfl, hh⟩ := hh.to_page
-  obtain ⟨ledger, tasks, microtasks, parallel, clock, made, turn, returning, resume, page, document, events, server, registered, assembly⟩ := s
+  obtain ⟨ledger, tasks, microtasks, parallel, clock, made, turn, returning, resume, page, documents, events, server, registered, assembly⟩ := s
   cases microtasks with
   | cons w ws => exact .value (v := .bool true) hR hh
   | nil => cases resume with
@@ -180,7 +177,7 @@ theorem hasAMicrotask_alike : AnswersAlike to F R (PageFilled F O) (Web.hasAMicr
 
 theorem dequeueAMicrotask_alike : AnswersAlike to F R (PageFilled F O) (Web.dequeueAMicrotask k σ s) (Web.dequeueAMicrotask k' τ t) := by
   obtain ⟨o, rfl, hh⟩ := hh.to_page
-  obtain ⟨ledger, tasks, microtasks, parallel, clock, made, turn, returning, resume, page, document, events, server, registered, assembly⟩ := s
+  obtain ⟨ledger, tasks, microtasks, parallel, clock, made, turn, returning, resume, page, documents, events, server, registered, assembly⟩ := s
   cases microtasks with
   | nil => exact .stop
   | cons w ws => exact .value hR { hh with microtasks := rfl, causes := rfl, current := rfl, resume := rfl }
@@ -201,7 +198,7 @@ theorem newUniqueInternalValue_alike : AnswersAlike to F R (PageFilled F O) (Web
 
 theorem leaveTheCause_alike : AnswersAlike to F R (PageFilled F O) (Web.leaveTheCause k σ s) (Web.leaveTheCause k' τ t) := by
   obtain ⟨o, rfl, hh⟩ := hh.to_page
-  obtain ⟨ledger, tasks, microtasks, parallel, clock, made, turn, returning, resume, page, document, events, server, registered, assembly⟩ := s
+  obtain ⟨ledger, tasks, microtasks, parallel, clock, made, turn, returning, resume, page, documents, events, server, registered, assembly⟩ := s
   cases returning with
   | nil => exact .stop
   | cons c cs => exact .value (v := .enum _) hR { hh with returning := rfl, current := rfl }

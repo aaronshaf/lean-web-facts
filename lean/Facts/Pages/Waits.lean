@@ -27,8 +27,8 @@ theorem Click.check_sound {src out : Source} (h : Pages.agrees (Click.pages.load
 def Dom.pages : Pages where
   watch p hp := Dom.watch p hp (Dom.made p) rfl
   copies _ _ :=
-    { refs := fun s => s.document.toList
-      moved := fun f s => { s with document := s.document.map f, ledger := { s.ledger with effects := [], errors := [] } }
+    { refs := fun s => s.documents
+      moved := fun f s => { s with documents := s.documents.map f, ledger := { s.ledger with effects := [], errors := [] } }
       rest := fun s => mixHash (mixHash (hash s.clock) (hash s.made)) (mixHash (hash s.ledger.causes) (hash s.ledger.current))
       taken := fun s => { s with ledger := { s.ledger with effects := [], errors := [] } } }
 

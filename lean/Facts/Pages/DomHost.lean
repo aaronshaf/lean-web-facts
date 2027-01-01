@@ -171,11 +171,15 @@ theorem isQuiet_eq {O : Outside → Outside → Prop} {s t : Web.State M} (hh : 
   unfold isQuiet
   rw [hh.tasks, hh.microtasks, hh.parallel, hh.registered, hh.turn, List.isEmpty_map, List.isEmpty_map, List.isEmpty_map]
 
+theorem theDocument_eq {O : Outside → Outside → Prop} {s t : Web.State M} (hh : PageFilled F O s t) : theDocument t = (theDocument s).map F.addr := by
+  unfold theDocument
+  rw [hh.documents, List.head?_map]
+
 /-- The visitor can click the same elements in both runs. -/
 theorem theElementThatIsClicked_alike (nb : F.both = false) (h : Fills M F R) (hR : R σ τ) {HR : Web.State M → Web.State M → Prop} {O : Outside → Outside → Prop} {s t : Web.State M}
     (hh : PageFilled F O s t) (hn : HR s t) (k k' : Nat) : AnswersAlike Eq F R HR (theElementThatIsClicked k σ s) (theElementThatIsClicked k' τ t) := by
   unfold theElementThatIsClicked
-  rw [isQuiet_eq hh, hh.document]
+  rw [isQuiet_eq hh, theDocument_eq hh]
   split
   · next ps hq hp =>
     obtain ⟨d, hd, hp⟩ := Option.bind_eq_some_iff.1 hp
@@ -274,7 +278,7 @@ theorem host_goes (nb : F.both = false) (h : Fills M F R) (hF : F.Knows K) (S : 
       (fun _ _ _ => rfl) k k' hR hh).inside forget_under)
 
 /-- All that can happen where an operation waits. -/
-def events (alg : AlgId) (σ : M.Store) (s : Web.State M) : List Host.Choice := match Nat.beq alg n%"Dom.TheElementThatIsClicked", s.document.bind (written σ) with
+def events (alg : AlgId) (σ : M.Store) (s : Web.State M) : List Host.Choice := match Nat.beq alg n%"Dom.TheElementThatIsClicked", (theDocument s).bind (written σ) with
   | true, some ps => allClicks (elementsOf ps)
   | _, _ => []
 
@@ -405,7 +409,7 @@ theorem isAlone_spec {s : Web.State M} (h : isAlone s = true) : Alone (outside s
 /-- Whether a host that has nothing to do keeps the same as another one, with its addresses elsewhere. -/
 def isSame (T : Filling M.toSorts) (s t : Web.State M) : Bool :=
   isQuiet s && isQuiet t && decide (t.ledger.causes = s.ledger.causes) && decide (t.ledger.current = s.ledger.current) && decide (t.clock = s.clock) && decide (t.made = s.made) &&
-    decide (t.returning = s.returning) && decide (t.resume = s.resume) && decide (t.document = s.document.map T.addr) && isUnused s.assembly && isUnused t.assembly
+    decide (t.returning = s.returning) && decide (t.resume = s.resume) && decide (t.documents = s.documents.map T.addr) && isUnused s.assembly && isUnused t.assembly
 
 theorem isSame_sound {T : Filling M.toSorts} {s t : Web.State M} (h : isSame T s t = true) : PageFilled T (fun _ _ => True) s t := by
   simp only [isSame, isQuiet, Bool.and_eq_true, decide_eq_true_eq, List.isEmpty_iff, Bool.not_eq_true'] at h
@@ -433,12 +437,12 @@ variable {es : List Entry} {agent agent₀ agent' : Ref} {k k' : Nat} {s b t : W
 
 /-- What the page shows where it waits. -/
 theorem shown_sound (h : Fills M F R) (hR : R σ τ) (hh : PageUnder agent agent' (fun _ => Follows es) F k k' s t) (hs : logOf s = []) {ps : List (Piece M.toSorts)} {bits : List Bit}
-    (hp : s.document.bind (written σ) = some ps) (hb : sightOf ps = some bits) :
-    shown (Host.Observation.ofLedger t.ledger (seen τ t.document) .completed) = view es (textOf F.unknown bits) := by
+    (hp : (theDocument s).bind (written σ) = some ps) (hb : sightOf ps = some bits) :
+    shown (Host.Observation.ofLedger t.ledger (seen τ (theDocument t)) .completed) = view es (textOf F.unknown bits) := by
   obtain ⟨fs, h₁, h₂⟩ := hh.page.outside.logged
   obtain rfl : fs = [] := (logOf_eq h₁).symm.trans hs
   rw [List.append_nil] at h₂
-  rw [(h₂.of_entries (l' := t.ledger) rfl rfl).shown, hh.page.document, seen_sound h hR hp hb]
+  rw [(h₂.of_entries (l' := t.ledger) rfl rfl).shown, theDocument_eq hh.page, seen_sound h hR hp hb]
 
 /-- After an event the page is in the next state, and its log goes on. -/
 theorem next_sound (hs : isSame T b s = true) (hq : isSilent b = true) (ha : isAlone b = true) (hT : T.addr agent₀ = agent)
@@ -472,7 +476,7 @@ def watch (p : EcmaEngine.Profile) (hp : p ∈ Page.browsers) (m : Made p) (hm :
   isEvent _ ch x := ch = x
   events a _ σ s := events (M := Page.M p) a σ s
   Sight := List Bit
-  sight _ σ s := (s.document.bind (written (M := Page.M p) σ)).bind sightOf
+  sight _ σ s := ((theDocument s).bind (written (M := Page.M p) σ)).bind sightOf
   text u bits := textOf (M := Page.M p) u bits
   fits T b w := isSame (M := Page.M p) T b w && isSilent b && isAlone b
   begins agent T b t k := match isSame (M := Page.M p) T b t && isSilent b && isAlone b && isAlone t && decide (T.addr agent = agentOf p m.program) with

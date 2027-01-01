@@ -225,9 +225,11 @@ that asks for it stops: `SVGElement`, `WebAssembly`, `GPU`, `fetch`. -/
 /-- Whether a text has one of these algorithms. -/
 def hasOneOf (ids : List Name) (P : Notation.Program) : Bool := ids.any P.algs.contains
 
-/-- The programs of Infra, Web IDL, DOM, HTML, URL and Encoding, each found by an algorithm that it has, so that the version is lean-web's. -/
+/-- The programs of Infra, Web IDL, DOM, HTML, URL and Encoding, each found by an algorithm that it has, so that the version is lean-web's. HTML queues a task that fires an event for each
+promise that is rejected without a handler. This page has its own steps for these (`Page.tracker`), since it stops where a script listens to that event. -/
 def texts : List Notation.Program :=
-  Run.Interfaces.webs.filter (hasOneOf [n%"MapOf", n%"CreateAnInterfaceObject", n%"Dispatch", n%"PrepareToRunScript", n%"URLParser", n%"UTF8Encode"])
+  (Run.Interfaces.webs.filter (hasOneOf [n%"MapOf", n%"CreateAnInterfaceObject", n%"Dispatch", n%"PrepareToRunScript", n%"URLParser", n%"UTF8Encode"])).map fun p =>
+    { p with fills := p.fills.filter fun a => !Nat.beq a.id Page.tracker.id }
 
 /-- What these texts say that an agent has from the start: each is an operation that gives an Agent Record what it lacks of that. -/
 def ofAnAgent : List Name := Run.Interfaces.ofAnAgent.filter fun a => texts.any (·.algs.contains a)
@@ -267,8 +269,8 @@ def page : Notation.Program where
       noBehaviorOfHTML n%"activation behavior of html", noBehaviorOfHTML n%"legacy-pre-activation behavior of html",
       noBehaviorOfHTML n%"legacy-canceled-activation behavior of html",
       makesAnEvent n%"new UIEvent", makesAnEvent n%"new MouseEvent", makesAnEvent n%"new PointerEvent", Page.dontKnow,
-      operation n%"Idl.TheGlobal" [] [.return_ 1 (str u%"Window")], Host.Test.atomic n%"Dom.TheElementThatIsClicked" [], Host.Test.atomic n%"KeepTheDocument" [n%"document"],
-      Host.Test.atomic n%"LogAnError" [n%"kind", n%"thrown", n%"string"]]).map fun a => (a.id, a))
+      operation n%"Idl.TheGlobal" [] [.return_ 1 (str u%"Window")], Host.Test.atomic n%"Dom.TheElementThatIsClicked" [], Host.Test.atomic n%"KeepTheDocument" [n%"document"]]).map
+        fun a => (a.id, a))
   tables := .ofEntries ((tablesByMark, Names.ofInterfaces.map fun (i, _) => (.algorithm (tableFor i), .enum (tableFor i))) :: tables ++ Page.tables)
   fills := [Run.Interfaces.requiresGlobalObject, Run.Interfaces.requiresGlobalThis, Run.Interfaces.createGlobalObject, defineGlobalProperties, Page.tracker]
 
@@ -431,6 +433,9 @@ def Piece.shown : Piece M.toSorts → String
   | .name v => match v with | .str s => Web.text s | _ => "?"
   | .data v => match v with | .str s => escaped (Web.text s) | _ => "?"
 
+/-- The document of the page. The host keeps all those that are fully active, and here there is one. -/
+def theDocument (s : Web.State M) : Option Ref := s.documents.head?
+
 /-- What one sees of the page's document. -/
 def seen (σ : M.Store) (d : Option Ref) : String := match d.bind (written σ) with
   | some ps => String.join (ps.map Piece.shown)
@@ -451,7 +456,7 @@ def isQuiet (s : Web.State M) : Bool := s.tasks.isEmpty && s.microtasks.isEmpty 
 
 /-- `Dom.TheElementThatIsClicked ( )`: the page waits until the visitor clicks an element. It stops where something else could happen meanwhile, a timer or the answer to a
 request. -/
-def theElementThatIsClicked : Host.Op M (Web.State M) := fun _ σ s => match isQuiet s, s.document.bind (written σ) with
+def theElementThatIsClicked : Host.Op M (Web.State M) := fun _ σ s => match isQuiet s, (theDocument s).bind (written σ) with
   | true, some ps => .choose fun ch => (clicked (elementsOf ps) ch).map fun o => (.obj o, σ, s)
   | false, _ => .stop (.unsupported n%"something else that can happen while the page waits for its visitor")
   | true, none => .stop (.unsupported n%"a document with too many nodes")
@@ -518,7 +523,7 @@ def scriptRun (m : Made p) : ScriptRun (Page.M p) where
   P := m.program
   H := H p m.program m.source
   start := start m
-  observe c := Host.Observation.ofLedger c.host.ledger (seen c.store c.host.document) .completed
+  observe c := Host.Observation.ofLedger c.host.ledger (seen c.store (theDocument c.host)) .completed
 
 end
 

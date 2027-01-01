@@ -202,7 +202,7 @@ theorem pageOps_go (nb : F.both = false) (h : Fills M F R) (hF : F.Knows K) {O :
 
 /-- The names of the operations of `Web.Bindings.bindings`. -/
 def bindingNames : List Name := [n%"DeclareTheInterfaces", n%"TheIDLDeclarations", n%"TheInterface", n%"TheIDLType", n%"TheAlgorithmsOfAllTexts", n%"WasCreatedBefore",
-  n%"PerformTheMethodSteps", n%"OwnStringKeysInOrder", n%"StartRecordingTaskTime"]
+  n%"PerformTheMethodSteps", n%"OwnStringKeysInOrder", n%"NamesOfWhatAnObjectHas", n%"PerformTheStepsGiven", n%"StartRecordingTaskTime"]
 
 /-- Neither a hook of the standard nor an operation of a page has the name of one of these. -/
 theorem bindings_alone {S : Web.Bindings.Source} {agent : Ref} {alg : AlgId} {args : List (Value M)} {g : Web.StoreOp M} (hg : Web.Bindings.bindings S agent alg args = some g) :
@@ -224,6 +224,9 @@ theorem bindings_alone {S : Web.Bindings.Source} {agent : Ref} {alg : AlgId} {ar
     simp only [List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
     obtain ⟨rfl, -⟩ := hm
     exact ⟨by decide, rfl, by cases this <;> rfl⟩
+  · have hm := called_mem hg
+    simp only [List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
+    rcases hm with ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> exact ⟨by decide, rfl, rfl⟩
   · have hm := called_mem hg
     simp only [List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
     obtain ⟨rfl, -⟩ := hm
@@ -254,7 +257,7 @@ theorem onStore_alike {to : Host.Choice → Host.Choice → Prop} {HR : Web.Stat
 /-- WebAssembly has none of these names. -/
 theorem assembly_alone (args : List (Value M)) : ∀ alg ∈ bindingNames, Web.Assembly.own alg args = none := by
   simp only [bindingNames, List.forall_mem_cons, List.not_mem_nil, false_imp_iff, implies_true, and_true]
-  rcases args with _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩⟩⟩ <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  rcases args with _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩⟩⟩ <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-! ## The host -/
 
