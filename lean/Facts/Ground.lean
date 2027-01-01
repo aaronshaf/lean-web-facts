@@ -18,11 +18,11 @@ open Ecma Ecma.Machine
 /-- Of whatever something is known with `K`, something is known with `K'`, too. -/
 structure Knowledge.Less {S : Sorts} (K K' : Knowledge S) : Prop where
   shape : ∀ r, (K.shape r).isSome = true → (K'.shape r).isSome = true
-  marks : ∀ r, (K.marks r).isKnown = true → (K'.marks r).isKnown = true
+  marks : ∀ n r, (K.marks r).isIn n r = true → (K'.marks r).isIn n r = true
 
-theorem Knowledge.Less.refl {S : Sorts} (K : Knowledge S) : K.Less K := ⟨fun _ h => h, fun _ h => h⟩
+theorem Knowledge.Less.refl {S : Sorts} (K : Knowledge S) : K.Less K := ⟨fun _ h => h, fun _ _ h => h⟩
 
-theorem Knowledge.nothing_less {S : Sorts} (K : Knowledge S) : Knowledge.nothing.Less K := ⟨fun _ h => Bool.noConfusion h, fun _ h => Bool.noConfusion h⟩
+theorem Knowledge.nothing_less {S : Sorts} (K : Knowledge S) : Knowledge.nothing.Less K := ⟨fun _ h => Bool.noConfusion h, fun _ _ h => Bool.noConfusion h⟩
 
 section
 variable {S : Sorts} {K K' : Knowledge S} {n m : Nat} (hK : K.Less K') (hn : n ≤ m)
@@ -36,8 +36,7 @@ theorem Knowledge.within_mono : ∀ {v : Val S}, K.within n v = true → K'.with
   | .real x, h => by
     simp only [Knowledge.within] at h ⊢
     split at h
-    · simp only [Bool.or_eq_true, Nat.blt_eq] at h ⊢
-      exact h.imp (hK.marks _) fun h => Nat.lt_of_lt_of_le h hn
+    · exact OfMark.isIn_mono hn (hK.marks _ _ h)
     · rfl
   | .obj r, h | .list r, h | .record r, h | .node r _, h => by
     simp only [Knowledge.within, Nat.blt_eq] at h ⊢
@@ -265,11 +264,13 @@ theorem addr_inj {t : Table} {size : Nat} (h : t.goesBack (size - P.store.size) 
     rw [P.addr_own, P.addr_own] at e
     rw [Table.addr_inj h (Nat.add_left_cancel e)]
 
-/-- The filling with these addresses, with what the unknowns are. -/
-def fill (t : Table) (size : Nat) (h : t.goesBack (size - P.store.size) = true) (unknown : Ref → Option (LanguageValue sorts)) : Filling sorts where
+/-- The filling with these addresses, with what the unknowns are, and what the marks hide. -/
+def fill (t : Table) (size : Nat) (h : t.goesBack (size - P.store.size) = true) (unknown : Ref → Option (LanguageValue sorts))
+    (marks : Nat → Option (Thing sorts) := fun _ => none) : Filling sorts where
   addr := P.addr t size
   addr_inj := P.addr_inj h
   unknown := unknown
+  marks := marks
 
 /-- Whether each cell of a state is in `τ` where the filling says. It looks at a cell of the ground only where the state or `τ` has another one. -/
 def fits (F : Filling sorts) (b τ : Store) : Bool :=
@@ -277,26 +278,26 @@ def fits (F : Filling sorts) (b τ : Store) : Bool :=
   changed G.store b here && changed P.store τ fun s => !Nat.blt (P.number s) G.store.size || here (P.number s)
 
 /-- spec 020 FR2: then the store is the state with its unknowns filled in and its cells elsewhere, and garbage beside them. -/
-theorem fits_sound {P : G.Place} {t : Table} {b τ : Store} {u : Ref → Option (LanguageValue sorts)} (hu : ∀ r : Nat, r < G.store.size → u r = none)
-    (hs : b.size = G.store.size + t.to.size) (h : t.goesBack (τ.size - P.store.size) = true) (hf : P.fits (P.fill t τ.size h u) b τ = true) :
-    Filled (P.fill t τ.size h u) b τ := by
+theorem fits_sound {P : G.Place} {t : Table} {b τ : Store} {u : Ref → Option (LanguageValue sorts)} {m : Nat → Option (Thing sorts)} (hu : ∀ r : Nat, r < G.store.size → u r = none)
+    (hs : b.size = G.store.size + t.to.size) (h : t.goesBack (τ.size - P.store.size) = true) (hf : P.fits (P.fill t τ.size h u m) b τ = true) :
+    Filled (P.fill t τ.size h u m) b τ := by
   simp only [fits, Bool.and_eq_true] at hf
   obtain ⟨-, old, new⟩ := changed_spec hf.1
   obtain ⟨hle, there, -⟩ := changed_spec hf.2
-  have next (k : Nat) : (P.fill t τ.size h u).addr (b.size + k) = τ.size + k := by
+  have next (k : Nat) : (P.fill t τ.size h u m).addr (b.size + k) = τ.size + k := by
     show P.addr t τ.size (b.size + k) = τ.size + k
     have e := (Table.addr_after (t := t) (size := τ.size - P.store.size) (r := t.to.size + k) (Array.getElem?_eq_none_iff.2 (by omega))).2
     rw [hs, Nat.add_assoc, P.addr_own, e]; omega
-  have same : Agree (Knowledge.nothing (S := sorts)) G.store.size P.filling (P.fill t τ.size h u) := by
-    have at_ (r : Nat) (hr : r < G.store.size) : P.filling.addr r = (P.fill t τ.size h u).addr r := (P.addr_ground t τ.size hr).symm
-    refine ⟨at_, fun r hr => ?_, fun r _ => P.pure.marks r⟩
+  have same : Agree (Knowledge.nothing (S := sorts)) G.store.size P.filling (P.fill t τ.size h u m) := by
+    have at_ (r : Nat) (hr : r < G.store.size) : P.filling.addr r = (P.fill t τ.size h u m).addr r := (P.addr_ground t τ.size hr).symm
+    refine ⟨at_, fun r hr => ?_, fun r h => by cases h⟩
     have hr : r < G.store.size := hr.resolve_left Bool.noConfusion
-    rw [P.filling.val_sym (P.pure.unknown r), (P.fill t τ.size h u).val_sym (r := r) (hu r hr), at_ r hr]
+    rw [P.filling.val_sym (P.pure.unknown r), (P.fill t τ.size h u m).val_sym (r := r) (hu r hr), at_ r hr]
   refine ⟨next, fun (r : Nat) => ?_⟩
   by_cases hr : r < b.size
   · by_cases hg : r < G.store.size
     · rcases old r hg with e | h'
-      · have addr : (P.fill t τ.size h u).addr r = P.filling.addr r := P.addr_ground t τ.size hg
+      · have addr : (P.fill t τ.size h u m).addr r = P.filling.addr r := P.addr_ground t τ.size hg
         rcases there _ (P.filled.addr_lt hg) with e' | h'
         · rw [e, addr, e']
           have hc := P.filled.cells r

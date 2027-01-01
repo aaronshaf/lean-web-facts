@@ -28,6 +28,18 @@ def OfMark.known : OfMark → Option Shape
 /-- Whether something is known of the value of the mark. -/
 def OfMark.isKnown (o : OfMark) : Bool := o.known.isSome
 
+/-- Whether the mark `r` can be in something that has its cells below `n`. It can if something is known of it, or if its number is below `n`, too. One that is no unknown can't. -/
+def OfMark.isIn (n r : Nat) : OfMark → Bool
+  | .unused => false
+  | .anything => Nat.blt r n
+  | .integer _ _ => true
+
+theorem OfMark.isIn_mono {n m r : Nat} (hn : n ≤ m) {o : OfMark} (h : o.isIn n r = true) : o.isIn m r = true := by
+  cases o with
+  | unused => cases h
+  | anything => simp only [isIn, Nat.blt_eq] at h ⊢; exact Nat.lt_of_lt_of_le h hn
+  | integer => rfl
+
 /-- What is known of the unknowns: the shape of each, and which of them is the value that an operation gives for some others. `marks` says it of the marks: of one that
 nobody speaks of, nothing is known. The last three only help to find things again, so nobody has to trust them: `origin` says which operation an unknown is the value of, for which arguments,
 `is` which Number or String it is, where the answer to a question said so, and `near` which integers it was compared with last: one that is not greater, and one that is greater. -/
