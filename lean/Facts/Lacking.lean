@@ -61,6 +61,15 @@ def Knowledge.lacksToTest (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) (
   | .implies c d => match K.test E L c σ with
     | .ok _ σ => K.lacksToTest E L σ d
     | .fail _ _ => K.lacksToTest E L σ c
+  | .isByValue a bs => K.lacksForOne E L σ (a :: bs) <|> match K.evalAll E L (a :: bs) σ with
+    | .ok (v :: ws) _ => (K.isOneOfByValue v ws).lacks
+    | _ => none
+  | .containsByValue xs x => K.lacksForOne E L σ [xs, x] <|> match K.evalAll E L [xs, x] σ with
+    | .ok [.list r, v] σ => (K.isOneOfByValue v (M.elems σ r)).lacks
+    | _ => none
+  | .compareByValue op a b => K.lacksForOne E L σ [a, b] <|> match K.evalAll E L [a, b] σ with
+    | .ok [v, w] _ => if K.isNumber v && K.isNumber w then (K.isOrdered op v w).lacks else none
+    | _ => none
   | .isA e t => K.lacksFor E L σ e <|> match K.eval E L e σ with
     | .ok v σ => (K.isOf E σ t v).lacks
     | .fail _ _ => none
@@ -68,8 +77,6 @@ def Knowledge.lacksToTest (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) (
   | .pred p es => K.lacksForOne E L σ es <|> match K.evalAll E L es σ with
     | .ok vs σ => if K.clears vs then none else (K.asksUnknown σ p vs).lacks
     | .fail _ _ => none
-  | .isByValue a bs => K.lacksForOne E L σ (a :: bs)
-  | .compareByValue _ a b | .containsByValue a b => K.lacksForOne E L σ [a, b]
 /-- What is lacking for the first of some conditions that has no answer. -/
 def Knowledge.lacksToTestOne (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) (σ : M.Store) : List Test → Lacks M.toSorts
   | [] => none

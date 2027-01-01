@@ -81,17 +81,22 @@ variable {M : Model} {K : Knowledge M.toSorts} {H : HostOps M} (alg : AlgId) (pc
 theorem returnValue_goes_on {C : Prop} {v : Value M} {σ : M.Store} {x : Config M H} {f : H.Choice → Option (Config M H)} (hn : returnValue dst fs cx ag h k v σ = .needs x f) : C := by
   unfold returnValue at hn; split at hn <;> cases hn
 
+/-- Only a call can wait for a choice. It waits for what the operation that it calls asks for, and nothing can happen that this one doesn't allow. -/
 theorem exec_needs {P : Machine.Program} {σ : M.Store} {i : Instr} {x : Config M H} {f : H.Choice → Option (Config M H)}
-    (hn : K.exec alg pc L dst fs cx ag (k + 1) p H h ⟨P, fs, cx, ag⟩ σ i = .needs x f) : x = ⟨.alg alg pc L dst :: fs, cx, ag, σ, h, k⟩ := by
+    (hn : K.exec alg pc L dst fs cx ag (k + 1) p H h ⟨P, fs, cx, ag⟩ σ i = .needs x f) : x = ⟨.alg alg pc L dst :: fs, cx, ag, σ, h, k⟩ ∧
+      ∃ d callee args vs σ' t g, i = .call d callee args ∧ K.evalArgs ⟨P, fs, cx, ag⟩ L args σ = .ok vs σ' ∧ resolve ⟨P, fs, cx, ag⟩ σ' callee vs = .ok t ∧
+        H.op t.alg t.args (k + 1) σ' h = .choose g ∧ ∀ ch, g ch = none → f ch = none := by
   cases i with
-  | call d g args =>
+  | call d callee args =>
     simp only [Knowledge.exec] at hn
     unfold Knowledge.callWith at hn
     split at hn
-    · split at hn
+    · next vs σ' hv =>
+      split at hn
       · unfold refused at hn; split at hn <;> cases hn
       · split at hn
-        · unfold Knowledge.enter at hn
+        · next t ht =>
+          unfold Knowledge.enter at hn
           split at hn
           · split at hn
             · unfold started at hn; split at hn <;> cases hn
@@ -103,7 +108,7 @@ theorem exec_needs {P : Machine.Program} {σ : M.Store} {i : Instr} {x : Config 
               · unfold started at hn; split at hn <;> cases hn
               · cases hn
               · cases hn
-            · cases hn; rfl
+            · next g hg => cases hn; exact ⟨rfl, d, callee, args, vs, σ', t, g, rfl, hv, ht, hg, fun ch hch => by simp only [hch]⟩
             · cases hn
           · cases hn
         · cases hn
@@ -134,7 +139,34 @@ theorem needs_same {P : Machine.Program} {c x : Config M H} {f : H.Choice → Op
   · next e =>
     cases e
     split at hn
-    · exact exec_needs _ _ _ _ _ _ _ _ _ _ hn
+    · exact (exec_needs _ _ _ _ _ _ _ _ _ _ hn).1
+    · cases hn
+  · cases hn
+
+/-- The operation that the next step calls, with its arguments, and the store that it sees. -/
+def Knowledge.calls (K : Knowledge M.toSorts) (P : Machine.Program) (c : Config M H) : Option (AlgId × List (Value M) × M.Store) :=
+  match c with
+  | ⟨.alg alg pc L _ :: fs, cx, ag, σ, _, _⟩ => match fetch P alg pc with
+    | some ⟨_, .call _ f args⟩ => match K.evalArgs ⟨P, fs, cx, ag⟩ L args σ with
+      | .ok vs σ => match resolve ⟨P, fs, cx, ag⟩ σ f vs with
+        | .ok t => some (t.alg, t.args, σ)
+        | .error _ => none
+      | .fail _ _ => none
+    | _ => none
+  | _ => none
+
+/-- A run that waits for a choice waits for the operation that it calls. So that one says everything that can happen. -/
+theorem needs_calls {P : Machine.Program} {c x : Config M H} {f : H.Choice → Option (Config M H)} (hn : K.step P H c = .needs x f) :
+    ∃ a args σ g, K.calls P c = some (a, args, σ) ∧ H.op a args (c.steps + 1) σ c.host = .choose g ∧ ∀ ch, g ch = none → f ch = none := by
+  obtain ⟨fs, cx, ag, σ, h, k⟩ := c
+  unfold Knowledge.step at hn
+  split at hn
+  · next e =>
+    cases e
+    split at hn
+    · next hi =>
+      obtain ⟨-, d, callee, args, vs, σ', t, g, rfl, hv, ht, hg, hf⟩ := exec_needs _ _ _ _ _ _ _ _ _ _ hn
+      exact ⟨t.alg, t.args, σ', g, by simp only [Knowledge.calls, hi, hv, ht], hg, hf⟩
     · cases hn
   · cases hn
 
