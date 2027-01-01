@@ -242,17 +242,6 @@ def Knowledge.amongIn (K : Knowledge M.toSorts) (byValue : Bool) (v : Value M) :
     | some false => K.amongIn byValue v ws
     | none => none
 
-theorem Knowledge.amongByValue_sound (hF : F.Knows K) {v : Value M} : ∀ {ws : List (Value M)} {b : Bool}, K.amongIn true v ws = some b →
-    isAmongByValue (F.val v) (ws.map F.val) = b
-  | [], _, h => by cases h; rfl
-  | w :: ws, b, h => by
-    unfold Knowledge.amongIn at h
-    have hs {c : Bool} (h : K.sameIn true v w = some c) : isSameByValue (F.val v) (F.val w) = c := Knowledge.sameIn_sound hF h
-    split at h
-    · next h' => cases h; simp only [List.map_cons, isAmongByValue, hs h']
-    · next h' => simp only [List.map_cons, isAmongByValue, hs h']; exact Knowledge.amongByValue_sound hF h
-    · cases h
-
 theorem intervalLe_eq (hF : F.Knows K) {v w : Value M} (hv : K.of v = none) (hw : K.of w = none) : intervalLe (F.val v) (F.val w) = intervalLe v w := by
   cases v <;> first
     | (rw [hF.sym hv] <;> rfl)

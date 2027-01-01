@@ -148,16 +148,30 @@ def Knowledge.firstIsAmong (K : Knowledge M.toSorts) (vs : List (Value M)) (_ : 
   | v :: ws => orRefuse (K.isOneOf v ws).toOption
   | _ => badTest
 
+/-- Whether a value is another one by value, when that is known. A Number that isn't known can have any mathematical value, and nobody asks which. -/
+def Knowledge.isItByValue (K : Knowledge M.toSorts) (v w : Value M) : Told M.toSorts Bool :=
+  match K.sameIn true v w, isMathematical v || isMathematical w with
+  | some b, _ => .ok b
+  | none, false => K.isIt v w
+  | none, true => .error none
+
+def Knowledge.isOneOfByValue (K : Knowledge M.toSorts) (v : Value M) : List (Value M) → Told M.toSorts Bool
+  | [] => .ok false
+  | w :: ws => match K.isItByValue v w with
+    | .ok true => .ok true
+    | .ok false => K.isOneOfByValue v ws
+    | .error e => .error e
+
 /-- "`xs` contains `x`", by value. -/
 def Knowledge.listHasByValue (K : Knowledge M.toSorts) (vs : List (Value M)) (σ : M.Store) : Except Fault Bool :=
   match vs with
-  | [.list r, v] => orRefuse (K.amongIn true v (M.elems σ r))
+  | [.list r, v] => orRefuse (K.isOneOfByValue v (M.elems σ r)).toOption
   | vs => K.listHas vs σ
 
 /-- "`a` is one of" the others, by value. -/
 def Knowledge.firstIsAmongByValue (K : Knowledge M.toSorts) (vs : List (Value M)) (_ : M.Store) : Except Fault Bool :=
   match vs with
-  | v :: ws => orRefuse (K.amongIn true v ws)
+  | v :: ws => orRefuse (K.isOneOfByValue v ws).toOption
   | _ => badTest
 
 /-- "`a` is `b`" -/
@@ -169,6 +183,15 @@ def Knowledge.areSame (K : Knowledge M.toSorts) (vs : List (Value M)) (_ : M.Sto
 /-- "`a` < `b`" and the like. What is known is compared as the machine does it. -/
 def Knowledge.compareOrder (K : Knowledge M.toSorts) (op : Compare) (vs : List (Value M)) (σ : M.Store) : Except Fault Bool :=
   match Machine.compareTwo op vs σ, vs with
+  | .ok b, _ => .ok b
+  | .error _, [v, w] => match K.isNumber v && K.isNumber w with
+    | true => orRefuse (K.isOrdered op v w).toOption
+    | false => .error unknownFault
+  | .error _, _ => .error unknownFault
+
+/-- The same by value. Two Numbers are compared as elsewhere. -/
+def Knowledge.compareOrderByValue (K : Knowledge M.toSorts) (op : Compare) (vs : List (Value M)) (σ : M.Store) : Except Fault Bool :=
+  match Machine.compareTwoByValue op vs σ, vs with
   | .ok b, _ => .ok b
   | .error _, [v, w] => match K.isNumber v && K.isNumber w with
     | true => orRefuse (K.isOrdered op v w).toOption
@@ -195,7 +218,7 @@ def Knowledge.test (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) : Test �
   | .pred p es, σ => aboutAll (fun vs σ => K.asks E σ p vs) (K.evalAll E L es σ)
   | .isByValue a bs, σ => aboutAll K.firstIsAmongByValue (K.evalAll E L (a :: bs) σ)
   | .isAByValue e t, σ => about (fun v σ => orRefuse (K.isAIn true E σ t v)) (K.eval E L e σ)
-  | .compareByValue op a b, σ => aboutAll (Machine.compareTwoByValue op) (K.evalAll E L [a, b] σ)
+  | .compareByValue op a b, σ => aboutAll (K.compareOrderByValue op) (K.evalAll E L [a, b] σ)
   | .containsByValue xs x, σ => aboutAll K.listHasByValue (K.evalAll E L [xs, x] σ)
 /-- Whether all the conditions hold. -/
 def Knowledge.testAll (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) : List Test → M.Store → Res M Bool
@@ -773,17 +796,56 @@ theorem listHas_says (h : Fills M F R) (hF : F.Knows K) : Says F R (List.map F.v
 
 /-! ### By value -/
 
+theorem isItByValue_sound (hF : F.Knows K) {v w : Value M} {b : Bool} (h : K.isItByValue v w = .ok b) : isSameByValue (F.val v) (F.val w) = b := by
+  unfold Knowledge.isItByValue at h
+  split at h
+  · next hs => cases h; exact Knowledge.sameIn_sound hF hs
+  · next hm =>
+    obtain ⟨hv, hw⟩ := Bool.or_eq_false_iff.1 hm
+    exact (isSameByValue_other ((isMathematical_eq hF v).trans hv) ((isMathematical_eq hF w).trans hw)).trans (isIt_sound hF h)
+  · cases h
+
+theorem isOneOfByValue_sound (hF : F.Knows K) {v : Value M} : ∀ {ws : List (Value M)} {b : Bool}, K.isOneOfByValue v ws = .ok b →
+    isAmongByValue (F.val v) (ws.map F.val) = b
+  | [], _, h => by cases h; rfl
+  | w :: ws, b, h => by
+    unfold Knowledge.isOneOfByValue at h
+    split at h
+    · next hs => cases h; simp only [List.map_cons, isAmongByValue, isItByValue_sound hF hs]
+    · next hs => simp only [List.map_cons, isAmongByValue, isItByValue_sound hF hs]; exact isOneOfByValue_sound hF h
+    · cases h
+
 theorem firstIsAmongByValue_says (hF : F.Knows K) : Says F R (List.map F.val) K.firstIsAmongByValue Machine.firstIsAmongByValue := by
   intro vs σ τ b _ hb
   cases vs with
   | nil => cases hb
-  | cons v vs => exact congrArg Except.ok (Knowledge.amongByValue_sound hF (orRefuse_ok hb))
+  | cons v vs => exact congrArg Except.ok (isOneOfByValue_sound hF (toOption_ok (orRefuse_ok hb)))
 
-theorem compareTwoByValue_says (op : Compare) : Says F R (List.map F.val) (Machine.compareTwoByValue op) (Machine.compareTwoByValue op) := by
+theorem compareOrderByValue_says (hF : F.Knows K) (op : Compare) : Says F R (List.map F.val) (K.compareOrderByValue op) (Machine.compareTwoByValue op) := by
   intro vs σ τ b _ hb
-  rcases vs with _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩ <;> first
-    | (cases hb; done)
-    | exact compareByValue_sound hb
+  unfold Knowledge.compareOrderByValue at hb
+  cases hc : Machine.compareTwoByValue op vs σ with
+  | ok c =>
+    rw [hc] at hb; cases hb
+    rcases vs with _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩ <;> first
+      | (cases hc; done)
+      | exact compareByValue_sound hc
+  | error e =>
+    rw [hc] at hb
+    rcases vs with _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩ <;> first
+      | (cases hb; done)
+      | skip
+    simp only at hb
+    split at hb
+    · next hn =>
+      rw [Bool.and_eq_true] at hn
+      obtain ⟨x, hv⟩ := isNumber_sound hF hn.1
+      obtain ⟨y, hw⟩ := isNumber_sound hF hn.2
+      have h := isOrdered_sound hF hv hw (toOption_ok (orRefuse_ok hb))
+      show compareByValue op (F.val v) (F.val w) = _
+      rw [hv, hw] at h ⊢
+      exact h
+    · cases hb
 
 /-- A value that isn't in a List is looked for as elsewhere. -/
 theorem listHasByValue_other {vs : List (Value M)} (hn : ∀ r v, vs ≠ [.list r, v]) (σ : M.Store) : Machine.listHasByValue vs σ = Machine.listHas vs σ := by
@@ -805,7 +867,7 @@ theorem listHasByValue_says (h : Fills M F R) (hF : F.Knows K) : Says F R (List.
   split at hb
   · next r v =>
     show Except.ok (isAmongByValue (F.val v) (M.elems τ (F.addr r))) = _
-    rw [h.elems r hR, Knowledge.amongByValue_sound hF (orRefuse_ok hb)]
+    rw [h.elems r hR, isOneOfByValue_sound hF (toOption_ok (orRefuse_ok hb))]
   · next hn =>
     refine (listHasByValue_other (fun r v e => ?_) τ).trans (listHas_says h hF vs hR hb)
     obtain ⟨w, ws, rfl, hw, e⟩ := List.map_eq_cons_iff.1 e
@@ -846,7 +908,7 @@ theorem test_alike (h : Fills M F R) (hF : F.Knows K) : ∀ (c : Test) {σ τ : 
     simp only [Knowledge.test, Machine.test]
     exact about_alike (eval_alike h hF e hR) fun v _ _ _ hR hb => congrArg Except.ok (Knowledge.isAIn_sound h hF hR (orRefuse_ok hb))
   | .compareByValue op a b, _, _, hR => by
-    simp only [Knowledge.test, Machine.test]; exact aboutAll_alike (evalAll_alike h hF _ hR) (compareTwoByValue_says op)
+    simp only [Knowledge.test, Machine.test]; exact aboutAll_alike (evalAll_alike h hF _ hR) (compareOrderByValue_says hF op)
   | .containsByValue xs x, _, _, hR => by
     simp only [Knowledge.test, Machine.test]; exact aboutAll_alike (evalAll_alike h hF _ hR) (listHasByValue_says h hF)
 theorem testAll_alike (h : Fills M F R) (hF : F.Knows K) : ∀ (cs : List Test) {σ τ : M.Store}, R σ τ →
