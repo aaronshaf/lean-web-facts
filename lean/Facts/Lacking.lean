@@ -96,11 +96,13 @@ def Knowledge.lacksToFind (K : Knowledge M.toSorts) (E : Env M) (L : Locals M) (
 def Knowledge.lacksToCall {H : HostOps M} (K : Knowledge M.toSorts) (ss : List (Summary M)) (P : Machine.Program) (c : Config M H) : Lacks M.toSorts :=
   match c with
   | ⟨.alg alg pc L _ :: fs, cx, ag, σ, _, _⟩ => match fetch P alg pc with
-    | some ⟨_, .call _ f args⟩ => match K.evalArgs ⟨P, fs, cx, ag⟩ L args σ with
-      | .ok vs σ => match resolve ⟨P, fs, cx, ag⟩ σ f vs with
-        | .ok t => (told ss K t.alg t.args).lacks
-        | .error _ => none
-      | .fail _ _ => none
+    | some ⟨_, .call _ f args⟩ => match mayHave ss f with
+      | true => match K.evalArgs ⟨P, fs, cx, ag⟩ L args σ with
+        | .ok vs σ => match resolve ⟨P, fs, cx, ag⟩ σ f vs with
+          | .ok t => (told ss K t.alg t.args).lacks
+          | .error _ => none
+        | .fail _ _ => none
+      | false => none
     | _ => none
   | _ => none
 
