@@ -201,7 +201,7 @@ def covers (K : Knowledge sorts) (a : W.State) (xs : List W.Event) : Bool :=
 def after (ground : Exact.Ground) (budget : Nat) (K : Knowledge sorts) (a : W.State) (x : W.Event) : Option (W.Small K a.agent) :=
   match Knowledge.step (M := Page.M p) K W.page.P (W.host K a.agent) (a.small K) with
   | .needs _ f => match f x with
-    | some c => Exact.follow (answers := Intl.Zones.answers p) K Summary.all W.page.P (W.host K a.agent) (W.inside K a.agent) budget ground.store c
+    | some c => Exact.follow (answers := Intl.Zones.answers p) K (Knowledge.call (M := Page.M p) K Summary.all W.page.P) W.page.P (W.inside K a.agent) budget ground.store c
     | none => none
   | _ => none
 
@@ -255,8 +255,8 @@ theorem Is.goes (hK : Knowledge.Closed (M := Page.M p) K) {ground : Exact.Ground
   rcases each ch x hx with ⟨h, -⟩ | ⟨c₂, d, h, hd, hu⟩
   · rw [hc₁] at h; cases h
   · rw [hc₁] at h; cases h
-    obtain ⟨w', G, hw', hG, hGK, hu', -⟩ := Exact.follow_marks (answers := Intl.Zones.answers p) (to := fun F _ _ => W.isEvent F.unknown) (HR := W.Beside es a.agent) W.right
-      (W.lasts es a.agent) (fun hA hu hi h => W.agrees hA (.inl hu) hi h) hK (fun F hF nb => W.goes hF nb es a.agent) ha (ground.within K) hF h.both hu
+    obtain ⟨w', G, hw', hG, hGK, hu', -⟩ := Exact.follow_marks (answers := Intl.Zones.answers p) (to := fun F _ _ => W.isEvent F.unknown) (HR := W.Beside es a.agent) (.refl _)
+      (Exact.call_skips (answers := Intl.Zones.answers p) (H := W.host K a.agent) (H' := W.page.H) (host := W.inside K a.agent) (HR := W.Beside es a.agent) W.right (W.lasts es a.agent) (fun hA hu hi h => W.agrees hA (.inl hu) hi h) hK) (W.lasts es a.agent) hK (fun F hF nb => W.goes hF nb es a.agent) ha (ground.within K) hF h.both hu
     exact ⟨f', d, w', G, hf', hd, hw', ⟨hG.unknown, fun r s => by rw [hG.unsaid]; exact says r s, fun r => by rw [hG.secret]; exact tells r, fun r => (hG.fixed r).trans (free r)⟩, hGK, hu'⟩
 
 end
