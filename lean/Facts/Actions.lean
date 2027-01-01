@@ -39,25 +39,31 @@ def Knowledge.clearFor (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) (cx 
     | _, _ => true
   | _, _ => true
 
-/-- Whether the two contexts on top of the stack are alone at their addresses: no step looks at another one. -/
-def Knowledge.topAlone (K : Knowledge M.toSorts) (cx : List Ref) : Bool := (cx.take 2).all fun c => !K.shares c
+/-- Whether the context on top of the stack may change, and the one below it is alone at its address: no step looks at another one. -/
+def Knowledge.topAlone (K : Knowledge M.toSorts) : List Ref → Bool
+  | c :: d :: _ => !K.fixes c && !K.shares d
+  | [c] => !K.fixes c
+  | [] => true
 
-theorem topAlone_nothing (cx : List Ref) : (Knowledge.nothing : Knowledge M.toSorts).topAlone cx = true := List.all_eq_true.2 fun _ _ => rfl
+theorem topAlone_nothing (cx : List Ref) : (Knowledge.nothing : Knowledge M.toSorts).topAlone cx = true := by unfold Knowledge.topAlone; split <;> rfl
 
-theorem topAlone_head (hF : F.Knows K) {c : Ref} {cx : List Ref} (h : K.topAlone (c :: cx) = true) : F.shared c = false := hF.may (Bool.and_eq_true_iff.1 h).1
+theorem topAlone_head (hF : F.Knows K) {c : Ref} {cx : List Ref} (h : K.topAlone (c :: cx) = true) : F.fixed c = false := by
+  cases cx with
+  | nil => exact hF.may h
+  | cons d cx => exact hF.may (Bool.and_eq_true_iff.1 h).1
 
-/-- Whether the cell that an action changes is alone at its address (`Filling.shared`), and so is a Symbol that gets to be the key of a property, and each context that it compares. -/
+/-- Whether the cell that an action changes may change (`Filling.fixed`), and alone at its address is a Symbol that gets to be the key of a property. -/
 def Knowledge.mayChange (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) (cx : List Ref) : Action → List (Value M) → Bool
   | .append, _ :: .list r :: _ | .appendAll, _ :: .list r :: _ | .prepend, _ :: .list r :: _ | .insertAt, _ :: .list r :: _ | .remove, _ :: .list r :: _ | .replace, _ :: .list r :: _
   | .removeFirst, .list r :: _ | .removeLast, .list r :: _ | .sortByKey, .list r :: _ | .setMethodsOf, .obj r :: _ | .setInternalMethod, .obj r :: _ | .setFieldNamed, .obj r :: _
   | .setFieldNamed, .record r :: _ | .removeField, .record r :: _ | .createMutable, .record r :: _ | .createImmutable, .record r :: _ | .setBoundValue, .record r :: _
   | .removeBinding, .record r :: _ | .createIndirect, .record r :: _ | .pushContext, .record r :: _ | .setComponent, .record r :: _ | .setResumption, .record r :: _
-  | .replaceEvaluation, .node r _ :: _ | .zeroBytes, .record r :: _ | .storeBytes, _ :: .record r :: _ | .removeOwnProperty, _ :: .obj r :: _ => !K.shares r
+  | .replaceEvaluation, .node r _ :: _ | .zeroBytes, .record r :: _ | .storeBytes, _ :: .record r :: _ | .removeOwnProperty, _ :: .obj r :: _ => !K.fixes r
   | .createDataProperty, k :: .obj r :: _ | .createAccessorProperty, k :: .obj r :: _ | .replaceWithAccessor, k :: .obj r :: _ | .replaceWithData, k :: .obj r :: _
-  | .setAttributes, k :: .obj r :: _ => !K.shares r && K.alone k
+  | .setAttributes, k :: .obj r :: _ => !K.fixes r && K.alone k
   | .restoreContext, _ | .removeContext, _ | .discardResources, _ => K.topAlone cx
-  | .addSynchronization, _ :: .list r :: _ => !K.shares r && match M.field σ E.agent n%"EventsRecord" with
-    | .record record => !K.shares record
+  | .addSynchronization, _ :: .list r :: _ => !K.fixes r && match M.field σ E.agent n%"EventsRecord" with
+    | .record record => !K.fixes record
     | _ => true
   | _, _ => true
 
@@ -71,7 +77,7 @@ theorem mayChange_nothing (E : Env M) (σ : M.Store) (cx : List Ref) (a : Action
 
 /-- A property key that is alone. -/
 theorem Filling.Knows.mayKey (hF : F.Knows K) {v : Value M} (h : K.alone v = true) {k : Key M.toSorts} (hk : v.key? = some k) : F.sharesKey k = false := by
-  cases v <;> cases hk <;> first | rfl | exact hF.may h
+  cases v <;> cases hk <;> first | rfl | exact hF.alone (by simpa only [Knowledge.alone, Bool.not_eq_true'] using h)
 
 /-- An action does with the unknowns filled in what it did, when what it compares is known, and what it changes is alone. -/
 def ActsAlike (a : Action) : Prop :=
@@ -299,7 +305,7 @@ theorem sortedByKey_none (h : Fills M F R) (hR : R σ τ) (both : F.both = true)
 
 /-! ## Objects and execution contexts -/
 
-theorem setMethods_keeps (h : Fills M F R) {o : Ref} (alone : F.shared o = false) : ∀ (ms : List (Name × AlgId)) {σ τ : M.Store}, R σ τ → R (Act.setFields o ms σ) (Act.setFields (F.addr o) ms τ)
+theorem setMethods_keeps (h : Fills M F R) {o : Ref} (alone : F.fixed o = false) : ∀ (ms : List (Name × AlgId)) {σ τ : M.Store}, R σ τ → R (Act.setFields o ms σ) (Act.setFields (F.addr o) ms τ)
   | [], _, _, hR => hR
   | (m, a) :: ms, _, _, hR => setMethods_keeps h alone ms (h.setField o m (.alg a) hR alone)
 
@@ -617,8 +623,10 @@ theorem restoreContext : ActsAlike (M := M) .restoreContext := by
   intro F K R h hF E σ τ hR vs cx hd alone
   act_cases
   next a b c d cx =>
-  have tells (x : Ref) {y : Ref} (hy : y ∈ [c, d]) := F.beq_addr (a := x) (b := y) (.inr (.inr (hF.may (List.all_eq_true.1 alone y hy))))
-  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.restoreContext, tells a (y := c) (by simp), tells b (y := d) (by simp)]
+  have alone : K.topAlone (c :: d :: cx) = true := alone
+  have alone₂ : F.shared d = false := hF.alone (by simpa only [Bool.not_eq_true'] using (Bool.and_eq_true_iff.1 (show (!K.fixes c && !K.shares d) = true from alone)).2)
+  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.restoreContext, F.beq_addr (a := a) (.inr (.inr (F.shared_of_fixed (topAlone_head hF alone)))),
+    F.beq_addr (a := b) (.inr (.inr alone₂))]
   cases Nat.beq a c && Nat.beq b d with
   | true => exact AlikeA.ok (cx := d :: cx) (forgetDepth_alike h hF hR (cx := c :: d :: cx) alone hd)
   | false => exact .fail
@@ -627,7 +635,7 @@ theorem removeContext : ActsAlike (M := M) .removeContext := by
   intro F K R h hF E σ τ hR vs cx hd alone
   act_cases
   next a c cx =>
-  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.removeContext, F.beq_addr (a := a) (.inr (.inr (topAlone_head hF alone)))]
+  simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.removeContext, F.beq_addr (a := a) (.inr (.inr (F.shared_of_fixed (topAlone_head hF alone))))]
   cases Nat.beq a c with
   | true => exact .ok (forgetDepth_alike h hF hR (cx := c :: cx) alone hd)
   | false => exact .fail
@@ -748,7 +756,7 @@ theorem addSynchronization : ActsAlike (M := M) .addSynchronization := by
   next pair pairs =>
   have hr : M.field τ (F.env E).agent n%"EventsRecord" = F.val (M.field σ E.agent n%"EventsRecord") := h.field _ _ hR
   simp only [Knowledge.clearFor] at hc
-  obtain ⟨alone, there⟩ := Bool.and_eq_true_iff.1 (show (!K.shares pairs && match M.field σ E.agent n%"EventsRecord" with | .record record => !K.shares record | _ => true) = true from alone)
+  obtain ⟨alone, there⟩ := Bool.and_eq_true_iff.1 (show (!K.fixes pairs && match M.field σ E.agent n%"EventsRecord" with | .record record => !K.fixes record | _ => true) = true from alone)
   simp only [List.map_cons, List.map_nil, Filling.val, Act.run, Act.addSynchronization, hr]
   revert there hc
   cases M.field σ E.agent n%"EventsRecord" with

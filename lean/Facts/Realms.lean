@@ -130,8 +130,8 @@ theorem createObject_filled (h : Fills M F R) (hR : R σ τ) (fs : List (Name ×
   rw [fields] at hr' hs'
   exact ⟨hr', hs'⟩
 
-theorem createObject_alone (h : Fills M F R) (hR : R σ τ) (fs : List (Name × Value M)) : F.shared (Prim.createObject fs σ).1 = false := by
-  show F.shared (M.alloc (M.alloc σ n%"List" []).2 n%"Object" _).1 = false
+theorem createObject_alone (h : Fills M F R) (hR : R σ τ) (fs : List (Name × Value M)) : F.fixed (Prim.createObject fs σ).1 = false := by
+  show F.fixed (M.alloc (M.alloc σ n%"List" []).2 n%"Object" _).1 = false
   exact h.alloc_alone n%"Object" _ (h.alloc n%"List" [] hR)
 
 theorem functionFields_eq (E : Env M) (realm : Ref) (proto : Value M) (extensible : Bool) (f : FunctionObject) :
@@ -240,7 +240,7 @@ def Knowledge.fillAll (K : Knowledge M.toSorts) (S : Realm.Making M) : List Intr
 
 /-- Creates the intrinsic objects of a realm, where some values are not known (`Act.createIntrinsics`). It changes many cells, so each has to be alone at its address. -/
 def Knowledge.createIntrinsics (K : Knowledge M.toSorts) (E : Env M) (vs : List (Value M)) (σ : M.Store) (cx : List Ref) : Acted M :=
-  match K.sharesNone, vs with
+  match K.fixesNone, vs with
   | false, _ => .fail unknownFault σ
   | true, [.record realm] => match M.field σ realm n%"Intrinsics" with
     | .record is => match Realm.createObjects E realm E.prog.intrinsics [] σ with
@@ -399,17 +399,17 @@ theorem prototypeSlot_alike (hS : MakingFilled F S T) (hR : R σ τ) (p : Option
   | none => exact Alike.ok (a := []) hR
   | some x => exact bind_alike (reference_alike hS hR x) fun v _ _ hR => Alike.ok (to := F.fields) (a := [(n%"Prototype", v)]) hR
 
-theorem sharesKey_none (alone : ∀ r, F.shared r = false) (k : Key M.toSorts) : F.sharesKey k = false := by
+theorem sharesKey_none (alone : ∀ r, F.fixed r = false) (k : Key M.toSorts) : F.sharesKey k = false := by
   cases k with
   | str => rfl
-  | sym r => exact alone r
+  | sym r => exact F.shared_of_fixed (alone r)
 
-theorem fill_alike (h : Fills M F R) (hF : F.Knows K) (alone : ∀ r, F.shared r = false) (hS : MakingFilled F S T) (hR : R σ τ) (i : Intrinsic) (o : Ref) :
+theorem fill_alike (h : Fills M F R) (hF : F.Knows K) (alone : ∀ r, F.fixed r = false) (hS : MakingFilled F S T) (hR : R σ τ) (i : Intrinsic) (o : Ref) :
     Alike F R id (K.fill S i o σ) (Realm.fill T i (F.addr o) τ) :=
   bind_alike (bind_alike (prototypeSlot_alike hS hR i.prototype) fun made _ _ hR => tableSlots_alike h hF hS i.slots made hR) fun slots _ _ hR =>
     bind_alike (tableProperties_alike h hF hS i.properties [] hR) fun ps _ _ hR => Alike.ok (to := id) (a := ()) (h.setProps o ps (h.setFields o slots hR (alone o)) (alone o) fun p _ => sharesKey_none alone p.1)
 
-theorem fillAll_alike (h : Fills M F R) (hF : F.Knows K) (alone : ∀ r, F.shared r = false) (hS : MakingFilled F S T) : ∀ (is : List Intrinsic) {σ τ : M.Store}, R σ τ →
+theorem fillAll_alike (h : Fills M F R) (hF : F.Knows K) (alone : ∀ r, F.fixed r = false) (hS : MakingFilled F S T) : ∀ (is : List Intrinsic) {σ τ : M.Store}, R σ τ →
     Alike F R id (K.fillAll S is σ) (Realm.fillAll T is τ)
   | [], _, _, hR => Alike.ok (to := id) (a := ()) hR
   | i :: is, _, _, hR => by
@@ -436,7 +436,7 @@ theorem createIntrinsics_alike (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ)
   split
   · next hn => exact .fail fun both => by rw [hF.both both] at hn; cases hn
   · next realm hs =>
-    have alone := hF.allAlone hs
+    have alone := hF.mayAll hs
     split
     · next is hi =>
       simp only [List.map_cons, List.map_nil, Filling.val, Act.createIntrinsics, h.field realm _ hR, hi, Realm.createIntrinsics]

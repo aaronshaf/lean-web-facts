@@ -151,10 +151,27 @@ theorem laterAddr_above (f : Nat → Nat) (n m k : Nat) : laterAddr f n m (n + k
   unfold laterAddr
   rw [ite_eq_right (show ¬ n + k < n by omega)]; omega
 
+/-- The second filling says the same as the first one, but for where the cells are. -/
+structure Filling.Moved (F G : Filling S) : Prop where
+  unknown : G.unknown = F.unknown
+  marks : G.marks = F.marks
+  unsaid : G.unsaid = F.unsaid
+  shared : G.shared = F.shared
+  stays : G.stays = F.stays
+  both : G.both = F.both
+
+theorem Filling.Moved.refl (F : Filling S) : F.Moved F := ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem Filling.Moved.trans {F G H : Filling S} (h : F.Moved G) (h' : G.Moved H) : F.Moved H :=
+  ⟨h'.unknown.trans h.unknown, h'.marks.trans h.marks, h'.unsaid.trans h.unsaid, h'.shared.trans h.shared, h'.stays.trans h.stays, h'.both.trans h.both⟩
+
+theorem Filling.Moved.fixed {F G : Filling S} (h : F.Moved G) (r : Ref) : G.fixed r = F.fixed r := by unfold Filling.fixed; rw [h.shared, h.stays]
+
 /-- The filling that has all addresses from `n` on elsewhere, from `m` on. -/
 def Filling.later (F : Filling S) (n m : Nat) (h : ∀ r : Nat, r < n → (F.addr r : Nat) < m) : Filling S where
   addr := laterAddr F.addr n m
   shared := F.shared
+  stays := F.stays
   addr_inj := laterAddr_inj (s := F.shared) (fun _ _ e => F.addr_inj e) h
   unknown := F.unknown
   marks := F.marks
@@ -224,14 +241,14 @@ theorem Filled.addr_lt (h : Filled F σ τ) {r : Nat} (hr : r < σ.size) : (F.ad
   have e := h.next (F.addr r - τ.size)
   have : (F.addr (σ.size + (F.addr r - τ.size)) : Nat) = F.addr r := by rw [e]; show τ.size + ((F.addr r : Nat) - τ.size) = F.addr r; omega
   -- a cell that comes later is alone, so no other one is at its address
-  have := (F.addr_alone (S := sorts) (h.alone _) this.symm).symm
+  have := (F.addr_alone (S := sorts) (F.shared_of_fixed (h.alone _)) this.symm).symm
   have h₂ : σ.size + ((F.addr r : Nat) - τ.size) = r := this
   omega
 
 /-- spec 025 FR5: when the real store got more that nothing of ours leads to, the cells that come next are elsewhere, and nothing else changes. -/
 theorem Filled.later (h : Filled F σ τ) (hg : Grows τ τ') (hw : withinStore K σ.size σ = true)
     (hs : ∀ r : Nat, (K.shape r).isSome = true → F.unknown r ≠ none) :
-    ∃ G : Filling sorts, (G.unknown = F.unknown ∧ G.marks = F.marks ∧ G.unsaid = F.unsaid ∧ G.shared = F.shared ∧ G.both = F.both) ∧ Agree K σ.size F G ∧ Filled G σ τ' := by
+    ∃ G : Filling sorts, F.Moved G ∧ Agree K σ.size F G ∧ Filled G σ τ' := by
   have lt : ∀ r : Nat, r < σ.size → (F.addr r : Nat) < τ'.size := fun r hr => Nat.lt_of_lt_of_le (h.addr_lt hr) hg.size
   have below (r : Nat) (hr : r < σ.size) : (F.later σ.size τ'.size lt).addr r = F.addr r := laterAddr_below F.addr hr
   have above (k : Nat) : (F.later σ.size τ'.size lt).addr (σ.size + k) = τ'.size + k := laterAddr_above F.addr σ.size τ'.size k
@@ -243,7 +260,7 @@ theorem Filled.later (h : Filled F σ τ) (hg : Grows τ τ') (hw : withinStore 
       rcases hr with hr | hr
       · exact absurd hu (hs r hr)
       · rw [F.val_sym hu, (F.later σ.size τ'.size lt).val_sym (r := r) hu, below r hr]
-  refine ⟨F.later σ.size τ'.size lt, ⟨rfl, rfl, rfl, rfl, rfl⟩, hA, above, h.alone, fun (r : Nat) => ?_⟩
+  refine ⟨F.later σ.size τ'.size lt, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, hA, above, h.alone, fun (r : Nat) => ?_⟩
   by_cases hr : r < σ.size
   · rw [below r hr, hg.same _ (h.addr_lt hr)]
     have hc := h.cells r
@@ -259,13 +276,10 @@ theorem Filled.later (h : Filled F σ τ) (hg : Grows τ τ') (hw : withinStore 
       show τ'.cell? (τ'.size + k) = none from Memory.get?_none _ (Nat.le_add_right _ _)]
     exact .none
 
-/-- An unknown that is not in the store can be another value, and no more cells can be shared. -/
-theorem Filled.agree (h : Filled F σ τ) (hA : Agree K n F G) (ha : F.addr = G.addr) (hs : ∀ r, G.shared r = true → F.shared r = true) (hw : withinStore K n σ = true) : Filled G σ τ where
+/-- An unknown that is not in the store can be another value. No more cells can be shared, and those that come later may change. -/
+theorem Filled.agree (h : Filled F σ τ) (hA : Agree K n F G) (ha : F.addr = G.addr) (hs : ∀ r, G.shared r = true → F.shared r = true) (new : ∀ k, G.fixed (σ.size + k) = false) (hw : withinStore K n σ = true) : Filled G σ τ where
   next k := by rw [← ha]; exact h.next k
-  alone k := by
-    cases h' : G.shared (σ.size + k) with
-    | false => rfl
-    | true => have := h.alone k; rw [hs _ h'] at this; cases this
+  alone := new
   cells r := by
     have hc := h.cells r
     rw [← ha]

@@ -207,7 +207,7 @@ theorem within (G : Ground) (K : Knowledge sorts) : withinStore K G.store.size G
 def itself (G : Ground) : G.Place where
   store := G.store
   filling := .same
-  pure := ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
+  pure := ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl, fun _ => rfl⟩
   filled := .same G.store
   number r := r
   number_addr _ _ := rfl
@@ -219,7 +219,7 @@ def placed (G : Ground) (t : Table) (τ : Store) : Option G.Place :=
       some {
         store := τ
         filling := t.filling τ.size h fun _ => none
-        pure := ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
+        pure := ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl, fun _ => rfl⟩
         filled := storeFits_spec h'.1 h h'.2
         number := fun s => t.back[s]?.getD G.store.size
         number_addr := fun r hr => by
@@ -290,7 +290,7 @@ theorem fits_sound {P : G.Place} {t : Table} {b τ : Store} {u : Ref → Option 
     refine ⟨at_, fun r hr => ?_, fun r h => (by cases h), fun r s h => by rw [P.pure.unsaid] at h; cases h⟩
     have hr : r < G.store.size := hr.resolve_left Bool.noConfusion
     rw [P.filling.val_sym (P.pure.unknown r), (P.fill t τ.size h u m n).val_sym (r := r) (hu r hr), at_ r hr]
-  refine ⟨next, fun _ => alone _, fun (r : Nat) => ?_⟩
+  refine ⟨next, fun _ => rfl, fun (r : Nat) => ?_⟩
   by_cases hr : r < b.size
   · by_cases hg : r < G.store.size
     · rcases old r hg with e | h'

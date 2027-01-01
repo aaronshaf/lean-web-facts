@@ -26,7 +26,7 @@ def KnownRecord {S : Sorts} (F : Filling S) (field : Ref → Name → Val S) (v 
   ∀ r, v = .record r → ∀ f, F.isUnknown (field r f) = false ∧ ∀ s, field r f = .record s → ∀ g, F.isUnknown (field s g) = false
 
 /-- What the operations of a model do with unknowns: `R σ τ` when `τ` is `σ` with its unknowns filled in, each cell at the
-address where it really is. Of a property and a binding something is said only where the store with unknowns says it. Only a cell that is alone at its address can change, and a new one is. What the
+address where it really is. Of a property and a binding something is said only where the store with unknowns says it. Only a cell that may change (`Filling.fixed`), and a new one may. What the
 implementation is asked goes along, too, when no argument is an unknown, and none is in the Records that it reads. -/
 structure Fills (M : Model) (F : Filling M.toSorts) (R : M.Store → M.Store → Prop) : Prop where
   kind : ∀ {σ τ} r, R σ τ → M.kind τ (F.addr r) = M.kind σ r
@@ -41,18 +41,18 @@ structure Fills (M : Model) (F : Filling M.toSorts) (R : M.Store → M.Store →
   suspended : ∀ {σ τ} r, R σ τ → M.suspended τ (F.addr r) = (M.suspended σ r).map F.frame
   alloc_ref : ∀ {σ τ} k fs, R σ τ → (M.alloc τ k (F.fields fs)).1 = F.addr (M.alloc σ k fs).1
   alloc : ∀ {σ τ} k fs, R σ τ → R (M.alloc σ k fs).2 (M.alloc τ k (F.fields fs)).2
-  alloc_alone : ∀ {σ τ} k fs, R σ τ → F.shared (M.alloc σ k fs).1 = false
-  setField : ∀ {σ τ} r f v, R σ τ → F.shared r = false → R (M.setField σ r f v) (M.setField τ (F.addr r) f (F.val v))
-  setElems : ∀ {σ τ} r vs, R σ τ → F.shared r = false → R (M.setElems σ r vs) (M.setElems τ (F.addr r) (vs.map F.val))
-  extend : ∀ {σ τ} r other vs, R σ τ → F.shared r = false → R (M.extend σ r other vs) (M.extend τ (F.addr r) (F.addr other) (vs.map F.val))
-  setElem : ∀ {σ τ} r i v, R σ τ → F.shared r = false → R (M.setElem σ r i v) (M.setElem τ (F.addr r) i (F.val v))
-  push : ∀ {σ τ} r v, R σ τ → F.shared r = false → R (M.push σ r v) (M.push τ (F.addr r) (F.val v))
-  removeFirst : ∀ {σ τ} r, R σ τ → F.shared r = false → R (M.removeFirst σ r) (M.removeFirst τ (F.addr r))
-  setProp : ∀ {σ τ} r k p, R σ τ → F.shared r = false → F.sharesKey k = false → R (M.setProp σ r k p) (M.setProp τ (F.addr r) (F.key k) (F.property p))
-  removeProp : ∀ {σ τ} r k, R σ τ → F.shared r = false → R (M.removeProp σ r k) (M.removeProp τ (F.addr r) (F.key k))
-  setBinding : ∀ {σ τ} r n b, R σ τ → F.shared r = false → R (M.setBinding σ r n b) (M.setBinding τ (F.addr r) n (F.binding b))
-  removeBinding : ∀ {σ τ} r n, R σ τ → F.shared r = false → R (M.removeBinding σ r n) (M.removeBinding τ (F.addr r) n)
-  setSuspended : ∀ {σ τ} r fs, R σ τ → F.shared r = false → R (M.setSuspended σ r fs) (M.setSuspended τ (F.addr r) (fs.map F.frame))
+  alloc_alone : ∀ {σ τ} k fs, R σ τ → F.fixed (M.alloc σ k fs).1 = false
+  setField : ∀ {σ τ} r f v, R σ τ → F.fixed r = false → R (M.setField σ r f v) (M.setField τ (F.addr r) f (F.val v))
+  setElems : ∀ {σ τ} r vs, R σ τ → F.fixed r = false → R (M.setElems σ r vs) (M.setElems τ (F.addr r) (vs.map F.val))
+  extend : ∀ {σ τ} r other vs, R σ τ → F.fixed r = false → R (M.extend σ r other vs) (M.extend τ (F.addr r) (F.addr other) (vs.map F.val))
+  setElem : ∀ {σ τ} r i v, R σ τ → F.fixed r = false → R (M.setElem σ r i v) (M.setElem τ (F.addr r) i (F.val v))
+  push : ∀ {σ τ} r v, R σ τ → F.fixed r = false → R (M.push σ r v) (M.push τ (F.addr r) (F.val v))
+  removeFirst : ∀ {σ τ} r, R σ τ → F.fixed r = false → R (M.removeFirst σ r) (M.removeFirst τ (F.addr r))
+  setProp : ∀ {σ τ} r k p, R σ τ → F.fixed r = false → F.sharesKey k = false → R (M.setProp σ r k p) (M.setProp τ (F.addr r) (F.key k) (F.property p))
+  removeProp : ∀ {σ τ} r k, R σ τ → F.fixed r = false → R (M.removeProp σ r k) (M.removeProp τ (F.addr r) (F.key k))
+  setBinding : ∀ {σ τ} r n b, R σ τ → F.fixed r = false → R (M.setBinding σ r n b) (M.setBinding τ (F.addr r) n (F.binding b))
+  removeBinding : ∀ {σ τ} r n, R σ τ → F.fixed r = false → R (M.removeBinding σ r n) (M.removeBinding τ (F.addr r) n)
+  setSuspended : ∀ {σ τ} r fs, R σ τ → F.fixed r = false → R (M.setSuspended σ r fs) (M.setSuspended τ (F.addr r) (fs.map F.frame))
   implementation : ∀ {σ τ} what args, R σ τ → (∀ v ∈ args, F.isUnknown v = false) → (∀ v ∈ args, KnownRecord F (M.field σ) v) →
     AnswerFilled F R (M.implementation what args σ) (M.implementation what (args.map F.val) τ)
 
@@ -78,12 +78,12 @@ theorem length {σ τ : M.Store} (r : Ref) (hR : R σ τ) : M.length τ (F.addr 
 theorem elem {σ τ : M.Store} (r : Ref) (i : Nat) (hR : R σ τ) : M.elem τ (F.addr r) i = (M.elem σ r i).map F.val := by
   rw [M.laws.elem_eq, M.laws.elem_eq, h.elems r hR, List.getElem?_map]
 
-theorem setFields {σ τ : M.Store} (r : Ref) (fs : List (Name × Value M)) (hR : R σ τ) (alone : F.shared r = false) :
+theorem setFields {σ τ : M.Store} (r : Ref) (fs : List (Name × Value M)) (hR : R σ τ) (alone : F.fixed r = false) :
     R (M.setFields σ r fs) (M.setFields τ (F.addr r) (F.fields fs)) := by
   rw [M.laws.setFields_eq, M.laws.setFields_eq]
   exact foldl_keeps (R := R) (fun p hR => h.setField r p.1 p.2 hR alone) fs hR
 
-theorem setProps {σ τ : M.Store} (r : Ref) (ps : List (Key M.toSorts × Property M.toSorts)) (hR : R σ τ) (alone : F.shared r = false) (hk : ∀ p ∈ ps, F.sharesKey p.1 = false) :
+theorem setProps {σ τ : M.Store} (r : Ref) (ps : List (Key M.toSorts × Property M.toSorts)) (hR : R σ τ) (alone : F.fixed r = false) (hk : ∀ p ∈ ps, F.sharesKey p.1 = false) :
     R (M.setProps σ r ps) (M.setProps τ (F.addr r) (ps.map fun p => (F.key p.1, F.property p.2))) := by
   rw [M.laws.setProps_eq, M.laws.setProps_eq]
   exact foldl_keeps_of (R := R) (P := fun p => F.sharesKey p.1 = false) (fun p hk hR => h.setProp r p.1 p.2 hR alone hk) ps hk hR
@@ -120,7 +120,7 @@ in their order. -/
 structure Filled (F : Filling sorts) (σ τ : Store) : Prop where
   next : ∀ k, F.addr (σ.size + k) = τ.size + k
   /-- Each of them is alone at its address. -/
-  alone : ∀ k, F.shared (σ.size + k) = false
+  alone : ∀ k, F.fixed (σ.size + k) = false
   cells : ∀ r, AtFilled F r (σ.cell? r) (τ.cell? (F.addr r))
 
 variable {F : Filling sorts} {σ τ : Store}
@@ -280,7 +280,7 @@ end
 
 theorem isNamed_key (names : Text → Bool) (k : Key sorts) : isNamed (S := sorts) names (F.key k) = isNamed (S := sorts) names k := by cases k <;> rfl
 
-theorem Filled.change {f g : Cell → Cell} (h : Filled F σ τ) (r : Ref) (alone : F.shared r = false) (hf : ∀ c d, CellFilled F r c d → CellFilled F r (f c) (g d)) :
+theorem Filled.change {f g : Cell → Cell} (h : Filled F σ τ) (r : Ref) (alone : F.fixed r = false) (hf : ∀ c d, CellFilled F r c d → CellFilled F r (f c) (g d)) :
     Filled F (σ.change f r) (τ.change g (F.addr r)) where
   next := h.next
   alone := h.alone
@@ -296,7 +296,7 @@ theorem Filled.change {f g : Cell → Cell} (h : Filled F σ τ) (r : Ref) (alon
       cases hc with
       | none => exact .none
       | some hc => exact .some (hf _ _ hc)
-    · rw [ite_eq_right hr, ite_eq_right (fun e => hr (F.addr_alone alone e))]
+    · rw [ite_eq_right hr, ite_eq_right (fun e => hr (F.addr_alone (F.shared_of_fixed alone) e))]
       exact hc
 
 theorem Filled.add {c d : Cell} (h : Filled F σ τ) (hc : ∀ r, CellFilled F r c d) : Filled F (σ.add c).2 (τ.add d).2 where
@@ -304,14 +304,14 @@ theorem Filled.add {c d : Cell} (h : Filled F σ τ) (hc : ∀ r, CellFilled F r
     show F.addr (σ.size + 1 + k) = τ.size + 1 + k
     rw [Nat.add_assoc, h.next, Nat.add_assoc]
   alone k := by
-    show F.shared (σ.size + 1 + k) = false
+    show F.fixed (σ.size + 1 + k) = false
     rw [Nat.add_assoc]; exact h.alone _
   cells r := by
     rw [Store.cell?_add, Store.cell?_add]
     have hs : F.addr σ.size = τ.size := h.next 0
     by_cases hr : r = σ.size
     · rw [ite_eq_left hr, ite_eq_left (by rw [hr, hs])]; exact .some (hc r)
-    · rw [ite_eq_right hr, ite_eq_right (fun e => hr (F.addr_alone (h.alone 0) (e.trans hs.symm)))]; exact h.cells r
+    · rw [ite_eq_right hr, ite_eq_right (fun e => hr (F.addr_alone (F.shared_of_fixed (h.alone 0)) (e.trans hs.symm)))]; exact h.cells r
 
 /-- A question about a cell, where both have the same answer when there is none. -/
 theorem Filled.ask {α β : Type} (h : Filled F σ τ) (r : Ref) (to : α → β) (q : Option Cell → α) (q' : Option Cell → β) (hn : q' none = to (q none))
@@ -384,19 +384,19 @@ theorem field (h : Filled F σ τ) (r : Ref) (f : Name) : Store.field τ (F.addr
   rw [h.fields, F.find?_fields]
   cases find? f (Store.fields σ r) <;> rfl
 
-theorem setField (h : Filled F σ τ) (r : Ref) (f : Name) (v : Val sorts) (alone : F.shared r = false) : Filled F (σ.setField r f v) (τ.setField (F.addr r) f (F.val v)) := by
+theorem setField (h : Filled F σ τ) (r : Ref) (f : Name) (v : Val sorts) (alone : F.fixed r = false) : Filled F (σ.setField r f v) (τ.setField (F.addr r) f (F.val v)) := by
   refine h.change r alone fun c d hc => { hc with fields := ?_ }
   show setIn f (F.val v) d.fields = F.fields (setIn f v c.fields)
   rw [hc.fields, F.fields_setIn]
 
 /-- A change of the elements alone. -/
-theorem changeElems (h : Filled F σ τ) (r : Ref) (alone : F.shared r = false) (f g : Cell → Row (Val sorts))
+theorem changeElems (h : Filled F σ τ) (r : Ref) (alone : F.fixed r = false) (f g : Cell → Row (Val sorts))
     (hf : ∀ c d, CellFilled F r c d → (g d).toList = (f c).toList.map F.val) :
     Filled F (σ.change (fun c => c.withElems (f c)) r) (τ.change (fun c => c.withElems (g c)) (F.addr r)) :=
   h.change r alone fun c d hc =>
     { kind := hc.kind, fields := hc.fields, elems := hf c d hc, props := hc.props, bindings := hc.bindings, suspended := hc.suspended, keys := hc.keys }
 
-theorem setProp (h : Filled F σ τ) (r : Ref) (k : Key sorts) (p : Property sorts) (alone : F.shared r = false) (hk : F.sharesKey k = false) :
+theorem setProp (h : Filled F σ τ) (r : Ref) (k : Key sorts) (p : Property sorts) (alone : F.fixed r = false) (hk : F.sharesKey k = false) :
     Filled F (σ.setProp r k p) (τ.setProp (F.addr r) (F.key k) (F.property p)) := by
   refine h.change r alone fun c d hc => { hc with props := ?_, keys := fun q hq => ?_ }
   case refine_2 =>
@@ -411,7 +411,7 @@ theorem setProp (h : Filled F σ τ) (r : Ref) (k : Key sorts) (p : Property sor
   | true => rfl
   | false => exact write_map p fun q hq => same_key (hc.keys q (List.mem_filter.1 hq).1)
 
-theorem removeProp (h : Filled F σ τ) (r : Ref) (k : Key sorts) (alone : F.shared r = false) : Filled F (σ.removeProp r k) (τ.removeProp (F.addr r) (F.key k)) := by
+theorem removeProp (h : Filled F σ τ) (r : Ref) (k : Key sorts) (alone : F.fixed r = false) : Filled F (σ.removeProp r k) (τ.removeProp (F.addr r) (F.key k)) := by
   refine h.change r alone fun c d hc => { hc with props := ?_, keys := fun q hq => ?_ }
   case refine_2 =>
     have hq : q ∈ (c.props.remove k).toList := hq
@@ -423,7 +423,7 @@ theorem removeProp (h : Filled F σ τ) (r : Ref) (k : Key sorts) (alone : F.sha
   | true => rfl
   | false => exact erase_map fun q hq => same_key' (hc.keys q (List.mem_filter.1 hq).1)
 
-theorem setBinding (h : Filled F σ τ) (r : Ref) (n : Text) (b : Binding sorts) (alone : F.shared r = false) :
+theorem setBinding (h : Filled F σ τ) (r : Ref) (n : Text) (b : Binding sorts) (alone : F.fixed r = false) :
     Filled F (σ.setBinding r n b) (τ.setBinding (F.addr r) n (F.binding b)) := by
   refine h.change r alone fun c d hc => { hc with bindings := ?_ }
   show others _ (d.bindings.set n (F.binding b)).toList = (others _ (c.bindings.set n b).toList).map _
@@ -432,7 +432,7 @@ theorem setBinding (h : Filled F σ τ) (r : Ref) (n : Text) (b : Binding sorts)
   | true => rfl
   | false => exact write_map (g := id) b fun _ _ => rfl
 
-theorem removeBinding (h : Filled F σ τ) (r : Ref) (n : Text) (alone : F.shared r = false) : Filled F (σ.removeBinding r n) (τ.removeBinding (F.addr r) n) := by
+theorem removeBinding (h : Filled F σ τ) (r : Ref) (n : Text) (alone : F.fixed r = false) : Filled F (σ.removeBinding r n) (τ.removeBinding (F.addr r) n) := by
   refine h.change r alone fun c d hc => { hc with bindings := ?_ }
   show others _ (d.bindings.remove n).toList = (others _ (c.bindings.remove n).toList).map _
   rw [Pairs.toList_remove, Pairs.toList_remove, others_erase, others_erase, hc.bindings]
@@ -507,7 +507,7 @@ theorem changeLeft {f : Cell → Cell} (h : Filled F σ τ) (r : Ref) (hf : ∀ 
     · rw [ite_eq_right hr]; exact hc
 
 /-- A change of a cell of the real store alone. -/
-theorem changeRight {g : Cell → Cell} (h : Filled F σ τ) (r : Ref) (alone : F.shared r = false) (hg : ∀ c d, CellFilled F r c d → CellFilled F r c (g d)) :
+theorem changeRight {g : Cell → Cell} (h : Filled F σ τ) (r : Ref) (alone : F.fixed r = false) (hg : ∀ c d, CellFilled F r c d → CellFilled F r c (g d)) :
     Filled F σ (τ.change g (F.addr r)) where
   next := h.next
   alone := h.alone
@@ -534,13 +534,13 @@ theorem setPropLeft (p : Property sorts) : Filled F (σ.setProp r (.str s) p) τ
   rw [Pairs.toList_set, others_write, show isNamed (S := sorts) (F.unsaid r) (.str s) = true from hs]
   exact hc.props
 
-theorem setPropRight (p : Property sorts) (alone : F.shared r = false) : Filled F σ (τ.setProp (F.addr r) (.str s) p) := by
+theorem setPropRight (p : Property sorts) (alone : F.fixed r = false) : Filled F σ (τ.setProp (F.addr r) (.str s) p) := by
   refine h.changeRight r alone fun c d hc => { hc with props := ?_ }
   show others (isNamed (F.unsaid r)) (d.props.set (.str s) p).toList = _
   rw [Pairs.toList_set, others_write, show isNamed (S := sorts) (F.unsaid r) (.str s) = true from hs]
   exact hc.props
 
-theorem removePropRight (alone : F.shared r = false) : Filled F σ (τ.removeProp (F.addr r) (.str s)) := by
+theorem removePropRight (alone : F.fixed r = false) : Filled F σ (τ.removeProp (F.addr r) (.str s)) := by
   refine h.changeRight r alone fun c d hc => { hc with props := ?_ }
   show others (isNamed (F.unsaid r)) (d.props.remove (.str s)).toList = _
   rw [Pairs.toList_remove, others_erase, show isNamed (S := sorts) (F.unsaid r) (.str s) = true from hs]
@@ -552,13 +552,13 @@ theorem setBindingLeft (b : Binding sorts) : Filled F (σ.setBinding r s b) τ :
   rw [Pairs.toList_set, others_write, hs]
   exact hc.bindings
 
-theorem setBindingRight (b : Binding sorts) (alone : F.shared r = false) : Filled F σ (τ.setBinding (F.addr r) s b) := by
+theorem setBindingRight (b : Binding sorts) (alone : F.fixed r = false) : Filled F σ (τ.setBinding (F.addr r) s b) := by
   refine h.changeRight r alone fun c d hc => { hc with bindings := ?_ }
   show others (F.unsaid r) (d.bindings.set s b).toList = _
   rw [Pairs.toList_set, others_write, hs]
   exact hc.bindings
 
-theorem removeBindingRight (alone : F.shared r = false) : Filled F σ (τ.removeBinding (F.addr r) s) := by
+theorem removeBindingRight (alone : F.fixed r = false) : Filled F σ (τ.removeBinding (F.addr r) s) := by
   refine h.changeRight r alone fun c d hc => { hc with bindings := ?_ }
   show others (F.unsaid r) (d.bindings.remove s).toList = _
   rw [Pairs.toList_remove, others_erase, hs]
@@ -566,23 +566,23 @@ theorem removeBindingRight (alone : F.shared r = false) : Filled F σ (τ.remove
 
 end
 
-theorem setElems (h : Filled F σ τ) (r : Ref) (vs : List (Val sorts)) (alone : F.shared r = false) : Filled F (σ.setElems r vs) (τ.setElems (F.addr r) (vs.map F.val)) :=
+theorem setElems (h : Filled F σ τ) (r : Ref) (vs : List (Val sorts)) (alone : F.fixed r = false) : Filled F (σ.setElems r vs) (τ.setElems (F.addr r) (vs.map F.val)) :=
   h.changeElems r alone (fun _ => .ofList vs) (fun _ => .ofList (vs.map F.val)) fun c d hc => by rw [Row.toList_ofList, Row.toList_ofList]
 
-theorem extend (h : Filled F σ τ) (r other : Ref) (vs : List (Val sorts)) (alone : F.shared r = false) :
+theorem extend (h : Filled F σ τ) (r other : Ref) (vs : List (Val sorts)) (alone : F.fixed r = false) :
     Filled F (σ.extend r other vs) (τ.extend (F.addr r) (F.addr other) (vs.map F.val)) :=
   h.changeElems r alone (fun _ => (σ.elems other).pushAll vs) (fun _ => (τ.elems (F.addr other)).pushAll (vs.map F.val)) fun c d hc => by
     rw [Row.toList_pushAll, Row.toList_pushAll, h.elems, List.map_append]
 
-theorem setElem (h : Filled F σ τ) (r : Ref) (i : Nat) (v : Val sorts) (alone : F.shared r = false) : Filled F (σ.setElem r i v) (τ.setElem (F.addr r) i (F.val v)) :=
+theorem setElem (h : Filled F σ τ) (r : Ref) (i : Nat) (v : Val sorts) (alone : F.fixed r = false) : Filled F (σ.setElem r i v) (τ.setElem (F.addr r) i (F.val v)) :=
   h.changeElems r alone (fun c => c.elems.set i v) (fun c => c.elems.set i (F.val v)) fun c d hc => by
     rw [Row.toList_set, Row.toList_set, hc.elems, List.map_set]
 
-theorem push (h : Filled F σ τ) (r : Ref) (v : Val sorts) (alone : F.shared r = false) : Filled F (σ.push r v) (τ.push (F.addr r) (F.val v)) :=
+theorem push (h : Filled F σ τ) (r : Ref) (v : Val sorts) (alone : F.fixed r = false) : Filled F (σ.push r v) (τ.push (F.addr r) (F.val v)) :=
   h.changeElems r alone (fun c => c.elems.push v) (fun c => c.elems.push (F.val v)) fun c d hc => by
     rw [Row.toList_push, Row.toList_push, hc.elems, List.map_append]; rfl
 
-theorem removeFirst (h : Filled F σ τ) (r : Ref) (alone : F.shared r = false) : Filled F (σ.removeFirst r) (τ.removeFirst (F.addr r)) :=
+theorem removeFirst (h : Filled F σ τ) (r : Ref) (alone : F.fixed r = false) : Filled F (σ.removeFirst r) (τ.removeFirst (F.addr r)) :=
   h.changeElems r alone (fun c => c.elems.removeFirst) (fun c => c.elems.removeFirst) fun c d hc => by
     rw [Row.toList_removeFirst, Row.toList_removeFirst, hc.elems, List.map_tail]
 

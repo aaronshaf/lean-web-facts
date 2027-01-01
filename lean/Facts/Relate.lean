@@ -158,7 +158,7 @@ def elsewhere (addr : Ref → Ref) (inj : ∀ {a b}, addr a = addr b → a = b) 
   addr_inj h := .inl (inj h)
   unknown _ := none
   both := true
-  pure _ := ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
+  pure _ := ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl, fun _ => rfl⟩
 
 /-- Of two lists of choices, each one stands for the other. -/
 inductive Paired {A B : Type} (to : A → B → Prop) : List A → List B → Prop where

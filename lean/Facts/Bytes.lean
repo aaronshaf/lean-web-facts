@@ -33,7 +33,7 @@ theorem elementsAt_eq (h : Fills M F R) (hR : R σ τ) (r : Ref) : ∀ n i : Nat
 
 /-- A new block is a Record, and there is one in both stores or none. -/
 theorem newBlock_cases (h : Fills M F R) (hR : R σ τ) (kind : Name) (args : List (Value M)) :
-    (∃ r ρ ρ', Prim.newBlock kind args σ = .ok (.record r) ρ ∧ Prim.newBlock kind (args.map F.val) τ = .ok (.record (F.addr r)) ρ' ∧ R ρ ρ' ∧ F.shared r = false) ∨
+    (∃ r ρ ρ', Prim.newBlock kind args σ = .ok (.record r) ρ ∧ Prim.newBlock kind (args.map F.val) τ = .ok (.record (F.addr r)) ρ' ∧ R ρ ρ' ∧ F.fixed r = false) ∨
       ∃ why ρ, Prim.newBlock kind args σ = .fail why ρ ∧ (F.fails why = true → (Prim.newBlock kind (args.map F.val) τ).FailsWith why (R ρ)) := by
   unfold Prim.newBlock
   split

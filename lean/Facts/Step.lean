@@ -153,12 +153,12 @@ variable (K : Knowledge M.toSorts) {H : HostOps M} (alg : AlgId) (pc : Nat) (L :
 /-- What isn't known, or has no proof here. -/
 def refuse (σ : M.Store) : StepResult M H := .stop (.unsupported n%"#unknown") ⟨.alg alg pc L dst :: fs, cx, ag, σ, h, k⟩
 
-/-- Whether the cell that a value leads to at once is alone at its address (`Filling.shared`), so that it can change. -/
+/-- Whether the cell that a value leads to at once may change (`Filling.fixed`). -/
 def Knowledge.changes (K : Knowledge M.toSorts) : Value M → Bool
-  | .record r | .obj r | .list r => !K.shares r
+  | .record r | .obj r | .list r => !K.fixes r
   | _ => true
 
-/-- The same values, when the cell that is going to change is alone: the first one of them, or the last one for a context that is suspended. -/
+/-- The same values, when the cell that is going to change may do so: the first one of them, or the last one for a context that is suspended. -/
 def Knowledge.onlyAlone (K : Knowledge M.toSorts) (which : List (Value M) → Option (Value M)) : Res M (List (Value M)) → Res M (List (Value M))
   | .ok vs σ => match which vs with
     | some v => match K.changes v with
@@ -318,7 +318,7 @@ theorem putIn_goes (hh : HR k k' h h') (d : Nat) {x y : Res M (Value M)} (hx : A
   | ok hR => exact goOnWith_goes alg pc L dst fs cx ag k k' hR hh d _
   | fail hy => exact failed_goes alg pc L dst fs cx ag k k' p hh _ (fun _ _ => rfl) hy
 
-/-- What goes on goes on alike, and the cell that changes is alone. -/
+/-- What goes on goes on alike, and the cell that changes may do so. -/
 theorem onlyAlone_alike (hF : F.Knows K) {which : List (Value M) → Option (Value M)} {x y : Res M (List (Value M))} (hx : Alike F R (List.map F.val) x y) :
     Alike F R (List.map F.val) (K.onlyAlone which x) y ∧ ∀ vs σ, K.onlyAlone which x = .ok vs σ → ∀ v, which vs = some v → K.changes v = true := by
   cases hx with
@@ -390,7 +390,7 @@ theorem putInList_goes (hs : Fills M F R) (hF : F.Knows K) (hh : HR k k' h h') {
               simp only [elements?_some hr, hs.length r hR]
               cases Nat.blt n (M.length σ r) with
               | true =>
-                have alone : F.shared r = false := by
+                have alone : F.fixed r = false := by
                   have := ha _ _ rfl _ rfl
                   cases l <;> cases hr <;> exact hF.may this
                 exact goOn_goes alg pc L dst fs cx ag k k' (hs.setElem r n v hR alone) hh
@@ -786,7 +786,7 @@ theorem callWith_goes (hs : Fills M F R) (hF : F.Knows K) (plain : F.both = true
 /-! ### Contexts that go on -/
 
 /-- The activations that wait in a context come on top of the run: the same ones, filled in. -/
-theorem runContext_goes (hs : Fills M F R) (hR : R σ τ) (hh : HR k k' h h') {c : Ref} (alone : F.shared c = false) (d : Nat) (above : Option (List (Frame M.toSorts))) :
+theorem runContext_goes (hs : Fills M F R) (hR : R σ τ) (hh : HR k k' h h') {c : Ref} (alone : F.fixed c = false) (d : Nat) (above : Option (List (Frame M.toSorts))) :
     Goes to F R HR k k' (runContext alg pc L dst fs cx ag h k p c d σ above)
       (runContext alg pc (F.locals L) dst (fs.map F.frame) (cx.map F.addr) (F.addr ag) h' k' p (F.addr c) d τ (above.map (List.map F.frame))) := by
   cases above with
@@ -828,7 +828,7 @@ theorem resumeWith_goes (hs : Fills M F R) (hF : F.Knows K) (hh : HR k k' h h') 
 theorem isRunningContext_eq (hF : F.Knows K) (hc : K.topAlone cx = true) (c : Ref) : isRunningContext (cx.map F.addr) (F.addr c) = isRunningContext cx c := by
   cases cx with
   | nil => rfl
-  | cons top _ => exact F.beq_addr (.inr (.inl (topAlone_head hF hc)))
+  | cons top _ => exact F.beq_addr (.inr (.inl (F.shared_of_fixed (topAlone_head hF hc))))
 
 theorem split_eq : ∀ fs above : List (Frame M.toSorts),
     split (fs.map F.frame) (above.map F.frame) = (split fs above).map fun q => (q.1.map F.frame, F.addr q.2.1, q.2.2.1, q.2.2.2.map F.frame)
@@ -851,7 +851,7 @@ theorem suspendWith_goes (hs : Fills M F R) (hF : F.Knows K) (hc : K.topAlone cx
         | record c =>
           have hsplit := split_eq (F := F) fs []
           simp only [List.map_nil] at hsplit
-          have alone : F.shared c = false := hF.may (ha _ _ rfl _ rfl)
+          have alone : F.fixed c = false := hF.may (ha _ _ rfl _ rfl)
           simp only [List.map_cons, List.map_nil, Filling.val, suspendWith, isRunningContext_eq cx hF hc, hsplit]
           cases isRunningContext cx caller with
           | false => stops_here hR hh
@@ -859,7 +859,7 @@ theorem suspendWith_goes (hs : Fills M F R) (hF : F.Knows K) (hc : K.topAlone cx
             | none => stops_here hR hh
             | some q =>
               obtain ⟨above, c', d', below⟩ := q
-              simp only [Option.map_some, F.beq_addr (a := c) (b := c') (.inr (.inl alone))]
+              simp only [Option.map_some, F.beq_addr (a := c) (b := c') (.inr (.inl (F.shared_of_fixed alone)))]
               cases Nat.beq c c' with
               | false => stops_here hR hh
               | true => exact returnValue_goes d' below cx ag k k' (hs.setSuspended c (.resumed c d :: .alg alg (pc + 1) L dst :: above) hR alone) hh v
