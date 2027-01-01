@@ -75,6 +75,7 @@ theorem emptySet_keeps (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (r : Re
       | none => exact hR
       | some _ => exact h.setElems l _ hR
   | sym s => rcases hF.cases s with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> exact hR
+  | real x => rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [e] <;> exact hR
   | _ => exact hR
 
 theorem emptyEntries_keeps (h : Fills M F R) : ∀ (ps : List Ref) {σ τ : M.Store}, R σ τ → R (Garbage.emptyEntries isTaken ps σ) (Garbage.emptyEntries isTaken' (ps.map F.addr) τ)

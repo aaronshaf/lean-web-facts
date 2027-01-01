@@ -84,10 +84,18 @@ theorem knowsRows_nothing (byValue : Bool) (v : Value M) : ∀ rows : List (Nota
 /-- spec 020 FR2: no check says no to a run without unknowns: there each primitive stands for itself. (In the place of `garbage` is the same search, with nothing to leave
 out.) -/
 theorem carried_nothing (p : Notation.Prim) (hp : p ≠ .garbage) (args : List (Value M)) : (carried M p).run Knowledge.nothing E args σ = Prim.run p E args σ := by
-  cases p <;> try exact itself_nothing (check := fun _ _ _ _ => true) rfl
+  cases p <;> try first
+    | exact itself_nothing (check := fun _ _ _ _ => true) rfl
+    | exact itself_nothing (check := hasClearRecords) (List.all_eq_true.2 fun v _ => clearRecord_nothing v)
   case garbage => exact absurd rfl hp
   case newWrapper => rfl
   case approximate => exact itself_nothing (List.all_eq_true.2 fun v _ => by split <;> first | exact clears_none _ | rfl)
+  case realFunction =>
+    refine itself_nothing ?_
+    unfold makesReal
+    split
+    · split <;> first | exact clear_none _ | rfl
+    · rfl
   case indexOf =>
     refine itself_nothing ?_
     unfold tellsFirst

@@ -89,8 +89,8 @@ theorem numberUnits_begin (x : M.Number) : BeginsNumber (numberUnits x) := by
 def Knowledge.isNumber (K : Knowledge M.toSorts) : Value M → Bool
   | .num _ => true
   | .sym r => match K.shape r with
-    | some .number => true
-    | _ => false
+    | some s => s.isNumber
+    | none => false
   | _ => false
 
 theorem isNumber_sound (hF : F.Knows K) {v : Value M} (h : K.isNumber v = true) : ∃ x, F.val v = .num x := by
@@ -99,12 +99,7 @@ theorem isNumber_sound (hF : F.Knows K) {v : Value M} (h : K.isNumber v = true) 
   | sym r =>
     simp only [Knowledge.isNumber] at h
     split at h
-    · next hr =>
-      have hv := hF.val_has (v := .sym r) hr
-      revert hv
-      generalize F.val (.sym r) = v
-      intro hv
-      cases hv with | number x => exact ⟨x, rfl⟩
+    · next hr => exact isNumber_has h (hF.val_has (v := .sym r) hr)
     · cases h
   | _ => cases h
 

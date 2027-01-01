@@ -70,6 +70,7 @@ theorem read_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (key : Utf16) 
         cases v with
         | obj p => exact ih p hk
         | sym r => rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
+        | real x => by_real
         | _ => rfl
       | some p =>
         rw [hv] at hk
@@ -82,6 +83,7 @@ theorem read_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (key : Utf16) 
             show readAt _ (some (.data (F.lang ⟨.sym r, hl⟩) w e c)) _ _ = _
             have he : F.lang ⟨.sym r, hl⟩ = ⟨.sym (F.addr r), rfl⟩ := LanguageValue.same (hF.sym (Option.isNone_iff_eq_none.1 hk))
             rw [he]; rfl
+          | real => cases hl
           | _ => rfl
     · rw [readAt_proxy ha, readAt_proxy fun e => ha ((F.val_absent_iff _).1 e)]
 
@@ -94,6 +96,7 @@ theorem string?_eq (hF : F.Knows K) {v : Value M} (hv : (K.of v).isNone = true) 
   cases v <;> first
     | rfl
     | (rw [hF.sym (Option.isNone_iff_eq_none.1 hv)]; rfl)
+    | (rw [hF.real_none (Option.isNone_iff_eq_none.1 hv)])
 
 theorem string?_some {v : Value M} {s : M.Str} (h : string? v = some s) : v = .str s := by cases v <;> cases h; rfl
 
@@ -170,6 +173,9 @@ theorem logAnError_alike (h : Fills M F R) (hF : F.Knows K)
       | sym r =>
         refine ⟨"", Web.text string, fun kind => ⟨rfl, ?_⟩⟩
         rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
+      | real x =>
+        refine ⟨"", Web.text string, fun kind => ⟨rfl, ?_⟩⟩
+        by_real
       | _ => exact ⟨"", Web.text string, fun kind => ⟨rfl, rfl⟩⟩
     obtain ⟨name, message, hv⟩ := hv
     unfold Web.logAnError

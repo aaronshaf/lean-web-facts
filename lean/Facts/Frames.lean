@@ -80,13 +80,24 @@ theorem bindArgs_lenient (lenient : Bool) {τ : M.Store} : ∀ {ps : List ParamM
 
 /-! ## Limits -/
 
-theorem depth?_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (cx : List Ref) : Act.depth? τ (cx.map F.addr) = Act.depth? σ cx := by
+/-- Whether it is known how many execution contexts there are, where the one on top says so (`Act.depth?`). -/
+def Knowledge.clearDepth (K : Knowledge M.toSorts) (σ : M.Store) : List Ref → Bool
+  | [] => true
+  | c :: _ => K.clear (M.field σ c n%"depth")
+
+theorem depth?_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {cx : List Ref} (hd : K.clearDepth σ cx = true) : Act.depth? τ (cx.map F.addr) = Act.depth? σ cx := by
   cases cx with
   | nil => rfl
   | cons c cs =>
+    simp only [Knowledge.clearDepth] at hd
     simp only [List.map_cons, Act.depth?, h.field c _ hR]
+    revert hd
     generalize M.field σ c n%"depth" = v
-    by_value v hF
+    intro hd
+    cases v with
+    | sym r => rw [hF.sym (hF.clear_sym hd)]
+    | real x => rw [hF.real (hF.clear_real hd)]
+    | _ => rfl
 
 /-- What `tooMuch` looks at in an argument: how many elements it has, when it is a List. -/
 def listLength? (σ : M.Store) : Value M → Option Nat
@@ -97,6 +108,7 @@ theorem listLength?_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (v : Va
   cases v with
   | list l => exact congrArg some (h.length l hR)
   | sym r => rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
+  | real x => by_real
   | _ => rfl
 
 /-- `tooMuch`, by the lengths alone. -/
@@ -130,11 +142,27 @@ theorem tooMuch_of (σ : M.Store) (cx : List Ref) (m : Name) (vs : List (Value M
     | (cases w <;> rfl)
     | (cases v <;> cases w <;> rfl)
 
-theorem tooMuch_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (cx : List Ref) (f : Callee) (vs : List (Value M)) :
-    tooMuch τ (cx.map F.addr) f (vs.map F.val) = tooMuch σ cx f vs := by
-  cases f <;> try rfl
+/-- What a call is refused for, if for anything, when that is known: for some calls it depends on how many there are already. -/
+def Knowledge.tooMuch (K : Knowledge M.toSorts) (σ : M.Store) (cx : List Ref) (f : Callee) (vs : List (Value M)) : Option (Option Name) :=
+  match f with
+  | .internalMethod _ => match K.clearDepth σ cx with
+    | true => some (Machine.tooMuch σ cx f vs)
+    | false => none
+  | _ => some (Machine.tooMuch σ cx f vs)
+
+theorem contextDepth_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {cx : List Ref} (hd : K.clearDepth σ cx = true) :
+    Act.contextDepth τ (cx.map F.addr) = Act.contextDepth σ cx := by
+  unfold Act.contextDepth
+  rw [depth?_eq h hF hR hd, List.length_map]
+
+theorem tooMuch_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {cx : List Ref} {f : Callee} {vs : List (Value M)} {which : Option Name}
+    (hw : K.tooMuch σ cx f vs = some which) : Machine.tooMuch τ (cx.map F.addr) f (vs.map F.val) = which := by
+  cases f <;> try exact Option.some.inj hw
   rename_i m
-  have hd : Act.contextDepth τ (cx.map F.addr) = Act.contextDepth σ cx := by unfold Act.contextDepth; rw [depth?_eq h hF hR, List.length_map]
+  simp only [Knowledge.tooMuch] at hw
+  split at hw <;> cases hw
+  next hd =>
+  have hd := contextDepth_eq h hF hR hd
   rw [tooMuch_of, tooMuch_of, hd]
   generalize Nat.beq m n%"Call" = a, Nat.beq m n%"Construct" = b, Nat.ble M.limits.callDepth (Act.contextDepth σ cx) = c
   rcases vs with _ | ⟨u, _ | ⟨v, _ | ⟨w, _ | ⟨x, xs⟩⟩⟩⟩ <;> cases a <;> cases b <;> cases c <;> first
@@ -162,6 +190,7 @@ theorem ruleTarget_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (op : Na
     cases v with
     | closure a vs => simp only [Filling.val, F.vals_eq, Filling.target]
     | sym s => rcases hF.cases s with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> exact hk
+    | real x => rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [e] <;> exact hk
     | _ => exact hk
   · exact hk
 

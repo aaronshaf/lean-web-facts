@@ -15,15 +15,30 @@ open Ecma Ecma.Machine
 
 /-! ## More is known, and there are more cells -/
 
+/-- Of whatever something is known with `K`, something is known with `K'`, too. -/
+structure Knowledge.Less {S : Sorts} (K K' : Knowledge S) : Prop where
+  shape : ∀ r, (K.shape r).isSome = true → (K'.shape r).isSome = true
+  math : ∀ r, (K.math r).isKnown = true → (K'.math r).isKnown = true
+
+theorem Knowledge.Less.refl {S : Sorts} (K : Knowledge S) : K.Less K := ⟨fun _ h => h, fun _ h => h⟩
+
+theorem Knowledge.nothing_less {S : Sorts} (K : Knowledge S) : Knowledge.nothing.Less K := ⟨fun _ h => Bool.noConfusion h, fun _ h => Bool.noConfusion h⟩
+
 section
-variable {S : Sorts} {K K' : Knowledge S} {n m : Nat} (hK : ∀ r, (K.shape r).isSome = true → (K'.shape r).isSome = true) (hn : n ≤ m)
+variable {S : Sorts} {K K' : Knowledge S} {n m : Nat} (hK : K.Less K') (hn : n ≤ m)
 include hK hn
 
 mutual
 theorem Knowledge.within_mono : ∀ {v : Val S}, K.within n v = true → K'.within m v = true
   | .sym r, h => by
     simp only [Knowledge.within, Bool.or_eq_true, Nat.blt_eq] at h ⊢
-    exact h.imp (hK r) fun h => Nat.lt_of_lt_of_le h hn
+    exact h.imp (hK.shape r) fun h => Nat.lt_of_lt_of_le h hn
+  | .real x, h => by
+    simp only [Knowledge.within] at h ⊢
+    split at h
+    · simp only [Bool.or_eq_true, Nat.blt_eq] at h ⊢
+      exact h.imp (hK.math _) fun h => Nat.lt_of_lt_of_le h hn
+    · rfl
   | .obj r, h | .list r, h | .record r, h | .node r _, h => by
     simp only [Knowledge.within, Nat.blt_eq] at h ⊢
     exact Nat.lt_of_lt_of_le h hn
@@ -34,7 +49,7 @@ theorem Knowledge.within_mono : ∀ {v : Val S}, K.within n v = true → K'.with
   | .prop o k, h => by
     simp only [Knowledge.within, Bool.and_eq_true, Nat.blt_eq] at h ⊢
     exact ⟨Nat.lt_of_lt_of_le h.1 hn, Knowledge.within_mono h.2⟩
-  | .undefined, _ | .null, _ | .bool _, _ | .str _, _ | .num _, _ | .big _, _ | .math _, _ | .enum _, _ | .alg _, _ | .text _, _ | .real _, _ | .charSet _, _
+  | .undefined, _ | .null, _ | .bool _, _ | .str _, _ | .num _, _ | .big _, _ | .math _, _ | .enum _, _ | .alg _, _ | .text _, _ | .charSet _, _
   | .interval _ _ _, _ | .absent, _ => rfl
 theorem Knowledge.withins_mono : ∀ {vs : List (Val S)}, K.withins n vs = true → K'.withins m vs = true
   | [], _ => rfl
@@ -86,7 +101,8 @@ theorem same_val : ∀ v : Val S, same.val v = v
   | .completion _ v w => by simp only [val, same_val v, same_val w]
   | .closure _ vs | .rest vs => by simp only [val, same_vals vs]
   | .prop _ k => by simp only [val, same_val k]; rfl
-  | .undefined | .null | .bool _ | .str _ | .num _ | .big _ | .math _ | .enum _ | .alg _ | .text _ | .real _ | .charSet _ | .interval _ _ _ | .absent => rfl
+  | .real x => val_real _ (by unfold mathOf; cases marked x <;> rfl)
+  | .undefined | .null | .bool _ | .str _ | .num _ | .big _ | .math _ | .enum _ | .alg _ | .text _ | .charSet _ | .interval _ _ _ | .absent => rfl
 theorem same_vals : ∀ vs : List (Val S), same.vals vs = vs
   | [] => rfl
   | v :: vs => by simp only [vals, same_val v, same_vals vs]
@@ -133,8 +149,7 @@ theorem Filled.same (σ : Store) : Filled .same σ σ where
 
 variable {K K' : Knowledge sorts}
 
-theorem withinCell_mono {n m : Nat} (hK : ∀ r, (K.shape r).isSome = true → (K'.shape r).isSome = true) (hn : n ≤ m) {c : Cell} (h : withinCell K n c = true) :
-    withinCell K' m c = true := by
+theorem withinCell_mono {n m : Nat} (hK : K.Less K') (hn : n ≤ m) {c : Cell} (h : withinCell K n c = true) : withinCell K' m c = true := by
   simp only [withinCell, Bool.and_eq_true, List.all_eq_true] at h ⊢
   obtain ⟨⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩, h₅⟩ := h
   exact ⟨⟨⟨⟨fun p hp => Knowledge.within_mono hK hn (h₁ p hp), Knowledge.withins_mono hK hn h₂⟩,
@@ -145,8 +160,7 @@ theorem withinCell_mono {n m : Nat} (hK : ∀ r, (K.shape r).isSome = true → (
 def withinSince (K : Knowledge sorts) (σ τ : Store) : Bool := changed σ τ fun r => match τ.cell? r with | some c => withinCell K τ.size c | none => true
 
 /-- spec 020 FR2: then it is so of all cells, if no less is known now. -/
-theorem withinSince_sound {σ τ : Store} (hσ : withinStore K σ.size σ = true) (hK : ∀ r, (K.shape r).isSome = true → (K'.shape r).isSome = true)
-    (h : withinSince K' σ τ = true) : withinStore K' τ.size τ = true := by
+theorem withinSince_sound {σ τ : Store} (hσ : withinStore K σ.size σ = true) (hK : K.Less K') (h : withinSince K' σ τ = true) : withinStore K' τ.size τ = true := by
   obtain ⟨hs, old, new⟩ := changed_spec h
   refine List.all_eq_true.2 fun r hr => ?_
   rw [List.mem_range] at hr
@@ -193,13 +207,13 @@ theorem within (G : Ground) (K : Knowledge sorts) : withinStore K G.store.size G
   revert this
   cases G.store.cell? r with
   | none => exact fun _ => rfl
-  | some c => exact withinCell_mono (fun _ h => Bool.noConfusion h) (Nat.le_refl _)
+  | some c => exact withinCell_mono K.nothing_less (Nat.le_refl _)
 
 /-- The ground is in itself. -/
 def itself (G : Ground) : G.Place where
   store := G.store
   filling := .same
-  pure _ := rfl
+  pure := ⟨fun _ => rfl, fun _ => rfl⟩
   filled := .same G.store
   number r := r
   number_addr _ _ := rfl
@@ -211,7 +225,7 @@ def placed (G : Ground) (t : Table) (τ : Store) : Option G.Place :=
       some {
         store := τ
         filling := t.filling τ.size h fun _ => none
-        pure := fun _ => rfl
+        pure := ⟨fun _ => rfl, fun _ => rfl⟩
         filled := storeFits_spec h'.1 h h'.2
         number := fun s => t.back[s]?.getD G.store.size
         number_addr := fun r hr => by
@@ -275,9 +289,9 @@ theorem fits_sound {P : G.Place} {t : Table} {b τ : Store} {u : Ref → Option 
     rw [hs, Nat.add_assoc, P.addr_own, e]; omega
   have same : Agree (Knowledge.nothing (S := sorts)) G.store.size P.filling (P.fill t τ.size h u) := by
     have at_ (r : Nat) (hr : r < G.store.size) : P.filling.addr r = (P.fill t τ.size h u).addr r := (P.addr_ground t τ.size hr).symm
-    refine ⟨at_, fun r hr => ?_⟩
+    refine ⟨at_, fun r hr => ?_, fun r _ => P.pure.math r⟩
     have hr : r < G.store.size := hr.resolve_left Bool.noConfusion
-    rw [P.filling.val_sym (P.pure r), (P.fill t τ.size h u).val_sym (r := r) (hu r hr), at_ r hr]
+    rw [P.filling.val_sym (P.pure.unknown r), (P.fill t τ.size h u).val_sym (r := r) (hu r hr), at_ r hr]
   refine ⟨next, fun (r : Nat) => ?_⟩
   by_cases hr : r < b.size
   · by_cases hg : r < G.store.size

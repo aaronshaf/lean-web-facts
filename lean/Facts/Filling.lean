@@ -6,7 +6,8 @@ import Ecma.Machine.Step
 
 A run of lean-web's machine in which some values are not known: what the browser gives, or what a choice decides. Such
 a value is an *unknown*: a Symbol that stands for it among the values of the machine itself, so that lean-web's own functions compute with
-it as long as they only pass it on. A `Filling` says what each unknown is, and where the cells of the store really are.
+it as long as they only pass it on. A mathematical value is none of the language, so an unknown one, such as the length of an unknown String, has a mark of its own: a real number
+that no step makes (`mark`). A `Filling` says what each unknown is, and where the cells of the store really are.
 What the machine does with the unknowns is what it does with the values that a filling puts in their place, for every
 filling: that is what the modules beside this one prove, for each instruction and each primitive.
 -/
@@ -15,27 +16,63 @@ namespace Facts
 
 open Ecma Ecma.Machine
 
+/-! ## Marks -/
+
+/-- The mark of the unknown mathematical value `r`: a function of a number, with a name that no text has. -/
+def markOf (r : Nat) : RealTerm := .apply n%"#unknown" (.rational ⟨r, 1, by decide, Nat.coprime_one_right _⟩)
+
+/-- Which unknown a real number is the mark of, if it is one. -/
+def marked : RealTerm → Option Nat
+  | .apply f (.rational q) => match Nat.beq f n%"#unknown", Nat.beq q.den 1, q.num with
+    | true, true, .ofNat r => some r
+    | _, _, _ => none
+  | _ => none
+
+theorem marked_markOf (r : Nat) : marked (markOf r) = some r := rfl
+
+theorem marked_some {x : RealTerm} {r : Nat} (h : marked x = some r) : x = markOf r := by
+  unfold marked at h
+  split at h
+  · next f q =>
+    split at h
+    · next hf hd hn =>
+      cases h
+      obtain rfl := Nat.eq_of_beq_eq_true hf
+      exact congrArg (fun q => RealTerm.apply _ (.rational q)) (Rat.ext hn (Nat.eq_of_beq_eq_true hd))
+    · cases h
+  · cases h
+
 section
 variable {S : Sorts}
 
+/-- The value that stands for the unknown mathematical value `r`. -/
+def mark (r : Nat) : Val S := .real (markOf r)
+
 /-- What the unknowns are, and where the cells are. A Symbol is an unknown when `unknown` says what it is: a value of the language, since that is all
-that a program can get from outside, and what a property or a variable can have. -/
+that a program can get from outside, and what a property or a variable can have. `math` says it of the marks. -/
 structure Filling (S : Sorts) where
   addr : Ref → Ref
   addr_inj : ∀ {a b}, addr a = addr b → a = b
   unknown : Ref → Option (LanguageValue S)
+  math : Nat → Option Math := fun _ => none
 
 namespace Filling
 
 variable (F : Filling S)
 
+/-- What a real number is, when it is the mark of an unknown. -/
+def mathOf (x : RealTerm) : Option Math := (marked x).bind F.math
+
 /-- Whether a value is an unknown. -/
 def isUnknown : Val S → Bool
   | .sym r => (F.unknown r).isSome
+  | .real x => (F.mathOf x).isSome
   | _ => false
 
-/-- No Symbol is an unknown: the cells are at other addresses, and that is all. -/
-def Pure : Prop := ∀ r, F.unknown r = none
+/-- Nothing is an unknown: the cells are at other addresses, and that is all. -/
+structure Pure : Prop where
+  unknown : ∀ r, F.unknown r = none
+  math : ∀ r, F.math r = none
 
 mutual
 /-- A value with its unknowns filled in. -/
@@ -59,7 +96,9 @@ def val : Val S → Val S
   | .alg a => .alg a
   | .node t n => .node (F.addr t) n
   | .text s => .text s
-  | .real x => .real x
+  | .real x => match F.mathOf x with
+    | some m => .math m
+    | none => .real x
   | .charSet A => .charSet A
   | .interval a n d => .interval a n d
   | .prop o k => .prop (F.addr o) (val k)
@@ -82,6 +121,24 @@ theorem val_sym {r : Ref} (h : F.unknown r = none) : F.val (.sym r) = .sym (F.ad
 
 theorem val_sym_unknown {r : Ref} {w : LanguageValue S} (h : F.unknown r = some w) : F.val (.sym r) = w.val := by rw [val, h]
 
+theorem isUnknown_real {x : RealTerm} : F.isUnknown (.real x) = false ↔ F.mathOf x = none := by
+  simp only [isUnknown, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none]
+
+theorem val_real {x : RealTerm} (h : F.mathOf x = none) : F.val (.real x) = .real x := by rw [val, h]
+
+theorem val_real_unknown {x : RealTerm} {m : Math} (h : F.mathOf x = some m) : F.val (.real x) = .math m := by rw [val, h]
+
+/-- A number that no mark looks like stays what it is. -/
+theorem val_nearPower (n : Nat) (k : Int) : F.val (.real (.nearPower n k)) = .real (.nearPower n k) := rfl
+
+theorem val_mark {r : Nat} {m : Math} (h : F.math r = some m) : F.val (mark r) = .math m := F.val_real_unknown h
+
+/-- A real number stays one, or it is the mark of a mathematical value. -/
+theorem real_cases (x : RealTerm) : F.val (.real x) = .real x ∨ ∃ m, F.val (.real x) = .math m := by
+  cases h : F.mathOf x with
+  | none => exact .inl (F.val_real h)
+  | some m => exact .inr ⟨m, F.val_real_unknown h⟩
+
 /-- A value of the language stays one. -/
 theorem isLanguageValue_val (v : Val S) (h : v.isLanguageValue = true) : (F.val v).isLanguageValue = true := by
   cases v <;> first
@@ -95,7 +152,10 @@ theorem isLanguageValue_val (v : Val S) (h : v.isLanguageValue = true) : (F.val 
 theorem isLanguageValue_eq (v : Val S) : (F.val v).isLanguageValue = v.isLanguageValue := by
   cases h : v.isLanguageValue with
   | true => exact F.isLanguageValue_val v h
-  | false => cases v <;> first | (cases h; done) | rfl
+  | false => cases v <;> first
+    | (cases h; done)
+    | rfl
+    | (rcases F.real_cases _ with e | ⟨_, e⟩ <;> rw [e] <;> rfl)
 
 def lang (v : LanguageValue S) : LanguageValue S := ⟨F.val v.val, F.isLanguageValue_val _ v.isLanguageValue⟩
 
@@ -137,6 +197,7 @@ theorem val_absent_iff (v : Val S) : F.val v = .absent ↔ v = .absent := by
     cases v <;> first
       | rfl
       | (simp only [val] at h; cases h; done)
+      | (rcases F.real_cases _ with e | ⟨_, e⟩ <;> rw [e] at h <;> cases h; done)
       | (rename_i r
          cases hr : F.unknown r with
          | some w =>

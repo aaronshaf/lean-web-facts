@@ -15,16 +15,18 @@ variable {M : Model} {F : Filling M.toSorts} {R : M.Store → M.Store → Prop} 
 theorem real?_eq {v : Value M} (hv : F.isUnknown v = false) : Prim.real? (F.val v) = Prim.real? v := by
   cases v with
   | sym r => rw [F.val_known hv]; rfl
+  | real x => rw [F.val_known_real hv]
   | _ => rfl
 
-theorem realArith_alike (hR : R σ τ) (f : RealTerm → RealTerm → RealTerm) {args : List (Value M)} (hk : Known F args) :
+/-- What an operator makes of two real numbers is no mark. -/
+theorem realArith_alike (hR : R σ τ) (f : RealTerm → RealTerm → RealTerm) (hf : ∀ x y, marked (f x y) = none) {args : List (Value M)} (hk : Known F args) :
     Alike F R F.val (Prim.realArith f args σ) (Prim.realArith f (args.map F.val) τ) := by
   rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, cs⟩⟩⟩
   · exact .fail
   · exact .fail
   · simp only [List.map_cons, List.map_nil, Prim.realArith, real?_eq hk.head, real?_eq hk.tail.head]
     split
-    · exact .ok hR
+    · exact ok_same hR (F.val_real (by unfold Filling.mathOf; rw [hf]; rfl))
     · exact .fail
   · exact .fail
 
@@ -34,6 +36,7 @@ theorem fold_eq (f : Math → Math → Math) : ∀ (a : Math) {vs : List (Value 
     cases v with
     | math b => exact fold_eq f (f a b) hk.tail
     | sym r => rw [List.map_cons, F.val_known hk.head]; rfl
+    | real x => rw [List.map_cons, F.val_known_real hk.head]; rfl
     | _ => rfl
 
 theorem roundDecimal_alike (hR : R σ τ) (up : Nat) (q : Rat) (e : Int) :
@@ -53,7 +56,7 @@ macro "arith_case" hR:ident hk:ident : tactic => `(tactic| first
   | exact withRoom_alike $hR _ _ _ _ (bigOf_alike $hR _)
   | exact withRoom_alike $hR _ _ _ _ (bigPow_alike $hR _ _)
   | exact roundDecimal_alike $hR _ _ _
-  | exact realArith_alike $hR _ $hk)
+  | exact realArith_alike $hR _ (fun _ _ => rfl) $hk)
 
 namespace Prims
 
@@ -66,7 +69,6 @@ theorem min : Follows (M := M) Prim.min := by
       show Alike F R F.val (Prim.defined (Prim.fold Math.min a vs) σ) (Prim.defined (Prim.fold Math.min a (vs.map F.val)) τ)
       rw [fold_eq _ _ hk.tail]
       exact defined_alike hR _
-    | sym r => rw [List.map_cons, F.val_known hk.head]; exact .fail
     | _ => exact .fail
 
 theorem max : Follows (M := M) Prim.max := by
@@ -78,7 +80,6 @@ theorem max : Follows (M := M) Prim.max := by
       show Alike F R F.val (Prim.defined (Prim.fold Math.max a vs) σ) (Prim.defined (Prim.fold Math.max a (vs.map F.val)) τ)
       rw [fold_eq _ _ hk.tail]
       exact defined_alike hR _
-    | sym r => rw [List.map_cons, F.val_known hk.head]; exact .fail
     | _ => exact .fail
 
 theorem roundDownDigits : Follows (M := M) Prim.roundDownDigits := by

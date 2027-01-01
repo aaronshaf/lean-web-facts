@@ -32,6 +32,7 @@ theorem scriptContext_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) : ∀
     | null => exact ih
     | absent => exact ih
     | sym r => rcases hF.cases r with e | ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
+    | real x => by_real
     | _ => rfl
 
 /-! ## What the implementation is asked for -/
@@ -54,7 +55,56 @@ theorem askedField_alike (h : Fills M F R) (hR : R σ τ) (record f : Name) : Al
     unfold Prim.askedField ofAnswer
     rcases M.implementation record [.enum f] ρ with _ | _ | ⟨_, _⟩ <;> rfl
   rw [is, is]
-  exact ofAnswer_alike (h.implementation record [.enum f] hR fun v hv => by rw [List.mem_singleton.1 hv]; rfl) .fail
+  exact ofAnswer_alike (h.implementation record [.enum f] hR (fun v hv => by rw [List.mem_singleton.1 hv]; rfl) fun v hv r e => by rw [List.mem_singleton.1 hv] at e; cases e) .fail
+
+/-- Whether no unknown is in a Record, or in one that it has. -/
+def Knowledge.clearRecord (K : Knowledge M.toSorts) (σ : M.Store) : Value M → Bool
+  | .record r => (M.fields σ r).all fun p => K.clear p.2 && match p.2 with
+    | .record s => (M.fields σ s).all fun q => K.clear q.2
+    | _ => true
+  | _ => true
+
+/-- That is checked of each argument before the implementation is asked. -/
+def hasClearRecords : Check M := fun K _ args σ => args.all (K.clearRecord σ)
+
+theorem find?_among {α : Type} {f : Name} : ∀ {fs : List (Name × α)} {v : α}, Ecma.find? f fs = some v → ∃ p ∈ fs, p.2 = v
+  | [], _, h => by cases h
+  | (_, _) :: _, _, h => by
+    unfold Ecma.find? at h
+    split at h
+    · cases h; exact ⟨_, .head _, rfl⟩
+    · obtain ⟨p, hp, e⟩ := find?_among h
+      exact ⟨p, .tail _ hp, e⟩
+
+/-- A field is one of those that a Record has, or it is absent. -/
+theorem field_among (σ : M.Store) (r : Ref) (f : Name) : M.field σ r f = .absent ∨ ∃ p ∈ M.fields σ r, p.2 = M.field σ r f := by
+  rw [M.laws.fields_eq]
+  cases h : Ecma.find? f (M.fields σ r) with
+  | none => exact .inl rfl
+  | some v => exact .inr (find?_among h)
+
+theorem clearRecord_nothing (v : Value M) : (Knowledge.nothing : Knowledge M.toSorts).clearRecord σ v = true := by
+  unfold Knowledge.clearRecord
+  split
+  · refine List.all_eq_true.2 fun p _ => ?_
+    rw [clear_none, Bool.true_and]
+    split
+    · exact List.all_eq_true.2 fun _ _ => clear_none _
+    · rfl
+  · rfl
+
+theorem clearRecord_sound (hF : F.Knows K) {v : Value M} (hv : K.clearRecord σ v = true) : KnownRecord F (M.field σ) v := by
+  rintro r rfl f
+  simp only [Knowledge.clearRecord, List.all_eq_true, Bool.and_eq_true] at hv
+  rcases field_among σ r f with e | ⟨p, hp, e⟩
+  · rw [e]; exact ⟨rfl, fun _ h => by cases h⟩
+  · obtain ⟨hc, hn⟩ := hv p hp
+    rw [e] at hc hn
+    refine ⟨hF.isUnknown hc, fun s hs g => ?_⟩
+    rw [hs] at hn
+    rcases field_among σ s g with e | ⟨q, hq, e⟩
+    · rw [e]; rfl
+    · rw [← e]; exact hF.isUnknown (List.all_eq_true.1 hn q hq)
 
 /-! ## Fields by a computed name -/
 
@@ -65,6 +115,7 @@ theorem fieldNameOf_eq (hF : F.Knows K) {v n : Value M} (hv : K.clear v = true) 
   cases Prim.fieldName n <;> cases v <;> first
     | rfl
     | (rw [hF.sym (hF.clear_sym hv)]; rfl)
+    | (rw [hF.real (hF.clear_real hv)]; rfl)
 
 /-! ## Cells of a FinalizationRegistry -/
 
@@ -88,6 +139,7 @@ theorem emptyCell_eq (h : Fills M F R) (hR : R σ τ) : ∀ cs : List (Value M),
         cases w <;> first
           | (cases hw; done)
           | exact ih
+      | real x => rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [e] <;> exact ih
       | _ => exact ih
     | sym r =>
       obtain ⟨⟨w, hw⟩, e⟩ := F.val_sym_lang r
@@ -95,6 +147,7 @@ theorem emptyCell_eq (h : Fills M F R) (hR : R σ τ) : ∀ cs : List (Value M),
       cases w <;> first
         | (cases hw; done)
         | exact ih
+    | real x => rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [List.map_cons, e] <;> exact ih
     | _ => exact ih
 
 namespace Prims
@@ -179,6 +232,9 @@ theorem fieldNamed : Carries (M := M) Prim.fieldNamed := by
         cases u <;> first
           | (cases hu; done)
           | exact this
+      | real x =>
+        have := Alike.ok (F := F) (to := F.val) (a := (.real x : Value M)) hR
+        rcases F.real_cases x with e | ⟨_, e⟩ <;> rw [e] at this ⊢ <;> exact this
       | _ => exact .ok hR
   · exact .fail
 
@@ -200,13 +256,13 @@ theorem lowered : Follows (M := M) Prim.lowered := fun _ _ _ _ _ _ _ => .fail
 theorem notYet {name : Name} : Follows (M := M) (Prim.notYet name) := fun _ _ _ _ _ _ _ => .fail
 
 /-- What the implementation is asked for by the name of the primitive. -/
-theorem asked {name : Name} : Follows (M := M) (Prim.asked name) := by
-  intro F R h E σ τ hR args hk
+theorem asked {name : Name} : CarriesIf (M := M) hasClearRecords (Prim.asked name) := by
+  intro F K R h hF E σ τ hR args hc hs
   have is (E : Env M) (args : List (Value M)) (ρ : M.Store) : Prim.asked name E args ρ = ofAnswer (.fail (.unsupported name) ρ) ρ (M.implementation name args ρ) := by
     unfold Prim.asked ofAnswer
     rcases M.implementation name args ρ with _ | _ | ⟨_, _⟩ <;> rfl
   rw [is, is]
-  exact ofAnswer_alike (h.implementation name args hR hk) .fail
+  exact ofAnswer_alike (h.implementation name args hR (hF.of_clears hc) fun v hv => clearRecord_sound hF (List.all_eq_true.1 hs v hv)) .fail
 
 /-- The name of the time zone of the environment: that of UTC when the implementation has no other. -/
 theorem timeZoneName : Follows (M := M) Prim.timeZoneName := by
@@ -218,7 +274,7 @@ theorem timeZoneName : Follows (M := M) Prim.timeZoneName := by
       simp only
       rcases M.implementation n%"timeZoneName" [] ρ with _ | _ | ⟨_, _⟩ <;> rfl
     rw [List.map_nil, is, is]
-    exact ofAnswer_alike (h.implementation _ [] hR fun _ hv => by cases hv) (.ok hR)
+    exact ofAnswer_alike (h.implementation _ [] hR (fun _ hv => by cases hv) fun _ hv => by cases hv) (.ok hR)
   | cons v vs => exact .fail
 
 end Prims

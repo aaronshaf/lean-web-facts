@@ -25,6 +25,9 @@ def comp (G F : Filling S) : Filling S where
   unknown r := match F.unknown r with
     | some w => some (G.lang w)
     | none => G.unknown (F.addr r)
+  math r := match F.math r with
+    | some m => some m
+    | none => G.math r
 
 variable (G F : Filling S)
 
@@ -39,6 +42,19 @@ theorem comp_sym (r : Ref) : (G.comp F).val (.sym r) = G.val (F.val (.sym r)) :=
     | some w => rw [G.val_sym_unknown hg, (G.comp F).val_sym_unknown (hc.trans hg)]
     | none => rw [G.val_sym hg, (G.comp F).val_sym (hc.trans hg)]; rfl
 
+theorem comp_real (x : RealTerm) : (G.comp F).val (.real x) = G.val (F.val (.real x)) := by
+  have hc : (G.comp F).mathOf x = match F.mathOf x with | some m => some m | none => G.mathOf x := by
+    simp only [mathOf]
+    cases marked x <;> rfl
+  cases h : F.mathOf x with
+  | some m => rw [F.val_real_unknown h, (G.comp F).val_real_unknown (m := m) (by rw [hc, h])]; rfl
+  | none =>
+    rw [h] at hc
+    rw [F.val_real h]
+    cases hg : G.mathOf x with
+    | some m => rw [G.val_real_unknown hg, (G.comp F).val_real_unknown (hc.trans hg)]
+    | none => rw [G.val_real hg, (G.comp F).val_real (hc.trans hg)]
+
 mutual
 theorem comp_val : ∀ v : Val S, (G.comp F).val v = G.val (F.val v)
   | .sym r => comp_sym G F r
@@ -46,7 +62,8 @@ theorem comp_val : ∀ v : Val S, (G.comp F).val v = G.val (F.val v)
   | .closure a vs => by simp only [val, comp_vals vs]
   | .prop o k => by simp only [val, comp_val k]; rfl
   | .rest vs => by simp only [val, comp_vals vs]
-  | .undefined | .null | .bool _ | .str _ | .num _ | .big _ | .obj _ | .math _ | .enum _ | .list _ | .record _ | .alg _ | .node _ _ | .text _ | .real _
+  | .real x => comp_real G F x
+  | .undefined | .null | .bool _ | .str _ | .num _ | .big _ | .obj _ | .math _ | .enum _ | .list _ | .record _ | .alg _ | .node _ _ | .text _
   | .charSet _ | .interval _ _ _ | .absent => rfl
 theorem comp_vals : ∀ vs : List (Val S), (G.comp F).vals vs = G.vals (F.vals vs)
   | [] => rfl

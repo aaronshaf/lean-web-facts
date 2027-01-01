@@ -55,12 +55,19 @@ theorem isNaN_sound (hF : F.Knows K) {v : Value M} {b : Bool} (h : K.isNaN v = .
         intro hv
         cases hv with
         | number x => exact absurd hs hr
-        | string s _ => rfl
+        | whole x n _ hx =>
+          show M.numIs x M.numNaN = false
+          rw [Bool.eq_false_iff]
+          intro h
+          rw [(M.laws.numIs_iff _ _).1 h, M.laws.numView_nan] at hx
+          cases hx
+        | _ => rfl
   · next hv =>
     cases h
     cases v <;> first
       | rfl
       | exact absurd rfl (hv _)
+      | by_real
 
 /-! ## The comparisons of §7.2 -/
 

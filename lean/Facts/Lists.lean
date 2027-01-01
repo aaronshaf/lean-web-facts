@@ -51,64 +51,77 @@ theorem count_eq (hF : F.Knows K) {byValue : Bool} {v : Value M} : ∀ {ws : Lis
 theorem newNats_alike (h : Fills M F R) (hR : R σ τ) (ns : List Nat) : Alike F R F.val (Prim.newList (ns.map Prim.nat) σ) (Prim.newList (ns.map Prim.nat) τ) :=
   newList_alike' h hR (by rw [List.map_map]; rfl)
 
-/-- The natural numbers that a List holds: an unknown is none. -/
-theorem natsOf_eq : ∀ vs : List (Value M), natsOf (vs.map F.val) = natsOf vs
-  | [] => rfl
-  | v :: vs => by
+/-- The natural numbers that a List holds: none of them is an unknown. -/
+theorem natsOf_sound : ∀ {vs : List (Value M)} {ns : List Nat}, natsOf vs = some ns → natsOf (vs.map F.val) = some ns
+  | [], _, h => h
+  | v :: vs, ns, h => by
+    unfold natsOf at h
+    split at h
+    · next he => cases he
+    · next n ws he =>
+      cases he
+      split at h
+      · next ms hm => simp only [List.map_cons, Filling.val, natsOf, natsOf_sound hm]; exact h
+      · cases h
+    · cases h
+
+/-- The same, when nothing in the List is an unknown. -/
+theorem natsOf_eq : ∀ {vs : List (Value M)}, Known F vs → natsOf (vs.map F.val) = natsOf vs
+  | [], _ => rfl
+  | v :: vs, hk => by
     cases v with
     | math a => cases a with
       | int n => cases n with
-        | ofNat n => simp only [List.map_cons, Filling.val, natsOf, natsOf_eq vs]
+        | ofNat n => simp only [List.map_cons, Filling.val, natsOf, natsOf_eq hk.tail]
         | negSucc n => rfl
       | _ => rfl
     | sym r => rw [List.map_cons]; by_unknown
+    | real x => rw [List.map_cons, F.val_known_real hk.head]; rfl
     | _ => rfl
 
 /-! ## Sorting -/
 
-theorem insertBy_eq (h : Fills M F R) (hR : R σ τ) (f : Name) (k : Int) (v : Value M) : ∀ vs : List (Value M),
-    Prim.insertBy τ f k (F.val v) (vs.map F.val) = (Prim.insertBy σ f k v vs).map (List.map F.val)
-  | [] => rfl
-  | w :: vs => by
-    cases w with
-    | record s =>
-      simp only [List.map_cons, Filling.val, Prim.insertBy, h.field s f hR, insertBy_eq h hR f k v vs]
-      generalize M.field σ s f = u
-      cases u with
-      | math a => cases a with
-        | int m =>
-          simp only [Filling.val]
-          cases decide (k < m) with
-          | true => rfl
-          | false => cases Prim.insertBy σ f k v vs <;> rfl
-        | _ => rfl
-      | sym r => by_unknown
-      | _ => rfl
-    | sym r => rw [List.map_cons]; by_unknown
-    | _ => rfl
+theorem insertBy_sound (h : Fills M F R) (hR : R σ τ) (f : Name) (k : Int) (v : Value M) : ∀ {vs ws : List (Value M)}, Prim.insertBy σ f k v vs = some ws →
+    Prim.insertBy τ f k (F.val v) (vs.map F.val) = some (ws.map F.val)
+  | [], _, hi => by cases hi; rfl
+  | u :: vs, ws, hi => by
+    unfold Prim.insertBy at hi
+    split at hi
+    · next he => cases he
+    · next s _ he =>
+      cases he
+      split at hi
+      · next m hm =>
+        simp only [List.map_cons, Filling.val, Prim.insertBy, h.field s f hR, hm]
+        split at hi
+        · cases hi; rfl
+        · split at hi
+          · next ws hs => cases hi; simp only [insertBy_sound h hR f k v hs]; rfl
+          · cases hi
+      · cases hi
+    · cases hi
 
-theorem sortRecords_eq (h : Fills M F R) (hR : R σ τ) (f : Name) : ∀ vs sorted : List (Value M),
-    Prim.sortRecords τ f (vs.map F.val) (sorted.map F.val) = (Prim.sortRecords σ f vs sorted).map (List.map F.val)
-  | [], _ => rfl
-  | w :: vs, sorted => by
-    cases w with
-    | record s =>
-      have hi (k : Int) := insertBy_eq h hR f k (.record s) sorted
-      simp only [Filling.val] at hi
-      simp only [List.map_cons, Filling.val, Prim.sortRecords, h.field s f hR, hi]
-      generalize M.field σ s f = u
-      cases u with
-      | math a => cases a with
-        | int k =>
-          simp only [Filling.val]
-          cases Prim.insertBy σ f k (.record s) sorted with
-          | none => rfl
-          | some sorted => exact sortRecords_eq h hR f vs sorted
-        | _ => rfl
-      | sym r => by_unknown
-      | _ => rfl
-    | sym r => rw [List.map_cons]; by_unknown
-    | _ => rfl
+theorem sortRecords_sound (h : Fills M F R) (hR : R σ τ) (f : Name) : ∀ {vs sorted ws : List (Value M)}, Prim.sortRecords σ f vs sorted = some ws →
+    Prim.sortRecords τ f (vs.map F.val) (sorted.map F.val) = some (ws.map F.val)
+  | [], _, _, hs => by cases hs; rfl
+  | u :: vs, sorted, ws, hs => by
+    unfold Prim.sortRecords at hs
+    split at hs
+    · next he => cases he
+    · next s _ he =>
+      cases he
+      split at hs
+      · next k hk =>
+        simp only [List.map_cons, Filling.val, Prim.sortRecords, h.field s f hR, hk]
+        split at hs
+        · next sorted hi =>
+          have hi := insertBy_sound h hR f k (.record s) hi
+          simp only [Filling.val] at hi
+          rw [hi]
+          exact sortRecords_sound h hR f hs
+        · cases hs
+      · cases hs
+    · cases hs
 
 /-! ## Entries -/
 
@@ -166,12 +179,14 @@ theorem sortedBy : Follows (M := M) Prim.sortedBy := by
   unfold Prim.sortedBy
   split
   · next r f =>
-    have hs := sortRecords_eq h hR f (M.elems σ r) []
-    rw [List.map_nil] at hs
-    simp only [List.map_cons, List.map_nil, Filling.val, h.elems r hR, hs]
-    cases Prim.sortRecords σ f (M.elems σ r) [] with
+    simp only [List.map_cons, List.map_nil, Filling.val, h.elems r hR]
+    cases hs : Prim.sortRecords σ f (M.elems σ r) [] with
     | none => exact .fail
-    | some vs => exact newList_alike h hR vs
+    | some vs =>
+      have hs := sortRecords_sound h hR f hs
+      rw [List.map_nil] at hs
+      rw [hs]
+      exact newList_alike h hR vs
   · exact .fail
 
 theorem entries : Carries (M := M) Prim.entries := by

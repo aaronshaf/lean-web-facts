@@ -18,9 +18,10 @@ def int? : Val sorts → Option Int
   | .math (.int n) => some n
   | _ => none
 
-theorem int?_eq (v : Val sorts) : int? (F.val v) = int? v := by
+theorem int?_eq {v : Val sorts} (hv : F.isUnknown v = false) : int? (F.val v) = int? v := by
   cases v with
   | sym r => by_unknown
+  | real x => rw [F.val_known_real hv]
   | _ => rfl
 
 /-- A new cell, when its fields go along. -/
@@ -31,7 +32,7 @@ theorem alloc_filled (h : Filled F σ τ) (k : Name) {fs gs : List (Name × Val 
 
 /-! ## Calendars -/
 
-theorem dateIn_eq (h : Filled F σ τ) (r : Ref) : Calendars.dateIn τ (F.addr r) = Calendars.dateIn σ r := by
+theorem dateIn_eq (h : Filled F σ τ) {r : Ref} (hr : ∀ f, F.isUnknown (σ.field r f) = false) : Calendars.dateIn τ (F.addr r) = Calendars.dateIn σ r := by
   have is (ρ : Store) (r : Ref) : Calendars.dateIn ρ r = match int? (ρ.field r n%"Year"), int? (ρ.field r n%"Month"), int? (ρ.field r n%"Day") with
       | some y, some m, some d => some (y, m, d)
       | _, _, _ => none := by
@@ -48,7 +49,7 @@ theorem dateIn_eq (h : Filled F σ τ) (r : Ref) : Calendars.dateIn τ (F.addr r
         | _ => rfl
       | _ => rfl
     | _ => rfl
-  rw [is, is, h.field, h.field, h.field, int?_eq, int?_eq, int?_eq]
+  rw [is, is, h.field, h.field, h.field, int?_eq (hr _), int?_eq (hr _), int?_eq (hr _)]
 
 theorem isoDate_filled (h : Filled F σ τ) (day : Int) : AnswerFilled F (Filled F) (some (.ok (Calendars.isoDate σ day))) (some (.ok (Calendars.isoDate τ day))) := by
   unfold Calendars.isoDate
@@ -65,13 +66,15 @@ theorem calendarDate_filled (h : Filled F σ τ) (calendar : List Nat) (C : Cale
 
 /-- spec 020 FR8: what lean-web answers about calendars goes along with every filling. -/
 theorem calendars_filled : AnswersFilled Calendars.answer where
-  filled {F σ τ} what args h hk := by
+  filled {F σ τ} what args h hk hr := by
     replace hk : Known F args := hk
     rcases args with _ | ⟨v, rest⟩
     · exact .none
     · cases v with
       | str calendar =>
         replace hk := hk.tail
+        have dates (r : Ref) (hm : (.record r : Val sorts) ∈ rest) : Calendars.dateIn τ (F.addr r) = Calendars.dateIn σ r :=
+          dateIn_eq h fun f => (hr _ (List.mem_cons_of_mem _ hm) r rfl f).1
         simp only [List.map_cons, Filling.val, Calendars.answer]
         cases Calendars.ruleOf calendar.units with
         | none => exact .none
@@ -81,7 +84,9 @@ theorem calendars_filled : AnswersFilled Calendars.answer where
           all_goals first
             | exact .none
             | (simp only [List.map_cons, Filling.val, hk]; exact .none)
-            | (simp only [List.map_cons, List.map_nil, Filling.val, dateIn_eq h]
+            | (simp only [List.map_cons, List.map_nil, Filling.val]
+               try simp only [dates _ List.mem_cons_self]
+               try simp only [dates _ (List.mem_cons_of_mem _ List.mem_cons_self)]
                repeat' split
                all_goals first
                  | exact .none
@@ -89,21 +94,22 @@ theorem calendars_filled : AnswersFilled Calendars.answer where
                  | exact isoDate_filled h _
                  | exact calendarDate_filled h ..)
       | sym r => rw [List.map_cons, F.val_known hk.head]; exact .none
+      | real x => rw [List.map_cons, F.val_known_real hk.head]; exact .none
       | _ => exact .none
 
 /-! ## The model with an implementation -/
 
 /-- What the exact model answers with an implementation: what that answers, and otherwise what the model knows itself. -/
 theorem withAnswers_filled (p : Profile) (answers : Answers) [ha : AnswersFilled answers] : AnswersFilled (withAnswers p answers).implementation where
-  filled {F σ τ} what args h hk := by
-    have hx := ha.filled what args h hk
+  filled {F σ τ} what args h hk hr := by
+    have hx := ha.filled what args h hk hr
     show AnswerFilled F (Filled F) (match answers what args σ with | some answer => some answer | none => Calendars.answer what args σ)
       (match answers what (args.map F.val) τ with | some answer => some answer | none => Calendars.answer what (args.map F.val) τ)
     revert hx
     generalize answers what args σ = x, answers what (args.map F.val) τ = y
     intro hx
     cases hx with
-    | none => exact calendars_filled.filled what args h hk
+    | none => exact calendars_filled.filled what args h hk hr
     | ok h => exact .ok h
     | error => exact .error
 
@@ -112,6 +118,6 @@ theorem fills (p : Profile) (answers : Answers) [AnswersFilled answers] (F : Fil
   fills_of p answers F (withAnswers_filled p answers)
 
 /-- An implementation that answers nothing. -/
-instance : AnswersFilled fun _ _ _ => none := ⟨fun _ _ _ _ => .none⟩
+instance : AnswersFilled fun _ _ _ => none := ⟨fun _ _ _ _ _ => .none⟩
 
 end Facts.Exact

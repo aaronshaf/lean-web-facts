@@ -47,7 +47,8 @@ theorem known_cons {S : Sorts} {F : Filling S} {v : Val S} {vs : List (Val S)} :
 theorem Filling.Pure.isUnknown {S : Sorts} {F : Filling S} (hF : F.Pure) (v : Val S) : F.isUnknown v = false := by
   cases v <;> first
     | rfl
-    | exact F.isUnknown_sym.2 (hF _)
+    | exact F.isUnknown_sym.2 (hF.unknown _)
+    | (refine F.isUnknown_real.2 ?_; unfold Filling.mathOf; rw [Option.bind_eq_none_iff]; exact fun r _ => hF.math r)
 
 /-- Where nothing is an unknown, nothing is asked of the arguments. -/
 theorem Filling.Pure.known {S : Sorts} {F : Filling S} (hF : F.Pure) (vs : List (Val S)) : Known F vs := fun v _ => hF.isUnknown v
@@ -55,6 +56,19 @@ theorem Filling.Pure.known {S : Sorts} {F : Filling S} (hF : F.Pure) (vs : List 
 /-- A value that is known and is of the language keeps its kind. -/
 theorem Filling.val_known {S : Sorts} (F : Filling S) {r : Ref} (h : F.isUnknown (.sym r) = false) : F.val (.sym r) = .sym (F.addr r) :=
   F.val_sym (F.isUnknown_sym.1 h)
+
+theorem Filling.val_known_real {S : Sorts} (F : Filling S) {x : RealTerm} (h : F.isUnknown (.real x) = false) : F.val (.real x) = .real x :=
+  F.val_real (F.isUnknown_real.1 h)
+
+/-- Puts a Symbol or a real number in the place of what it stands for, when it is no unknown. -/
+macro "known" h:term : tactic => `(tactic| first
+  | rw [Filling.val_known _ $h]
+  | rw [Filling.val_known_real _ $h])
+
+/-- The same in something that is known. -/
+macro "known_at" h:term:max e:ident : tactic => `(tactic| first
+  | rw [Filling.val_known _ $h] at $e:ident
+  | rw [Filling.val_known_real _ $h] at $e:ident)
 
 /-- What an unknown is, or a Symbol: some value of the language. -/
 theorem Filling.val_sym_lang {S : Sorts} (F : Filling S) (r : Ref) : ∃ w : LanguageValue S, F.val (.sym r) = w.val := by
@@ -247,6 +261,7 @@ macro "close" h:ident hR:ident : tactic => `(tactic| first
 /-- The same for a value from the store that a primitive takes for one of the specification's: an unknown is none of those. -/
 macro "close_read" h:ident hR:ident : tactic => `(tactic| first
   | close $h $hR
+  | exact .fail
   | (obtain ⟨⟨w, hw⟩, e⟩ := Filling.val_sym_lang _ _
      rw [e]
      cases w <;> first

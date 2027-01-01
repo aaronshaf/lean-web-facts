@@ -21,8 +21,12 @@ inductive AnswerFilled {S : Sorts} {Store : Type} (F : Filling S) (R : Store →
   | ok {v : Val S} {σ τ : Store} (h : R σ τ) : AnswerFilled F R (.some (.ok (v, σ))) (.some (.ok (F.val v, τ)))
   | error {what : Name} : AnswerFilled F R (.some (.error what)) (.some (.error what))
 
+/-- No unknown is in a Record, or in one that it has: in a date, or in a date and a time that a Record has together. An implementation reads nothing else in the store. -/
+def KnownRecord {S : Sorts} (F : Filling S) (field : Ref → Name → Val S) (v : Val S) : Prop :=
+  ∀ r, v = .record r → ∀ f, F.isUnknown (field r f) = false ∧ ∀ s, field r f = .record s → ∀ g, F.isUnknown (field s g) = false
+
 /-- What the operations of a model do with unknowns: `R σ τ` when `τ` is `σ` with its unknowns filled in, each cell at the
-address where it really is. What the implementation is asked goes along, too, when no argument is an unknown. -/
+address where it really is. What the implementation is asked goes along, too, when no argument is an unknown, and none is in the Records that it reads. -/
 structure Fills (M : Model) (F : Filling M.toSorts) (R : M.Store → M.Store → Prop) : Prop where
   kind : ∀ {σ τ} r, R σ τ → M.kind τ (F.addr r) = M.kind σ r
   field : ∀ {σ τ} r f, R σ τ → M.field τ (F.addr r) f = F.val (M.field σ r f)
@@ -47,7 +51,8 @@ structure Fills (M : Model) (F : Filling M.toSorts) (R : M.Store → M.Store →
   setBinding : ∀ {σ τ} r n b, R σ τ → R (M.setBinding σ r n b) (M.setBinding τ (F.addr r) n (F.binding b))
   removeBinding : ∀ {σ τ} r n, R σ τ → R (M.removeBinding σ r n) (M.removeBinding τ (F.addr r) n)
   setSuspended : ∀ {σ τ} r fs, R σ τ → R (M.setSuspended σ r fs) (M.setSuspended τ (F.addr r) (fs.map F.frame))
-  implementation : ∀ {σ τ} what args, R σ τ → (∀ v ∈ args, F.isUnknown v = false) → AnswerFilled F R (M.implementation what args σ) (M.implementation what (args.map F.val) τ)
+  implementation : ∀ {σ τ} what args, R σ τ → (∀ v ∈ args, F.isUnknown v = false) → (∀ v ∈ args, KnownRecord F (M.field σ) v) →
+    AnswerFilled F R (M.implementation what args σ) (M.implementation what (args.map F.val) τ)
 
 theorem foldl_keeps {Store β γ : Type} {R : Store → Store → Prop} {f : Store → β → Store} {g : Store → γ → Store} {to : β → γ}
     (hf : ∀ {σ τ} b, R σ τ → R (f σ b) (g τ (to b))) : ∀ (bs : List β) {σ τ : Store}, R σ τ → R (bs.foldl f σ) ((bs.map to).foldl g τ)
@@ -283,7 +288,7 @@ end Filled
 /-- Answers of an implementation that go along with every filling: they depend neither on where the cells are nor on what the unknowns in them stand for. -/
 class AnswersFilled (answers : Answers) : Prop where
   filled : ∀ {F : Filling sorts} {σ τ : Store} (what : Name) (args : List (Val sorts)), Filled F σ τ → (∀ v ∈ args, F.isUnknown v = false) →
-    AnswerFilled F (Filled F) (answers what args σ) (answers what (args.map F.val) τ)
+    (∀ v ∈ args, KnownRecord F σ.field v) → AnswerFilled F (Filled F) (answers what args σ) (answers what (args.map F.val) τ)
 
 /-- spec 020 FR8: every operation of the exact store does with unknowns what it does with the values in their place, when the answers of the implementation go along
 (`Exact.fills` in Facts.Answers). -/
@@ -316,7 +321,7 @@ theorem fills_of (p : Profile) (answers : Answers) (F : Filling sorts) (ha : Ans
   setBinding r n b h := h.setBinding r n b
   removeBinding r n h := h.removeBinding r n
   setSuspended r fs h := h.change r fun c d hc => { hc with suspended := rfl }
-  implementation what args h hk := ha.filled what args h hk
+  implementation what args h hk hr := ha.filled what args h hk hr
 
 end Exact
 
