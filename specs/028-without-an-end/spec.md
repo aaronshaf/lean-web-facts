@@ -26,3 +26,19 @@ vjeux, Jan 1 2027, asked for "facts and proofs for all these", growing lists amo
 | FR1, FR2, FR5, FR6 | TODO a page that adds a row with each click, written in two ways, and one that forgets a row at the hundredth click | proof, conformance |
 | FR3 | `theorem Facts.Exact.later_call`, `lean/Example/Calls.lean` (an operation that is run once for all later calls, and one that is refused since it changes what was there); TODO the induction over the elements | proof |
 | FR4 | `theorem Facts.Exact.sortsTo_right`, `theorem Facts.Exact.sortsTo_plain` (a run without unknowns), with `def Facts.Exact.SortsAsAsked` (what the standard asks of an engine) and `theorem Facts.Order.sort_unique` (only one List is a sort); `lean/Example/Sorting.lean`: the texts of some values are sorted, a consistent comparator of the standard is one here (`ranks_of_consistent`), and there is no answer for a comparison that throws, one that says *0* for half of the pairs, one that goes round, and too many elements; `theorem Facts.Exact.sort_skips` with `lean/Example/SortStep.lean` (a run with unknowns goes on behind a sort, in every engine that sorts as the standard asks); TODO unknown elements in an example, TODO a page that sorts | proof, conformance |
+
+## Decision log
+
+### DEC-1 — The elements are one unknown, and the small store says which
+
+The elements of a list of unknown length are one unknown: a list of values. In the small store the cell of such an Array has its *"length"* and its other properties as always. Of its indices it says nothing (`Filling.unsaid`, which exists), and in a field of its own it says which unknown the elements are. So `push` leads to the same cell with another unknown, *these elements and one more*, which is a term as the sum of two Numbers is one. Two pages that do the same have the same terms, and that is FR6.
+
+Every step that asks for an index of such an Array is refused already, since nothing is said of it. What can be said comes through `Facts.Exact.Skips`, a theorem for each: `push`, `length`, the element at an index, `join`, and a loop with a function that is run once. No primitive has to change for it.
+
+It begins with elements that are primitive values. Elements that are objects need FR5.
+
+Helper's proposal, Jan 1 2027.
+
+### DEC-2 — The loop comes with the list
+
+A list of known length is run element by element, as before. So the induction over the elements (FR3) is made for these lists and not before them.
