@@ -54,6 +54,30 @@ theorem bindArgs_alike (h : Fills M F R) (lenient : Bool) : ∀ (ps : List Param
   | .required :: ps, v :: vs, _, _, hR => by simp only [bindArgs, List.map_cons]; exact prependTo_alike (bindArgs_alike h lenient ps vs hR)
   | .optional :: ps, v :: vs, _, _, hR => by simp only [bindArgs, List.map_cons]; exact prependTo_alike (bindArgs_alike h lenient ps vs hR)
 
+/-- A function of the language takes any number of arguments (§10.3.3), and where they are as many as its parameters that makes no difference. -/
+theorem bindArgs_lenient (lenient : Bool) {τ : M.Store} : ∀ {ps : List ParamMode} {vs ws : List (Value M)} {σ : M.Store},
+    bindArgs false ps vs σ = .ok ws τ → bindArgs lenient ps vs σ = .ok ws τ := by
+  have prepended {v : Value M} {x y : Res M (List (Value M))} {ws : List (Value M)} (h : prependTo v x = .ok ws τ) (hx : ∀ {ws}, x = .ok ws τ → y = .ok ws τ) :
+      prependTo v y = .ok ws τ := by
+    cases x with
+    | fail => cases h
+    | ok us σ => cases h; rw [hx rfl]; rfl
+  intro ps
+  induction ps with
+  | nil =>
+    intro vs ws σ h
+    cases vs with
+    | nil => exact h
+    | cons => cases h
+  | cons p ps ih =>
+    intro vs ws σ h
+    cases p <;> cases vs <;> unfold bindArgs at h ⊢ <;> first
+      | (cases h; done)
+      | exact prepended h ih
+      | (split at h
+         · next e => simp only [e]; exact prepended h ih
+         · cases h)
+
 /-! ## Limits -/
 
 theorem depth?_eq (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) (cx : List Ref) : Act.depth? τ (cx.map F.addr) = Act.depth? σ cx := by

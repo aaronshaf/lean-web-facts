@@ -48,9 +48,9 @@ def Knowledge.call (K : Knowledge M.toSorts) (ss : List (Summary M)) (P : Machin
   | ⟨.alg alg pc L dst :: fs, cx, ag, σ, h, k⟩ => match fetch P alg pc with
     | some ⟨_, .call d f args⟩ => match K.evalArgs ⟨P, fs, cx, ag⟩ L args σ with
       | .ok vs σ' => match tooMuch σ' cx f vs, resolve ⟨P, fs, cx, ag⟩ σ' f vs with
-        | none, .ok t => match t.lenient, summarized ss K t.alg t.args with
-          | false, some v => some ⟨.alg alg (pc + 1) (setLocal L d v) dst :: fs, cx, ag, σ', h, k + 1⟩
-          | _, _ => none
+        | none, .ok t => match summarized ss K t.alg t.args with
+          | some v => some ⟨.alg alg (pc + 1) (setLocal L d v) dst :: fs, cx, ag, σ', h, k + 1⟩
+          | none => none
         | _, _ => none
       | _ => none
     | _ => none
@@ -191,12 +191,12 @@ theorem call_goes [AnswersFilled answers] (hss : ∀ s ∈ ss, s.Right P) (hk : 
     next t hm hres =>
     split at hc
     case h_2 => cases hc
-    next v hlen hsum =>
+    next v hsum =>
     cases hc
     obtain ⟨q, hdef, hshort, hbind, hends⟩ := summarized_right hss hF hsum H' (cx.map F.addr) (F.addr ag) τ₁
     have first : GoesTo P H' (cx.map F.addr) (F.addr ag) 1 (.alg alg pc (F.locals L) dst :: fs.map F.frame) τ
         (.alg q.id 0 (initialLocals (t.args.map F.val) q.size) d :: .alg alg (pc + 1) (F.locals L) dst :: fs.map F.frame) τ₁ :=
-      goes_to hl hy ((tooMuch_eq hs hF hR₁ cx f vs).trans hm) (resolve_sound hs hF hR₁ hres) hdef (by simp only [Filling.target, hlen]; exact hbind)
+      goes_to hl hy ((tooMuch_eq hs hF hR₁ cx f vs).trans hm) (resolve_sound hs hF hR₁ hres) hdef (bindArgs_lenient t.lenient hbind)
         (by unfold Proc.known; rw [hshort])
     obtain ⟨j, w, τ₂, rest, rfl, adds⟩ := hends d alg (pc + 1) (F.locals L) dst (fs.map F.frame) trivial
     have hw' := hw
