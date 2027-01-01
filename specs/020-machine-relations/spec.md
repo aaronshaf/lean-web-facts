@@ -46,10 +46,10 @@ Where the runs of the two scripts can't be compared, because they are too long o
 
 | Req | Verification | Level |
 |---|---|---|
-| FR1 | TODO `def Facts.Relate.reachable`, `def Facts.Relate.Related`; `theorem Facts.Relate.related_refl` | proof |
+| FR1 | TODO `def Facts.Relate.reachable`, `def Facts.Relate.Related`, `theorem Facts.Relate.related_refl` | proof |
 | FR2 | `theorem Facts.Relate.step_related`, `theorem Facts.Relate.behavior_of_related` (with the same choices both runs come as far, and in the same way), for programs that take every step of the text (`theorem Facts.isPlain_plain`). A `Filling` says where each cell is, also the new ones, and what it doesn't mention is garbage. Both follow from `theorem Facts.step_goes` and `theorem Facts.step_nothing` (where nothing is unknown, the step with unknowns is the machine's own, and refuses nothing); `def Facts.carried` (an entry with its proof for every primitive, and no default case). Of runs that leave different garbage behind: `theorem Facts.Exact.Filled.later`, `theorem Facts.Exact.follow_sound`, `theorem Facts.Under.comp`, `theorem Facts.PageFilled.comp`; `theorem Facts.Exact.changed_spec`, `theorem Facts.Exact.withinSince_sound`, `theorem Facts.Exact.Ground.Place.fits_sound` (only what has changed is looked at) | proof |
 | FR3 | TODO `theorem Facts.Relate.Prim.equivariant` (one case per primitive) | proof |
-| FR4 | TODO `theorem Facts.Relate.renaming_simulation`; `theorem Facts.Relate.text_renaming`, `theorem Facts.Relate.name_renaming`, `theorem Facts.Relate.key_renaming` | proof |
+| FR4 | TODO `theorem Facts.Relate.renaming_simulation`, `theorem Facts.Relate.text_renaming`, `theorem Facts.Relate.name_renaming`, `theorem Facts.Relate.key_renaming` | proof |
 | FR5 | `theorem Facts.alone_ends` with `theorem Facts.likewise_step` (a piece that is run alone), `theorem Facts.step_over`, `theorem Facts.reaches_over`, `theorem Facts.returns_over` (a piece of a run with other frames below it), `inductive Facts.Asked`, `def Facts.quiet`; `lean/Example/Below.lean` (who asks what in ES2026); TODO `theorem Facts.Relate.call_returns_or_not`, `theorem Facts.Relate.replace_piece` | proof |
 | FR6 | TODO `theorem Facts.Rules.*`, each used by a transformation of lean-js-minifier spec 040 | proof |
 | FR7 | TODO `Facts.Test.relations_refuse` | unit |

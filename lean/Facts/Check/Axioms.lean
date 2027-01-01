@@ -8,8 +8,11 @@ import Std
 # What the theorems rest on
 
 `facts-check axioms [library…]` loads every module of each library (`Facts` and `Example` when none is named), and looks at every theorem and definition there. It fails when one
-of them rests on an axiom other than `propext`, `Quot.sound` and `Classical.choice`, when a definition that a theorem's statement speaks of is `implemented_by`, `extern` or
-`partial`, and when a module of a library is not built.
+of them rests on an axiom other than `propext`, `Quot.sound` and `Classical.choice`, when a library declares an axiom, when a definition that a theorem's statement speaks of is
+`implemented_by`, `extern` or `partial`, and when a module of a library is not built.
+
+A statement also speaks of what its definitions are made of. There `implemented_by` and `extern` are refused, too: compiled code would do something else than the theorem says. But what
+is `opaque` can stand there, and `partial` makes a definition so: no proof can say anything of what it gives, so the theorem holds whatever that is.
 -/
 
 open Lean
@@ -134,6 +137,26 @@ def impure? (env : Environment) (name : Name) : Option String :=
     else if (info matches .opaqueInfo _) && env.contains (Compiler.mkUnsafeRecName name) then some "is partial"
     else none
 
+/-- The definitions of these libraries that the statements are made of by way of others, each once, with the first theorem that speaks of it. -/
+def madeOf (env : Environment) (mods : Array Name) (theorems : Array (Name × Expr)) : Array (Name × Name) := Id.run do
+  let mut seen : Std.HashSet Name := {}
+  let mut out := #[]
+  for (n, type) in theorems do
+    let mut stack := type.getUsedConstants
+    while !stack.isEmpty do
+      let d := stack.back!
+      stack := stack.pop
+      if seen.contains d || !ours env mods d then continue
+      seen := seen.insert d
+      let some info := env.find? d | continue
+      -- Nothing is known of what an opaque definition gives, and a proof inside of a definition does nothing when it runs.
+      match info with
+      | .opaqueInfo _ | .thmInfo _ => continue
+      | _ => pure ()
+      out := out.push (d, n)
+      stack := stack ++ uses info
+  return out
+
 /-- Every constant that a statement speaks of. -/
 def spoken (type : Expr) : Array Name :=
   type.getUsedConstants
@@ -168,6 +191,7 @@ def check (libraries : List String) : IO UInt32 := do
   | .ok (mods, env) => do
     let mut names := #[]
     let mut theorems := #[]
+    let mut declared := #[]
     for m in mods do
       let some idx := env.getModuleIdx? m | continue
       for n in env.header.moduleData[idx.toNat]!.constNames do
@@ -180,10 +204,11 @@ def check (libraries : List String) : IO UInt32 := do
             theorems := theorems.push (n, info.type)
           | .defnInfo _ | .opaqueInfo _ =>
             names := names.push n
+          | .axiomInfo _ => declared := declared.push n
           | _ => pure ()
         | none => pure ()
     let axs := axiomsOf env names
-    let mut bad := #[]
+    let mut bad := declared.map fun n => s!"{n} is an axiom"
     for n in names do
       for a in axs.getD n #[] do
         unless allowed.contains a do
@@ -193,6 +218,10 @@ def check (libraries : List String) : IO UInt32 := do
         if ours env mods d then
           if let some why := impure? env d then
             bad := bad.push s!"{n} speaks of {d}, which {why}"
+    for (d, n) in madeOf env mods theorems do
+      if let some why := impure? env d then
+        let line := s!"{n} speaks of {d}, which {why}"
+        unless bad.contains line do bad := bad.push line
     if !bad.isEmpty then return ← fail bad
     let seen := names.size
     IO.println s!"{seen} theorems and definitions of {if libraries.isEmpty then ["Facts", "Example"] else libraries} rest only on propext, Quot.sound and Classical.choice"

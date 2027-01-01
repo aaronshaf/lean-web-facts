@@ -6,6 +6,8 @@ What `Math.sign` returns, on lean-web's machine: the Number that `Facts.signOf` 
 could not be proved (spec 025 FR5).
 -/
 
+namespace Example.Sign
+
 open Ecma Ecma.Machine EcmaEngine EcmaEngine.KernelTest Facts
 
 /-- JavaScript in one engine. -/
@@ -38,3 +40,5 @@ def wanted (x : Js.Number) : Value Js := .normal (.num (signOf x))
 -- A wrong statement: the sign of -2 is not 2, and not the absolute value.
 #guard signed (Js.numOf (.int (-2))) != some (.normal (.num (Js.numOf (.int 2))))
 #guard signed (Js.numOf (.int (-2))) != some (.normal (.num (magnitudeOf (Js.numOf (.int (-2))))))
+
+end Example.Sign

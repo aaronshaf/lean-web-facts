@@ -3,36 +3,34 @@ import Facts.Check.Axioms
 /-!
 # Names that a verification plan uses
 
-`facts-check specs [folder]` reads every `specs/**/*.md` (or `folder`) and fails when a name the verification plan writes as `theorem Facts…`, `def Facts…` or `inductive Facts…` is
-not there. A name after `TODO` is still to be proved, and is not looked at. Libraries may be given after the folder.
+`facts-check specs [folder]` reads every `specs/**/*.md` (or `folder`) and fails when a name that a verification plan has in code, as `theorem Facts…`, `def Facts…` or
+`structure Facts…`, is not there. What stands behind a `TODO`, up to the next `;` or the end of the cell, is still to be proved, and is not looked at. Libraries may be given after
+the folder.
 -/
 
 open Lean
 
 namespace Facts.Check.Specs
 
-/-- Names of one piece of a verification plan. A piece with `TODO` is still to be proved. -/
-def namesInPiece (piece : String) : Array Name := Id.run do
-  if (piece.splitOn "TODO").length > 1 then return #[]
-  let mut out := #[]
-  for kind in ["theorem ", "def ", "inductive ", "abbrev "] do
-    let mut rest := piece
-    while (rest.splitOn kind).length > 1 do
-      match rest.splitOn kind with
-      | _ :: later =>
-        let body := kind.intercalate later
-        let name := (body.takeWhile fun c => c.isAlphanum || c == '.' || c == '_').toString
-        if (name.startsWith "Facts." || name.startsWith "Example.") && !name.endsWith "." then
-          out := out.push name.toName
-        rest := (body.drop name.length).toString
-      | _ => rest := ""
-  return out
+/-- The words that stand in front of a name. -/
+def kinds : List String := ["theorem ", "def ", "inductive ", "abbrev ", "structure ", "class ", "instance "]
 
-/-- Names of one line of a verification plan. A cell that still has a `TODO` is not looked at. -/
+/-- The name that a piece of code in a verification plan gives: `theorem Facts.step_goes`. One with a `*` stands for several, and says none. -/
+def nameOf (code : String) : Option Name := do
+  let kind ← kinds.find? fun kind => code.startsWith kind
+  let name := ((code.drop kind.length).takeWhile fun c => c.isAlphanum || c == '.' || c == '_' || c == '\'').toString
+  if (name.startsWith "Facts." || name.startsWith "Example.") && !name.endsWith "." then some name.toName else none
+
+/-- The names of a part that `;` ends, with what is still to be proved left out: that is every name behind a `TODO`. -/
+def namesInPart (part : String) : Array Name :=
+  let (_, out) := (part.splitOn "`").foldl (init := ((false, false), #[])) fun ((isCode, isToDo), out) piece =>
+    if isCode then ((false, isToDo), if isToDo then out else out ++ (nameOf piece).toArray)
+    else ((true, isToDo || (piece.splitOn "TODO").length > 1), out)
+  out
+
+/-- The names of one line of a verification plan. -/
 def namesInLine (line : String) : Array Name :=
-  (line.splitOn "|").foldl (init := #[]) fun all cell =>
-    if (cell.splitOn "TODO").length > 1 then all
-    else (cell.splitOn ";").foldl (init := all) fun all piece => all ++ namesInPiece piece
+  (line.splitOn "|").foldl (init := #[]) fun all cell => (cell.splitOn ";").foldl (init := all) fun all part => all ++ namesInPart part
 
 /-- The verification plan of a spec, or the whole file when there is none. -/
 def planOf (text : String) : String :=
