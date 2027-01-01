@@ -35,6 +35,8 @@ The elements of a list of unknown length are one unknown: a list of values. In t
 
 Every step that asks for an index of such an Array is refused already, since nothing is said of it. What can be said comes through `Facts.Exact.Skips`, a theorem for each: `push`, `length`, the element at an index, `join`, and a loop with a function that is run once. No primitive has to change for it.
 
+What the elements are is no part of `Filling` or of the relation of two stores. Such a cell is one that stays as it is (`Filling.stays`), and `theorem Facts.Exact.fills_kept` says that a run keeps whatever is known of the cells that stay, and of the real ones.
+
 It begins with elements that are primitive values. Elements that are objects need FR5.
 
 Helper's proposal, Jan 1 2027.
