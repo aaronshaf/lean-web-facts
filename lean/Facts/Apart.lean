@@ -6,7 +6,7 @@ import Facts.Digits
 
 Whether an unknown String is another one is a question, but often the answer is clear. The text of a Number begins with a digit, a minus sign, or the first letter of `Infinity` or
 `NaN`, so it is not the name of a method. And `"item" + n` is no String that doesn't begin with `item`. So where a name is looked up in an object, it is only asked about those that
-it could be (spec 025 FR6).
+it could be. How such a String begins, and that the text of a Number has no other characters than such texts have, is known as well (spec 025 FR6).
 -/
 
 namespace Facts
@@ -81,6 +81,60 @@ theorem numberUnits_begin (x : M.Number) : BeginsNumber (numberUnits x) := by
   · exact ⟨_, _, rfl, rfl⟩
   · exact ⟨_, _, rfl, rfl⟩
   · exact ⟨_, _, rfl, rfl⟩
+  · exact above x
+
+/-! ## Which characters the text of a Number has -/
+
+/-- Digits, a point, signs, the `e` of an exponent, and the letters of `Infinity` and `NaN`. -/
+def numberCharacters : List Nat := (u%"0123456789.-+eInfinityNaN").units
+
+theorem digitUnits_characters (n : Nat) : ∀ u ∈ Prim.digitUnits 10 n, u ∈ numberCharacters := by
+  unfold Prim.digitUnits
+  split
+  · decide
+  · next n =>
+    have small := EcmaEngine.ShortcutCorrect.Keys.digitsOf_lt (radix := 10) (by decide) (log2 (n + 1) + 1) (n + 1) [] fun _ h => absurd h List.not_mem_nil
+    intro u hu
+    obtain ⟨d, hd, rfl⟩ := List.mem_map.1 hu
+    exact (by decide : ∀ d, d < 10 → Prim.digitUnit d ∈ numberCharacters) d (small d hd)
+
+theorem digitsText_characters (n : Int) (k s : Nat) : ∀ u ∈ digitsText (n, k, s), u ∈ numberCharacters := by
+  have ds := digitUnits_characters s
+  have zeros (m : Nat) : ∀ u ∈ List.replicate m 0x30, u ∈ numberCharacters := fun u h => by rw [List.eq_of_mem_replicate h]; decide
+  have point : ∀ u ∈ [0x2E], u ∈ numberCharacters := by decide
+  have before : ∀ u ∈ [0x30, 0x2E], u ∈ numberCharacters := by decide
+  have sign : ∀ u ∈ [0x65, if n < 0 then 0x2D else 0x2B], u ∈ numberCharacters := by split <;> decide
+  have exponent := digitUnits_characters (n - 1).natAbs
+  have both {us vs : List Nat} (hu : ∀ u ∈ us, u ∈ numberCharacters) (hv : ∀ u ∈ vs, u ∈ numberCharacters) : ∀ u ∈ us ++ vs, u ∈ numberCharacters :=
+    fun u h => (List.mem_append.1 h).elim (hu u) (hv u)
+  have some_ (m : Nat) : ∀ u ∈ (Prim.digitUnits 10 s).take m, u ∈ numberCharacters := fun u h => ds u (List.mem_of_mem_take h)
+  have rest (m : Nat) : ∀ u ∈ (Prim.digitUnits 10 s).drop m, u ∈ numberCharacters := fun u h => ds u (List.mem_of_mem_drop h)
+  unfold digitsText
+  simp only
+  split
+  · split
+    · exact both ds (zeros _)
+    · split
+      · exact both (both (some_ _) point) (rest _)
+      · exact both (both before (zeros _)) ds
+  · split
+    · exact both (both ds sign) exponent
+    · exact both (both (both (both (some_ _) point) (rest _)) sign) exponent
+
+theorem numberUnits_characters (x : M.Number) : ∀ u ∈ numberUnits x, u ∈ numberCharacters := by
+  have above (x : M.Number) : ∀ u ∈ aboveUnits x, u ∈ numberCharacters := by
+    unfold aboveUnits
+    split
+    · decide
+    · exact digitsText_characters _ _ _
+  rw [numberUnits_eq]
+  split
+  · decide
+  · decide
+  · intro u hu
+    rcases List.mem_cons.1 hu with rfl | hu
+    · decide
+    · exact above _ u hu
   · exact above x
 
 /-! ## Texts of Numbers -/
@@ -200,6 +254,99 @@ theorem isOther_sound (hF : F.Knows K) : ∀ {vs : List (Value M)} {us ws : List
           rw [List.cons_append, List.cons.injEq] at he
           rw [he.1] at hb
           rw [hb] at h; cases h
+        · cases h
+
+/-- Whether some parts, one after the other, begin with these code units, when that is known. -/
+def Knowledge.beginsWith (K : Knowledge M.toSorts) : List (Value M) → List Nat → Option Bool
+  | _, [] => some true
+  | [], _ :: _ => some false
+  | .str s :: vs, us => match after us (M.strUnits s), after (M.strUnits s) us with
+    | some _, _ => some true
+    | none, some us => K.beginsWith vs us
+    | none, none => some false
+  | v :: _, u :: _ => match K.textOf v, beginsNumber u with
+    | some _, false => some false
+    | _, _ => none
+
+theorem startsWith_eq (s t : M.Str) : Prim.startsWith s t = (after (M.strUnits t) (M.strUnits s)).isSome := by
+  unfold Prim.startsWith
+  rw [M.laws.strLength_eq, M.laws.strLength_eq, Bool.eq_iff_iff, Bool.and_eq_true, M.laws.strIs_iff, M.laws.strUnits_sub, List.drop_zero, Nat.ble_eq, Option.isSome_iff_exists]
+  constructor
+  · rintro ⟨_, h⟩
+    refine ⟨(M.strUnits s).drop (M.strUnits t).length, ?_⟩
+    have both := List.take_append_drop (M.strUnits t).length (M.strUnits s)
+    rw [h] at both
+    have := after_append (M.strUnits t) ((M.strUnits s).drop (M.strUnits t).length)
+    rwa [both] at this
+  · rintro ⟨ws, h⟩
+    rw [after_some h]
+    exact ⟨by rw [List.length_append]; omega, by rw [List.take_left']; rfl⟩
+
+/-- The code units behind a beginning that is there begin with the rest, or nothing does. -/
+theorem after_append_left : ∀ us vs ws : List Nat, after (us ++ vs) (us ++ ws) = after vs ws
+  | [], _, _ => rfl
+  | u :: us, vs, ws => by rw [List.cons_append, List.cons_append, after, Nat.beq_refl]; exact after_append_left us vs ws
+
+/-- Where neither of two goes on as the other, no more code units behind the second make it begin with the first. -/
+theorem after_none : ∀ {us vs : List Nat}, after us vs = none → after vs us = none → ∀ ws : List Nat, after us (vs ++ ws) = none
+  | [], _, h, _, _ => by cases h
+  | _ :: _, [], _, h, _ => by cases h
+  | u :: us, v :: vs, h, h', ws => by
+    rw [List.cons_append]
+    unfold after at h h' ⊢
+    split
+    · next e =>
+      rw [e] at h
+      rw [show Nat.beq v u = true from by rw [Nat.eq_of_beq_eq_true e]; exact Nat.beq_refl _] at h'
+      exact after_none h h' ws
+    · rfl
+
+theorem beginsWith_sound (hF : F.Knows K) : ∀ {vs : List (Value M)} {us ws : List Nat} {b : Bool}, Spells (vs.map F.val) ws → K.beginsWith vs us = some b → (after us ws).isSome = b
+  | vs, [], ws, b, _, h => by
+    have : some true = some b := by cases vs <;> exact h
+    cases this
+    rfl
+  | [], _ :: _, _, _, hs, h => by cases hs; cases h; rfl
+  | v :: vs, u :: us, ws, b, hs, h => by
+    rw [List.map_cons] at hs
+    generalize e : F.val v = w at hs
+    cases hs with
+    | @cons s _ ws hs =>
+      unfold Knowledge.beginsWith at h
+      split at h
+      · next e' => cases e'
+      · next e' _ => cases e'
+      · next t ts e' _ =>
+        cases e'
+        cases e
+        split at h
+        · next _ _ rest hp =>
+          cases h
+          rw [after_some hp, List.append_assoc, after_append]
+          rfl
+        · next _ _ rest hp hq =>
+          rw [after_some hq, after_append_left]
+          exact beginsWith_sound hF hs h
+        · next hp hq =>
+          cases h
+          rw [after_none hp hq]
+          rfl
+      · next v' _ u' us' _ e' e'' =>
+        cases e'
+        cases e''
+        split at h
+        · next t ht hu =>
+          cases h
+          obtain ⟨x, _, hx⟩ := textOf_sound hF ht
+          obtain ⟨u', rest', hu', hb⟩ := numberUnits_begin x
+          cases e.symm.trans hx
+          rw [M.laws.strUnits_of _ (numberUnits_short x).2, hu', List.cons_append]
+          unfold after
+          rw [show Nat.beq u u' = false from by
+            cases e : Nat.beq u u' with
+            | false => rfl
+            | true => rw [← Nat.eq_of_beq_eq_true e, hu] at hb; cases hb]
+          rfl
         · cases h
 
 /-- Whether an unknown String is surely not a known one. -/

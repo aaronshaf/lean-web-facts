@@ -325,6 +325,12 @@ theorem codePointsIn_or (h : Fills M F R) (hR : R σ τ) : ∀ vs : List (Value 
       · exact .inr ⟨nb, by cases Prim.characterNumbers σ v <;> rfl⟩
     · exact .inr ⟨nb, rfl⟩
 
+theorem codePointsIn_sound (h : Fills M F R) (hR : R σ τ) {vs : List (Value M)} {cs : List Nat} (hc : codePointsIn σ vs = some cs) :
+    codePointsIn τ (vs.map F.val) = some cs := by
+  rcases codePointsIn_or h hR vs with e | ⟨_, e⟩
+  · rw [e, hc]
+  · rw [e] at hc; cases hc
+
 /-- Whether the elements of a value are known, if it is a List, and the text, if it is a Parse Node. -/
 def Knowledge.clearElems (K : Knowledge M.toSorts) (σ : M.Store) : Value M → Bool
   | .list r => K.clears (M.elems σ r)
@@ -520,7 +526,8 @@ def Knowledge.clearBehind (K : Knowledge M.toSorts) (E : Env M) (σ : M.Store) :
   | .keepsPrefix, [.obj f] => !K.isHidden (M.field σ f n%"Behaviour")
   | _, _ => true
 
-/-- What a predicate says of an unknown, when that is known: whether an object has a property with that name, and whether a Number is finite. -/
+/-- What a predicate says of an unknown, when that is known: whether an object has a property with that name, whether a Number is finite, how a String begins, and that the text of a
+Number has no other characters than such texts have. -/
 def Knowledge.asksUnknown (K : Knowledge M.toSorts) (σ : M.Store) (p : Pred) (vs : List (Value M)) : Told M.toSorts Bool :=
   match p, vs with
   | .hasOwnProperty, [.obj o, v] => match K.isText v with
@@ -529,6 +536,14 @@ def Knowledge.asksUnknown (K : Knowledge M.toSorts) (σ : M.Store) (p : Pred) (v
   | .isFinite, [v] => match K.isNumber v with
     | true => (K.isOneOf v [.num M.numNaN, .num (M.numOf .posInf), .num (M.numOf .negInf)]).map not
     | false => .error none
+  | .startsWith, [v, .str t] => match K.isText v, K.beginsWith (K.partsOf v) (M.strUnits t) with
+    | true, some b => .ok b
+    | _, _ => .error none
+  | .hasCodePointsOtherThan, [v, .list r] => match K.textOf v, codePointsIn σ (M.elems σ r) with
+    | some _, some allowed => match numberCharacters.all fun u => allowed.any (Nat.beq u) with
+      | true => .ok false
+      | false => .error none
+    | _, _ => .error none
   | _, _ => .error none
 
 /-- What a predicate says, when that is so whatever the unknowns are. -/
@@ -896,6 +911,34 @@ theorem asksUnknown_sound (h : Fills M F R) (hF : F.Knows K) (hR : R σ τ) {p :
       rw [hx] at said
       rw [List.map_cons, List.map_nil, hx, ← said]
       exact finite_answer x
+    · cases hb
+  · next v t =>
+    split at hb
+    · next ht hs =>
+      cases hb
+      obtain ⟨s, hv⟩ := isText_sound hF ht
+      have spelled : Spells [F.val v] (M.strUnits s) := by rw [hv, ← List.append_nil (M.strUnits s)]; exact .cons s .nil
+      rw [List.map_cons, List.map_cons, List.map_nil, hv]
+      exact congrArg Except.ok ((startsWith_eq s t).trans (beginsWith_sound hF (partsOf_spells hF spelled) hs))
+    · cases hb
+  · next v r =>
+    split at hb
+    · next w allowed ht hc =>
+      split at hb
+      · next all =>
+        cases hb
+        obtain ⟨x, _, hx⟩ := textOf_sound hF ht
+        rw [List.map_cons, List.map_cons, List.map_nil, hx]
+        show (match Prim.characterNumbers τ (.str (M.strOfUnits (numberUnits x))), codePointsIn τ (M.elems τ (F.addr r)) with
+          | some cps, some allowed => Except.ok (cps.any fun cp => !allowed.any (Nat.beq cp))
+          | _, _ => badTest) = _
+        rw [h.elems r hR, codePointsIn_sound h hR hc]
+        show Except.ok ((M.strUnits (M.strOfUnits (numberUnits x))).any fun cp => !allowed.any (Nat.beq cp)) = _
+        rw [M.laws.strUnits_of _ (numberUnits_short x).2]
+        refine congrArg Except.ok (List.any_eq_false.2 fun u hu => ?_)
+        rw [List.all_eq_true.1 all u (numberUnits_characters x u hu)]
+        decide
+      · cases hb
     · cases hb
   · cases hb
 
