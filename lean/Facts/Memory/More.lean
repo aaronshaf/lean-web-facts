@@ -40,7 +40,8 @@ theorem filled_same {p : Profile} {answers : Answers} {F : Filling sorts} (hF : 
   refine ⟨congrArg Memory.Cell.kind e, ?_, ?_, ?_, ?_, ?_, fun q _ => ?_⟩
   · exact (congrArg Memory.Cell.fields e).trans (pairs (onVal_eq hF) _)
   · exact (congrArg Memory.Cell.elems e).trans (congrArg (List.map · _) (onVal_fun hF))
-  · rw [all, all]
+  · refine .of_others (fun q _ => by cases q.1 <;> first | rfl | exact hF.shared _) ?_
+    rw [all, all]
     exact (congrArg Memory.Cell.props e).trans (List.map_congr_left fun q _ => congr (congrArg Prod.mk (onKey_eq (S := sorts) q.1)) (onProperty_eq (S := sorts) hF q.2))
   · rw [all', all']; exact (congrArg Memory.Cell.bindings e).trans (pairs (onBinding_eq hF) _)
   · exact (congrArg Memory.Cell.suspended e).trans (congrArg (List.map · _) (funext (onFrame_eq hF)))
